@@ -72,10 +72,9 @@ def test_project_roundtrip_with_array_attrs_and_regional_timestamps(tmp_path):
 
 def test_project_timestamp_attrs_preserve_instants_across_dst_fallback(tmp_path):
     from datetime import timedelta, timezone
-    from dateutil.tz import gettz
+    from zoneinfo import ZoneInfo
 
-    zone = gettz("America/New_York")
-    assert zone is not None
+    zone = ZoneInfo("America/New_York")
     early = pd.Timestamp("2024-11-03 05:30:00.123456789", tz="UTC").tz_convert(zone)
     late = early + pd.Timedelta(hours=1)
     assert early.hour == late.hour and early.utcoffset() != late.utcoffset()
@@ -91,6 +90,27 @@ def test_project_timestamp_attrs_preserve_instants_across_dst_fallback(tmp_path)
         assert attrs[key].utcoffset() == data.attrs[key].utcoffset()
     assert attrs["end"] - attrs["start"] == pd.Timedelta(hours=1)
     assert restored["content_fingerprint"] == fit["content_fingerprint"]
+
+
+def test_unkeyed_timestamp_scalar_encoding_preserves_both_offsets():
+    from mfrmpy._core import project
+    from importlib.resources import files
+    from pathlib import Path
+    from zoneinfo import TZPATH, ZoneInfo
+
+    # Load a regional zone without an IANA key to exercise scalar offset fallback.
+    # The system tzdb is used on Unix; Windows usually supplies the tzdata wheel.
+    zone_file = next((Path(root) / "America/New_York" for root in TZPATH
+                      if (Path(root) / "America/New_York").is_file()), None)
+    if zone_file is None:
+        zone_file = files("tzdata.zoneinfo.America").joinpath("New_York")
+    with zone_file.open("rb") as stream:
+        zone = ZoneInfo.from_file(stream)
+    assert zone.key is None
+    for utc in ("2024-11-03 05:30:00", "2024-11-03 06:30:00"):
+        stamp = pd.Timestamp(utc, tz="UTC").tz_convert(zone)
+        restored = project._decode(project._encode(stamp))
+        assert restored == stamp and restored.utcoffset() == stamp.utcoffset()
 
 
 @pytest.mark.parametrize("facet", ["Table", "Note", "AnalysisID", "ContentFingerprint"])

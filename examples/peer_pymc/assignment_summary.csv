@@ -1,0 +1,10 @@
+scenario,first_rater,second_rater,first_group,second_group,n_assignments,n_added,estimable,status,newly_estimable,evidence_kind,n_evidence_rows
+baseline,A2,A1,,,480,0,False,not_estimable,False,,0
+baseline,B2,A1,,,480,0,True,estimable,False,direct,2
+baseline,A3,A1,,,480,0,False,not_estimable,False,,0
+repeat_A1,A2,A1,,,481,1,False,not_estimable,False,,0
+repeat_A1,B2,A1,,,481,1,True,estimable,False,direct,2
+repeat_A1,A3,A1,,,481,1,False,not_estimable,False,,0
+invite_A2,A2,A1,,,481,1,True,estimable,True,direct,2
+invite_A2,B2,A1,,,481,1,True,estimable,False,direct,2
+invite_A2,A3,A1,,,481,1,False,not_estimable,False,,0

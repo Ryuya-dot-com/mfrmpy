@@ -1,0 +1,64 @@
+{
+  "source": {
+    "title": "Human ratings take time: A hierarchical facets model for the joint analysis of ratings and rating times",
+    "doi": "10.3758/s13428-023-02259-2",
+    "zotero_key": "E77FHYQE",
+    "score_equation": 5,
+    "time_equation": 6
+  },
+  "published_simulation": {
+    "criterion_difficulties": [
+      -0.5,
+      0,
+      0.5
+    ],
+    "step_thresholds": [
+      -1.5,
+      -0.5,
+      0.5,
+      1.5
+    ],
+    "ability_intensity_covariance": [
+      [
+        1,
+        0.36
+      ],
+      [
+        0.36,
+        0.2
+      ]
+    ]
+  },
+  "essay_estimates": {
+    "rater_speed": -5.024,
+    "log_time_residual_variance": 0.195
+  },
+  "study": {
+    "seed": 20261203,
+    "criterion_draws": ["independent", "shared"],
+    "templates_per_split": 40,
+    "sessions_per_template": 25,
+    "task_difficulties": [
+      0,
+      0.25,
+      0.6
+    ],
+    "exposure_step": 0.15,
+    "late_change": [
+      0,
+      0.3,
+      0.6
+    ],
+    "mid_change": [
+      0,
+      0.8,
+      0
+    ],
+    "completed_count_boundaries": [
+      62,
+      250
+    ],
+    "prior_sd": 2,
+    "one_sided_null_quantile": 0.95
+  }
+}

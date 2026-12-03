@@ -79,7 +79,7 @@ def test_annual_contrast_matches_independent_saved_calculation(annual, tmp_path,
     mfrmpy.save_project(path, linked)
     loaded = mfrmpy.load_project(path)
     pd.testing.assert_frame_equal(table, mfrmpy.tables(loaded, "Anchor sensitivity intervals")[0][1])
-    text = mfrmpy.export_out(loaded, tmp_path / "annual.out", kind="anchor_sensitivity").read_text()
+    text = mfrmpy.export_out(loaded, tmp_path / "annual.out", kind="anchor_sensitivity").read_text(encoding="utf-8")
     assert "shared_calibration" in text and "occasion overlap" in text and "CalibrationLevelMap" in text
     mfrmpy.export_bundle(loaded, tmp_path / "annual.zip", kind="anchor_sensitivity", plots=[])
     assert loaded["content_fingerprint"] == linked["content_fingerprint"]
@@ -266,3 +266,125 @@ def test_colored_forest_default_and_explicit_choices(annual, monkeypatch):
             mfrmpy.plot(linked, "anchor_sensitivity", **options)
     with pytest.raises(ValueError):
         mfrmpy.plot(linked, "wright", style="halfeye")
+
+
+def test_formula_and_positive_orientation_recover_shared_severity(annual, tmp_path):
+    base, source, scenario, args, linked, settings = annual
+    positive = mfrmpy.fit(base["input_data"], **settings, design="WorkYear + RaterYear",
+                          noncenter_facet="RaterYear", positive_facets=["WorkYear", "RaterYear"])
+    calibration = mfrmpy.fit(source["input_data"], **settings, facets=["Rater"],
+                             noncenter_facet="Rater", positive_facets=["Rater"])
+    values = dict(zip(calibration["result"]["config"]["facet_levels"]["Rater"],
+                      calibration["result"]["params"]["facets"]["Rater"], strict=True))
+    mapping = scenario["calibration"]["level_map"]
+    anchors = [dict(row, Anchor=values[mapping[row["Level"]]]) for row in scenario["anchors"]]
+    spec = dict(anchors=anchors, calibration=dict(scenario["calibration"], analysis=calibration))
+    result = mfrmpy.with_anchor_sensitivity(positive, **dict(args, difference=[" B-R3 ", " A-R3"]),
+                                           scenarios={"Previous values": spec})
+    path = tmp_path / "signed.mfrm"
+    mfrmpy.save_project(path, result)
+    restored = mfrmpy.load_project(path)
+    assert restored["fit_settings"]["design"] == "WorkYear + RaterYear"
+    assert restored["anchor_sensitivity"]["occasion"] == linked["anchor_sensitivity"]["occasion"]
+    assert restored["anchor_sensitivity"]["difference"] == ["B-R3", "A-R3"]
+    for title, cols in (("Anchor sensitivity intervals", ["Estimate", "SE", "Lower", "Upper", "SharedCrossTerm"]),
+                        ("Anchor sensitivity levels", ["Estimate", "SE"])):
+        actual, expected = [mfrmpy.tables(x, title)[0][1] for x in (restored, linked)]
+        assert actual.Estimate.notna().all() and actual.SE.notna().all()
+        if title.endswith("levels"):
+            assert actual.FacetSign.eq(1).all() and expected.FacetSign.eq(-1).all()
+            expected = expected.assign(Estimate=-expected.Estimate)
+        np.testing.assert_allclose(actual[cols], expected[cols], atol=3e-6, rtol=0, equal_nan=True)
+
+
+def test_dummy_rater_holds_all_contrasts_and_reopens(annual, tmp_path, monkeypatch):
+    from mfrmpy._core import basic_analysis
+    base, _, _, args, _, settings = annual
+    dummy = mfrmpy.fit(base["input_data"], **settings, facets=["WorkYear", "RaterYear"],
+                       noncenter_facet="RaterYear", dummy_facets=["RaterYear"], positive_facets=["WorkYear"])
+    monkeypatch.setattr(basic_analysis, "run_basic_analysis", lambda *a, **k: pytest.fail("Unexpected refit"))
+    result = mfrmpy.with_anchor_sensitivity(dummy, **args, scenarios={"Alternate SD": {"population_prior_sd": 1.2}})
+    path = tmp_path / "dummy.mfrm"
+    mfrmpy.save_project(path, result)
+    loaded = mfrmpy.load_project(path)
+    main, intervals, levels = [mfrmpy.tables(loaded, title)[0][1] for title in
+                               ("Anchor sensitivity", "Anchor sensitivity intervals", "Anchor sensitivity levels")]
+    assert main.AssignmentSupport.eq("fixed_by_model").all() and main.FitID.isna().all()
+    for table in (main, intervals, levels):
+        assert table.Estimate.isna().all() and table.Reason.str.contains("at zero").all()
+    assert intervals.SE.isna().all() and levels.SE.isna().all()
+    assert "fixed_by_model" in mfrmpy.report_text(loaded, kind="anchor_sensitivity")
+    _, csv = mfrmpy.export_csv(loaded, tmp_path / "csv", kind="Anchor sensitivity")
+    pd.testing.assert_series_equal(pd.read_csv(csv).AssignmentSupport, main.AssignmentSupport)
+
+    # Older fits retained zeroes as observed estimates, even after a round trip.
+    old = deepcopy(loaded)
+    entry = old["anchor_sensitivity"]
+    for number, row in enumerate(entry["scenarios"]):
+        row.update(estimate=0., support="observed", observation_estimable=True, reason="",
+                   fit_id=old["analysis_id"] if number == 0 else "prior_scenario_fit")
+        info = row["level_estimates"]
+        info["estimates"] = [0.] * len(info["labels"])
+    old["content_fingerprint"] = project.content_fingerprint(old)
+    mfrmpy.save_project(path, old)
+    reopened = mfrmpy.load_project(path)
+    for title in ("Anchor sensitivity", "Anchor sensitivity levels", "Anchor sensitivity intervals"):
+        table = mfrmpy.tables(reopened, title)[0][1]
+        assert table.Estimate.isna().all() and table.Reason.str.contains("at zero").all()
+    assert reopened["content_fingerprint"] == project.content_fingerprint(reopened) == old["content_fingerprint"]
+    assert reopened["anchor_sensitivity"]["scenarios"][0]["estimate"] == 0.
+
+
+def test_fixed_population_sd_checked_before_refits_and_reference_audit(annual, monkeypatch):
+    from mfrmpy._core import anchor_sensitivity, basic_analysis
+    base, source, scenario, args, _, settings = annual
+    estimated_base = mfrmpy.fit(base["input_data"], **settings, facets=["WorkYear", "RaterYear"],
+                                noncenter_facet="RaterYear", population_sd="estimate", positive_facets=["WorkYear"])
+    estimated_source = mfrmpy.fit(source["input_data"], **settings, facets=["Rater"],
+                                  noncenter_facet="Rater", population_sd="estimate")
+    monkeypatch.setattr(basic_analysis, "run_basic_analysis", lambda *a, **k: pytest.fail("Unexpected refit"))
+    invalid = dict(scenario, calibration=dict(scenario["calibration"], analysis=estimated_source))
+    with pytest.raises(ValueError, match="fixed-SD"):
+        mfrmpy.with_anchor_sensitivity(base, **args, scenarios={"Previous values": invalid})
+    monkeypatch.setattr(anchor_sensitivity, "check_rater_contrast", lambda *a, **k: pytest.fail("Unexpected audit"))
+    with pytest.raises(ValueError, match="fixed-SD"):
+        mfrmpy.with_anchor_sensitivity(estimated_base, **args, scenarios={"Previous values": scenario})
+
+
+def test_selective_level_covariance_export(annual, monkeypatch):
+    from mfrmpy._core import anchor_levels, anchor_sensitivity
+    linked = annual[4]
+    with monkeypatch.context() as patch:
+        patch.setattr(anchor_sensitivity, "_interval_rows", lambda *a: pytest.fail("Unselected interval table"))
+        levels = mfrmpy.tables(linked, "Anchor sensitivity levels")[0][1]
+    for _, group in levels.groupby(["Scenario", "Basis"]):
+        assert group.LevelOrder.notna().tolist() == group.JointCovariance.notna().tolist() == [True] + [False]*(len(group)-1)
+        assert json.loads(group.LevelOrder.iloc[0]) == group.Level.tolist()
+        np.testing.assert_allclose(np.diag(json.loads(group.JointCovariance.iloc[0])), group.SE**2, atol=1e-12)
+    monkeypatch.setattr(anchor_levels, "table", lambda *a, **k: pytest.fail("Unselected level table"))
+    intervals = mfrmpy.tables(linked, "Anchor sensitivity intervals")[0][1]
+    assert len(intervals) == 3
+
+
+def test_session_time_columns_survive_public_fit_and_archive(annual, tmp_path):
+    from datetime import timedelta, timezone
+    base, _, _, _, _, settings = annual
+    data = base["input_data"].copy()
+    instants = pd.date_range("2024-11-03 05:30:00.000000001", periods=len(data),
+                             freq="min", tz="UTC").as_unit("ns")
+    data["Clock"] = instants.tz_convert("America/New_York")
+    data["UTC"] = instants
+    data["Local"] = instants.tz_convert("Asia/Tokyo").as_unit("us")
+    data["Offset"] = instants.tz_convert(timezone(timedelta(hours=5, minutes=30), "IST"))
+    data["NamedOffset"] = instants.tz_convert(timezone(timedelta(hours=9), "UTC"))
+    data["Elapsed"] = instants - instants[0] + pd.Timedelta(1, unit="ns")
+    data.loc[0, ["Clock", "Elapsed"]] = pd.NaT
+    data["Window"] = pd.cut(data.Elapsed, bins=pd.to_timedelta([-1, 30, 60, len(data)], unit="min").as_unit("ns"), right=False)
+    data["ClockWindow"] = pd.cut(data.Clock, bins=data.Clock.dropna().iloc[::25].tolist())
+    data["BandEdges"] = pd.arrays.IntervalArray.from_breaks(range(len(data)+1), closed="both")
+    fit = mfrmpy.fit(data, **settings, facets=["WorkYear", "RaterYear"], noncenter_facet="RaterYear")
+    path = tmp_path / "session.mfrm"
+    mfrmpy.save_project(path, fit)
+    restored = mfrmpy.load_project(path)
+    pd.testing.assert_frame_equal(restored["input_data"], data)
+    assert restored["content_fingerprint"] == fit["content_fingerprint"]

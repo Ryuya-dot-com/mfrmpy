@@ -105,6 +105,27 @@ def test_minque_balanced_matches_anova(one_facet):
     np.testing.assert_allclose(single['variance_components'].RawVariance, direct['variance_components'].RawVariance, atol=1e-11)
 
 
+@pytest.mark.parametrize("method", ["anova", "minque0"])
+def test_preflight_uses_selected_score_column(method):
+    data = pd.DataFrame({"Person": ["a", "a", "b", "b", "c", "c"], "Rater": ["x", "y"] * 3,
+                         "Grade": [1, 2, 4, 3, 4, 5], "Score": [0] * 6})
+    roles = dict(workflow="gd", person="Person", facets=["Rater"])
+    for frame in (data, data.drop(columns="Score")):
+        preview = mfrmpy.check_design(frame, **roles, score="Grade", gd_settings={"method": method})
+        assert preview["ok"]
+        if method == "minque0":
+            assert preview["score_columns"] == ["Grade"]
+        else:
+            assert preview["zero_variance_levels"] == {}
+        explicit = mfrmpy.check_design(frame, **roles, score="unused",
+                                       gd_settings={"method": method, "score_col": "Grade"})
+        assert explicit["summary"] == preview["summary"]
+    multi = mfrmpy.check_design(data, **roles, score="unused",
+                                gd_settings={"method": method, "score_cols": ["Grade", "Score"],
+                                             "composite_weights": {"Grade": 0.5, "Score": 0.5}})
+    assert multi["score_columns"] == ["Grade", "Score"]
+
+
 def test_minque_missing_and_invalid_inputs():
     data, cfg = data_and_settings()
     data.iloc[1, data.columns.get_loc('A')] = np.nan

@@ -10,20 +10,31 @@ from scipy.special import softmax
 from mfrmpy._core import desktop_analysis, engine, joint_interaction, output_qualification, project, reporting_facts
 
 
-def _baseline_values(analysis, profile, step_facet):
+def _baseline_values(analysis, profile, step_facet, interaction_pairs):
     result = analysis["result"]
     cfg, params = result["config"], result["params"]
     # Follow the public point-estimate masks, then read eligible values at
     # calculation precision. The displayed tables round to three decimals.
-    measures, note = reporting_facts.publication_measure_table(result, analysis["diagnostics"], fit_note="")
+    measures, note = reporting_facts.publication_measure_table(result, analysis.get("diagnostics", {}), fit_note="")
     if measures.empty:
-        return [], note or "Facet estimates unavailable"
+        return [], note or "Facet measures unavailable; run diagnose(analysis, outputs=['measures'])"
     allowed = pd.to_numeric(measures.set_index(["Facet", "Level"])["Estimate"], errors="coerce")
     values = []
     for facet, level in profile.items():
         if not np.isfinite(allowed.get((facet, level), np.nan)):
             return [], f"Facet estimate withheld for {facet} / {level}"
         values.append(params["facets"][facet][cfg["facet_levels"][facet].index(level)])
+    if interaction_pairs:
+        interaction_table = desktop_analysis._in_model_interaction_table(result)
+        if interaction_table is None:
+            return [], "In-model interaction estimates unavailable"
+        _, cells, note = interaction_table
+        estimates = cells.set_index(["FacetA", "LevelA", "FacetB", "LevelB"])["Estimate"]
+        for a, b in interaction_pairs:
+            value = estimates.get((a, profile[a], b, profile[b]), np.nan)
+            if not np.isfinite(value):
+                return [], f"Interaction estimate withheld for {a} / {profile[a]}, {b} / {profile[b]}. {note}"
+            values.append(value)
     table = desktop_analysis._step_thresholds_table(analysis)
     owner = profile[step_facet] if step_facet else "Common"
     if table is None:
@@ -65,13 +76,23 @@ def category_design(analysis, *, levels, theta=0.0, joint=False):
 
     step_facet = cfg.get("step_facet") if cfg["model"] == "PCM" else None
     owner = profile[step_facet] if step_facet else None
+    if joint:
+        entry = analysis.get("joint_analysis")
+        if not entry or entry["status"] != "computed":
+            raise ValueError(entry["reason"] if entry else "No joint interaction was fitted")
+        interaction_pairs = [(entry["settings"]["facet_a"], entry["settings"]["facet_b"])]
+    else:
+        interaction_pairs = [(spec["facet_a"], spec["facet_b"])
+                             for spec in (cfg.get("interaction_specs") or {}).values()]
     n = cfg["n_cat"]
-    if n * (len(facets) + int(joint) + n - 1) > 5_000_000:
+    if n * (len(facets) + len(interaction_pairs) + n - 1) > 5_000_000:
         raise ValueError("Selected category design exceeds five million dense entries")
     k = np.arange(n)
     columns = [cfg.get("facet_signs", {}).get(f, -1) * k for f in facets]
     terms = [dict(Kind="facet", Facet=f, Level=profile[f]) for f in facets]
-    entry = analysis.get("joint_analysis")
+    for a, b in interaction_pairs:
+        terms.append(dict(Kind="interaction", Facet=a, Level=profile[a], OtherFacet=b, OtherLevel=profile[b]))
+        columns.append(k)
     state = output_qualification.run_qualification_state(result)
     # Conditional point probabilities do not claim SE accuracy. Numerical
     # uncertainty holds remain in the returned qualification state.
@@ -79,14 +100,10 @@ def category_design(analysis, *, levels, theta=0.0, joint=False):
     joint_interval_reason = None
     values = []
     if joint:
-        if not entry or entry["status"] != "computed":
-            raise ValueError(entry["reason"] if entry else "No joint interaction was fitted")
         record = entry["record"]
         cells = joint_interaction.read_joint_interaction(result, record)
-        a, b = entry["settings"]["facet_a"], entry["settings"]["facet_b"]
+        a, b = interaction_pairs[0]
         cell = cells.loc[cells.Kind.eq("cell") & cells.LevelA.eq(profile[a]) & cells.LevelB.eq(profile[b])].iloc[0]
-        terms.append(dict(Kind="interaction", Facet=a, Level=profile[a], OtherFacet=b, OtherLevel=profile[b]))
-        columns.append(k)
         main = pd.DataFrame(record["main_effects_and_steps"])
         effects = main.loc[main.kind.eq("facet")].set_index(["facet", "level"])["Estimate"]
         ladder = main.loc[main.kind.eq("step") & main.level.eq(owner if step_facet else "shared")].sort_values("step")
@@ -94,7 +111,7 @@ def category_design(analysis, *, levels, theta=0.0, joint=False):
         hold = "" if record["optimizer_success"] else "Joint optimizer termination unverified"
         joint_interval_reason = cell.Reason
     elif not hold:
-        values, hold = _baseline_values(analysis, profile, step_facet)
+        values, hold = _baseline_values(analysis, profile, step_facet, interaction_pairs)
 
     first = int(result["prep"]["rating_min"])
     for step in range(1, n):
@@ -126,6 +143,6 @@ def category_design(analysis, *, levels, theta=0.0, joint=False):
     return dict(A=A, categories=categories, terms=terms, theta=float(theta), analysis_id=analysis["analysis_id"],
                 model=cfg["model"], method=cfg["method"], calibration="joint" if joint else "baseline",
                 origins=origins, population=population, step_constraint="sum_to_zero_per_ladder",
-                interaction_constraint="zero_row_and_column_sums" if joint else None,
+                interaction_constraint="zero_row_and_column_sums" if interaction_pairs else None,
                 anchors=deepcopy(settings.get("anchors", [])), group_anchors=deepcopy(settings.get("group_anchors", [])),
                 baseline_state=state["state"], withheld_reason=hold, joint_interval_reason=joint_interval_reason)

@@ -343,6 +343,10 @@ def test_model_routes_tables_and_zero_refit_roundtrip(fitted, tmp_path, monkeypa
             assert "Reason" in frame.columns and frame.Reason.eq("").all()
             assert pd.to_numeric(frame.SE).gt(0).all()
             assert "finite-sample" in note
+            manifest, exported = mfrmpy.export_csv(restored, tmp_path / "csv", kind="intervals")
+            assert pd.read_csv(exported).Interval.notna().all()
+            record = pd.read_csv(manifest).iloc[0]
+            assert record.CIEligible and not record.CoverageQualified
     assert {"Step Thresholds", "Separation and Reliability by Facet"}.issubset({title for title, _, _ in after})
 
 
@@ -410,7 +414,9 @@ def test_group_dff_saved_request_tables_and_csv(group_dff_fit, monkeypatch, tmp_
         0 if held else sum(p.startswith("B") for p in endpoints),
         sum(p.startswith("A") for p in endpoints),
     ]
-    observed = fit["input_data"].groupby(["School", "Rater", "Score"]).size().rename_axis(["Group", "Rater", "Score"])
+    # Count the same integer category codes across platform-dependent NumPy integer widths.
+    observed = (fit["input_data"].astype({"Score": "int64"}).groupby(["School", "Rater", "Score"])
+                .size().rename_axis(["Group", "Rater", "Score"]))
     pd.testing.assert_series_equal(categories.set_index(["Group", "Rater", "Score"]).Ratings.sort_index(),
                                    observed, check_names=False)
     assert (before.RaterFacet.item(), before.GroupFacet.item(), before.WorkColumn.item()) == ("Rater", "School", "Person")
@@ -440,7 +446,10 @@ def test_group_dff_saved_request_tables_and_csv(group_dff_fit, monkeypatch, tmp_
     for expected, actual in zip((before, overlap, categories), mfrmpy.tables(loaded, "rater_dff"), strict=True):
         pd.testing.assert_frame_equal(expected, actual[1])
     manifest = mfrmpy.export_csv(loaded, tmp_path / "csv")[0]
-    paths = pd.read_csv(manifest).set_index("Title").File
+    records = pd.read_csv(manifest).set_index("Title")
+    assert bool(records.loc["Prespecified group DFF contrast", "CIEligible"]) == (not held)
+    assert not records.loc["Group DFF category use", "CIEligible"]
+    paths = records.File
     category_csv = pd.read_csv(manifest.parent / paths["Group DFF category use"])
     pd.testing.assert_frame_equal(category_csv[categories.columns], categories)
     exported = pd.read_csv(manifest.parent / paths["Prespecified group DFF contrast"], keep_default_na=False)
@@ -481,7 +490,7 @@ def test_group_dff_figures_and_html_from_archive(group_dff_fit, monkeypatch, tmp
         assert figure.axes[0].containers[0].has_xerr
         assert "95% model-based interval" in figure.axes[0].get_title()
     assert "An interval spanning zero" in note
-    assert any(" ".join(text.get_text().split()) == note for text in figure.texts)
+    assert any(" ".join(text.split()) == note for text in figure._mfrm_caption["notes"])
     report = mfrmpy.report_html(restored)
     assert "Prespecified group DFF contrast" in report and "Group DFF shared works" in report
     assert "Group DFF category use" in report and "EndpointWorks" in report
@@ -684,7 +693,7 @@ def test_gd_normal_intervals_outputs_and_roundtrip(shape, tmp_path, monkeypatch)
     assert any("G_lower" in p.read_text() for p in paths[1:])
     assert "normal_delta" in mfrmpy.report_html(restored)
     fig = mfrmpy.plot(restored, "gd")
-    assert "pointwise" in fig._supxlabel.get_text()
+    assert "pointwise" in " ".join(fig._mfrm_caption["notes"])
     import matplotlib.pyplot as plt
     plt.close(fig)
 
@@ -868,7 +877,7 @@ def test_multivariate_outputs_roundtrip_and_boundary_components(tmp_path, monkey
         assert "covariance_components" in mfrmpy.report_html(restored)
     import matplotlib.pyplot as plt
     for level in (None, "Content"):
-        fig = mfrmpy.plot(a, "gd", level=level)
+        fig = mfrmpy.plot(a, "gd", level=level, presentation="explained")
         assert ("Composite" if level is None else "Content") in fig._suptitle.get_text()
         if level is None:
             assert "Content=0.2" in fig._supxlabel.get_text()
@@ -953,6 +962,38 @@ def test_corrupt_project_is_not_accepted(tmp_path):
     path.write_text("not a project", encoding="utf-8")
     with pytest.raises(mfrmpy.ProjectError):
         mfrmpy.load_project(path)
+
+
+def test_arrow_backend_fit_and_project_roundtrip(tmp_path, monkeypatch):
+    import pyarrow as pa
+
+    data = ratings()
+    data.loc[0, "Score"] = np.nan
+    expected = mfrmpy.analyze(data, **settings())
+    arrow = data.convert_dtypes(dtype_backend="pyarrow")
+    # Metadata in the original table also survives, including a valid NaN
+    # distinct from a null, and timezone-aware integer nanosecond ticks.
+    count = len(arrow)
+    for name, array in {
+        "Quality": pa.array([np.nan, None] + [0.5] * (count - 2), from_pandas=False),
+        "When": pa.array([1, None] + [3] * (count - 2), type=pa.timestamp("ns", tz="Asia/Tokyo")),
+        "Used": pa.array([False, None] + [True] * (count - 2)),
+    }.items():
+        arrow[name] = pd.array(array, dtype=pd.ArrowDtype(array.type))
+    arrow.index = pd.Index(range(count), dtype="uint64[pyarrow]", name="row")
+    assert mfrmpy.check_design(arrow, person="Person", facets=["Rater", "Task"], score="Score")["ok"]
+    analysis = mfrmpy.analyze(arrow, **settings())
+    forbid_refit(monkeypatch)
+    path = tmp_path / "arrow.mfrm"
+    mfrmpy.save_project(path, analysis)
+    restored = mfrmpy.load_project(path)
+    pd.testing.assert_frame_equal(restored["input_data"], arrow)
+    values = restored["input_data"]["Quality"].array.__arrow_array__()
+    assert values[0].is_valid and np.isnan(values[0].as_py())
+    assert not values[1].is_valid
+    assert restored["content_fingerprint"] == analysis["content_fingerprint"]
+    pd.testing.assert_frame_equal(mfrmpy.tables(restored, "measures")[0][1],
+                                  mfrmpy.tables(expected, "measures")[0][1])
 
 
 @pytest.mark.parametrize("storage", ["python", "pyarrow"])
@@ -1141,7 +1182,7 @@ def test_boundary_exclusion_counts_low_df_fit_guards_and_legacy_reload(tmp_path,
     for extreme_p in ("P00", "P15"):
         assert mf.loc[("Person", extreme_p), "Basis"] == "No finite JMLE"
         assert mf.loc[("Person", extreme_p), "FitStatus"] == "unavailable_extreme_score"
-        assert mf.loc[("Person", extreme_p), ["Estimate", "SE / SD", "Infit", "InfitZSTD"]].eq("").all()
+        assert mf.loc[("Person", extreme_p), ["Estimate", "SE / SD", "InfitMnSq", "InfitZSTD"]].eq("").all()
     fair = tbls["Fair Average Scores"].set_index(["Facet", "Level"])
     for extreme_p in ("P00", "P15"):
         assert fair.loc[("Person", extreme_p), ["FairM", "FairZ"]].isna().all()
@@ -1150,7 +1191,7 @@ def test_boundary_exclusion_counts_low_df_fit_guards_and_legacy_reload(tmp_path,
     assert fair.loc["Rater", "FairMStatus"].eq("unavailable_reference").all()
     assert fair.loc["Rater", "FairZ"].notna().all()
     # Rater rows include observations on extreme persons: MnSq stays descriptive while ZSTD is protected.
-    assert mf.loc[("Rater", "R0"), "Infit"] != ""
+    assert mf.loc[("Rater", "R0"), "InfitMnSq"] != ""
     assert mf.loc[("Rater", "R0"), "InfitZSTD"] == ""
     assert mf.loc[("Rater", "R0"), "FitStatus"] == "zstd_unavailable_boundary_proxy"
     assert "JMLE optimizer terminal proxies" in mf.loc[("Rater", "R0"), "FitReason"]
@@ -1228,6 +1269,8 @@ def test_boundary_exclusion_counts_low_df_fit_guards_and_legacy_reload(tmp_path,
 def test_diagnostic_plots_coordinates_exclusions_and_qualification(monkeypatch):
     pytest.importorskip("matplotlib")
     from copy import deepcopy
+    # Exercise the renderer directly for deliberately constructed diagnostic states.
+    from mfrmpy._core.desktop_outputs import analysis_figure
 
     data = varied_ratings()
     an = mfrmpy.analyze(
@@ -1283,7 +1326,7 @@ def test_diagnostic_plots_coordinates_exclusions_and_qualification(monkeypatch):
     # Disordered steps highlight crossing without mutating archive
     disordered = deepcopy(an)
     disordered["result"]["params"]["steps"] = np.array([0.6, -0.6])
-    fig_dis = mfrmpy.plot(disordered, "step")
+    fig_dis = analysis_figure(disordered, "step")
     assert "disordered" in fig_dis._mfrm_caption["title"].lower()
 
     # 2. Facet / rater_severity: screening intervals on converged, point-only on rank-deficient, withheld on non-converged
@@ -1293,12 +1336,12 @@ def test_diagnostic_plots_coordinates_exclusions_and_qualification(monkeypatch):
 
     rank_def = deepcopy(an)
     rank_def["result"]["identifiability"] = {"status": "eta_rank_deficient"}
-    fig_rd = mfrmpy.plot(rank_def, "facet")
+    fig_rd = analysis_figure(rank_def, "facet")
     assert not any(type(c).__name__ == "ErrorbarContainer" for c in fig_rd.axes[0].containers)
 
     non_conv = deepcopy(an)
     non_conv["result"]["opt"].success = False
-    fig_nc = mfrmpy.plot(non_conv, "facet")
+    fig_nc = analysis_figure(non_conv, "facet")
     assert any("Withheld:" in t.get_text() for t in fig_nc.axes[0].texts)
 
     # 3. Pathway & Bubble support Outfit / OutfitZSTD and enforce df < 1 ZSTD guard
@@ -1311,7 +1354,7 @@ def test_diagnostic_plots_coordinates_exclusions_and_qualification(monkeypatch):
     low_df["diagnostics"]["measures"].loc[
         low_df["diagnostics"]["measures"]["Facet"].eq("Rater"), ["DF_Outfit", "DF_Outfit_FACETS"]
     ] = 0.4
-    fig_bub_low = mfrmpy.plot(low_df, "bubble", facet="Rater", statistic="OutfitZSTD")
+    fig_bub_low = analysis_figure(low_df, "bubble", facet="Rater", statistic="OutfitZSTD")
     assert any("degrees of freedom < 1" in " ".join(t.get_text().split()) for t in fig_bub_low.axes[0].texts)
 
     # 4. Fair average coordinates match report_tables
@@ -1374,7 +1417,7 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
     ep_tbls = table_map(ep_jmle)
     ep_mf = ep_tbls["Measures and Fit"][0].set_index(["Facet", "Level"])
     assert ep_mf.loc[("Rater", "R_all1"), "Estimate"] == ""
-    assert ep_mf.loc[("Rater", "R_all1"), "Infit"] == ""
+    assert ep_mf.loc[("Rater", "R_all1"), "InfitMnSq"] == ""
     assert ep_mf.loc[("Rater", "R_all1"), "FitStatus"] == "unavailable_boundary"
     assert int(ep_mf.loc[("Rater", "R_all1"), "ObservedCategories"]) == 1
     assert pd.notna(pd.to_numeric(ep_mf.loc[("Rater", "R_all1"), "SavedEstimate"], errors="coerce"))
@@ -1497,7 +1540,7 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
     pcm_mf = pcm_tbls["Measures and Fit"][0].set_index(["Facet", "Level"])
     assert pcm_mf.loc[("Rater", "R_all1"), "Estimate"] == ""
     assert pcm_mf.loc[("Rater", "R_all1"), "FitStatus"] == "unavailable_boundary"
-    assert pcm_mf.loc[("Task", "T1"), "Outfit"] == ""  # Collapsed boundary-proxy rows do not distort Task Outfit
+    assert pcm_mf.loc[("Task", "T1"), "OutfitMnSq"] == ""  # Collapsed boundary-proxy rows do not distort Task Outfit
     assert (pcm_mf["StatusReason"] == "stat.category.unsupported_internal_step_contrast").any()
     assert pcm_tbls["Bias: Rater × Task"][0]["Use"].eq("Unavailable").all()
 
@@ -1613,8 +1656,8 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
         method="JMLE",
     )
     one_mf = table_map(one_obs_an)["Measures and Fit"][0].set_index(["Facet", "Level"])
-    assert one_mf.loc[("Rater", "R_single"), "Infit"] == ""
-    assert one_mf.loc[("Rater", "R_single"), "Outfit"] == ""
+    assert one_mf.loc[("Rater", "R_single"), "InfitMnSq"] == ""
+    assert one_mf.loc[("Rater", "R_single"), "OutfitMnSq"] == ""
     assert one_mf.loc[("Rater", "R_single"), "FitStatus"] == "unavailable_zero_df"
 
 
@@ -2483,6 +2526,27 @@ def test_partial_anchor_links_only_estimable_levels(tmp_path):
     assert table.loc[table.Facet.eq("Rater"), "SEUse"].eq("withheld").all()
 
 
+def test_empty_csv_selection_preserves_last_export_and_allows_retry(tmp_path):
+    analysis = mfrmpy.fit(ratings(), **settings())
+    dest = tmp_path / "results"
+    assert mfrmpy.export_csv(analysis, dest, kind="bias") == []
+    assert not dest.exists()
+    paths = mfrmpy.export_csv(analysis, dest, kind="steps")
+    original = {path: path.read_bytes() for path in paths}
+    assert mfrmpy.export_csv(analysis, dest, kind="bias") == []
+    assert {path: path.read_bytes() for path in paths} == original
+    assert all(path.exists() for path in mfrmpy.export_csv(analysis, dest, kind="steps"))
+    # A directory last written by an older empty export can be reused.
+    legacy = tmp_path / "legacy"
+    legacy.mkdir()
+    (legacy / "00_manifest.csv").write_bytes(b"\r\n")
+    user_file = legacy / "notes.csv"
+    user_file.write_bytes(b"notes")
+    manifest, table = mfrmpy.export_csv(analysis, legacy, kind="steps")
+    assert (legacy / pd.read_csv(manifest).File.item()) == table
+    assert user_file.read_bytes() == b"notes"
+
+
 def test_export_switches_complete_sets_and_preserves_user_files(tmp_path, monkeypatch):
     from mfrmpy._core import project
     opts = dict(facet_a="Rater", facet_b="Task", omit_extreme=False)
@@ -2516,6 +2580,34 @@ def test_rater_profile_respects_positive_direction_and_facet_role():
     pytest.importorskip("matplotlib")
     an = mfrmpy.analyze(ratings(), **settings(), positive_facets=["Rater"])
     fig = mfrmpy.plot(an, "rater_severity")
-    assert "leniency" in fig._suptitle.get_text()
+    assert "leniency" in fig._mfrm_caption["title"]
     assert "raise" in fig.axes[0].get_xlabel()
-    assert "Rater" not in mfrmpy.plot(an, "rater_severity", facet="Task")._suptitle.get_text()
+    assert "Rater" not in mfrmpy.plot(an, "rater_severity", facet="Task")._mfrm_caption["title"]
+
+
+@pytest.mark.figures
+def test_default_plot_keeps_caption_outside_and_accepts_a_custom_title(monkeypatch, tmp_path):
+    from mfrmpy._core import desktop_outputs, project
+
+    an = mfrmpy.analyze(ratings(), **settings())
+    bare = mfrmpy.plot(an, "wright")
+    explained = mfrmpy.plot(an, "wright", presentation="explained")
+    assert not bare.texts
+    assert bare._mfrm_caption == explained._mfrm_caption
+    assert explained._suptitle.get_text() == bare._mfrm_caption["title"] == "Wright map"
+    assert [ax.get_title() for ax in bare.axes] == [ax.get_title() for ax in explained.axes]
+    custom = bare.suptitle("Three tasks")
+    assert custom in bare.texts and custom.get_visible()
+
+    monkeypatch.setattr(desktop_outputs, "figure_choices", lambda _: [("Map of the fitted data", {"kind": "wright"})])
+    assert "<em>Wright map</em>" in mfrmpy.report_html(an)
+    an["view_settings"] = dict(figure="wright", facet="", statistic="Infit", presentation="explained")
+    an["content_fingerprint"] = project.content_fingerprint(an)
+    path = tmp_path / "explained.mfrm"
+    mfrmpy.save_project(path, an)
+    an = mfrmpy.load_project(path)
+    assert "<em>Wright map</em>" not in mfrmpy.report_html(an)
+    assert "<em>Wright map</em>" in mfrmpy.report_html(an, presentation="manuscript")
+    monkeypatch.setattr(desktop_outputs, "figure_choices", lambda _: [("Wright map", {"kind": "wright"})])
+    html = mfrmpy.report_html(an, presentation="manuscript")
+    assert "<h2>Wright map</h2>" in html and "<em>Wright map</em>" not in html

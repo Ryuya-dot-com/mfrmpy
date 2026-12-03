@@ -6,6 +6,8 @@ for RSM/PCM or observed-score G/D studies, :func:`summary`, :func:`tables` and
 :func:`load_project` for portable .mfrm archives. Raw retained results do not
 override output limits.
 """
+__version__ = "0.3.0"
+
 from contextlib import contextmanager
 import hashlib
 from importlib.resources import files
@@ -19,16 +21,21 @@ import pandas as pd
 from mfrmpy._core import anchor_sensitivity, basic_analysis, desktop_analysis, exports, project, rater_dff
 from mfrmpy._core.anchor_sensitivity import with_anchor_sensitivity
 from mfrmpy._core.desktop_analysis import check_design, run_analysis as analyze
+from mfrmpy._core.figure_presentation import DEFAULT_PRESENTATION as _DEFAULT_PRESENTATION
+from mfrmpy._core.presentation_order import check_presentation_order, check_rating_schedule
+from mfrmpy._core.rating_schedule import generate_rating_schedule
+from mfrmpy._core.schedule_comparison import compare_rating_schedules
 from mfrmpy._core.project import ProjectError, load_project, save_project
 from mfrmpy._core.rater_contrast import check_rater_contrast
 from mfrmpy._core.rater_dff import prepare_rater_dff_data, with_rater_dff
 
 from ._category_design import category_design
-
-__version__ = "0.2.3.dev5"
+from ._rating_design import RatingDesign
+from ._sensitivity import compare_assumptions
 
 __all__ = [
-    "__version__", "analyze", "fit", "diagnose", "check_design", "check_rater_contrast", "category_design", "summary", "tables", "export_csv",
+    "__version__", "analyze", "fit", "diagnose", "check_design", "check_rater_contrast", "check_presentation_order", "category_design", "summary", "tables", "export_csv",
+    "generate_rating_schedule", "check_rating_schedule", "compare_rating_schedules", "RatingDesign", "compare_assumptions",
     "load_example", "save_project", "load_project", "ProjectError", "plot", "report_html",
     "prepare_rater_dff_data", "with_rater_dff", "with_anchor_sensitivity",
     "report_text", "export_out", "export_bundle",
@@ -39,7 +46,21 @@ def fit(data, **settings):
     """Fit RSM/PCM and return a saveable result before observation diagnostics.
 
     Accepts the MFRM fit settings of analyze(), including column aliases.
-    Use diagnose() to add selected outputs without refitting.
+    Two-way facet interactions inside the fitted model are requested with
+    ``facet_interactions=[("Rater", "Group")]`` (JMLE only in this phase),
+    and a facet whose main effect is fixed at zero with
+    ``dummy_facets=["Group"]``. The facet design may instead be specified
+    once with ``design="Rater + Task + Rater:Group"`` (an optional leading
+    ``~`` is accepted), which resolves to the same facet selection,
+    in-model interactions and dummy facets as the explicit arguments. For
+    MML, ``population_sd="estimate"`` estimates the person population SD
+    instead of fixing it at ``population_prior_sd`` (the default
+    ``population_sd="fixed"``), in the EM, Direct and Hybrid engines. With
+    ``population_sd="estimate"``, an unspecified ``mml_engine`` defaults to
+    Hybrid and unspecified ``quad_points`` to 61 (the fit settings record
+    ``mml_engine_defaulted`` / ``quad_points_defaulted`` when this happens);
+    explicit engine and quadrature choices are always honored. Use
+    diagnose() to add selected outputs without refitting.
     """
     return desktop_analysis.run_analysis(data, **settings, outputs=[])
 
@@ -52,10 +73,9 @@ def diagnose(analysis, *, outputs=("measures", "agreement", "scorefile"),
     outputs: measures (fit, reliability and fair averages), agreement,
     scorefile, or pca. Already computed sections are reused.
     """
-    completed = basic_analysis.complete_analysis(analysis, outputs=outputs, progress=progress)
     return desktop_analysis.complete_requests(
-        completed, interval_requests=interval_requests, bias_requests=bias_requests,
-        joint_settings=joint_settings, gd_settings=gd_settings, progress=progress)
+        analysis, interval_requests=interval_requests, bias_requests=bias_requests,
+        joint_settings=joint_settings, gd_settings=gd_settings, progress=progress, outputs=outputs)
 
 _TABLE_ALIASES = {
     "estimates": "measures",
@@ -73,7 +93,7 @@ _TABLE_ALIASES = {
 _VALID_TABLE_KINDS = frozenset({
     "design", "measures", "categories", "steps", "connectivity", "reliability",
     "agreement", "agreement_summary", "pairwise_agreement", "rescaled",
-    "bias", "intervals", "joint", "rater_dff", "anchor_sensitivity", "gd", "gd_observed", "gd_selected",
+    "bias", "intervals", "interactions", "joint", "rater_dff", "anchor_sensitivity", "gd", "gd_observed", "gd_selected",
     "gd_variance", "gd_d_study", "gd_metadata", "pca",
     "gd_covariance", "gd_component_diagnostics", "fair_average",
     "gd_estimation", "gd_component_support", "gd_kernel_gram", "gd_excluded_rows",
@@ -108,6 +128,8 @@ def _canonical_table_kind(title: str) -> str:
         return "bias"
     if title.startswith("Specified intervals:"):
         return "intervals"
+    if title in (desktop_analysis.IN_MODEL_INTERACTIONS, desktop_analysis.IN_MODEL_INTERACTION_SUPPORT):
+        return "interactions"
     if title.startswith("Joint interaction:") or title == "Joint model: main effects and steps":
         return "joint"
     if title in (rater_dff.TITLE, rater_dff.OVERLAP, rater_dff.SCORES, rater_dff.PLAN, rater_dff.GAPS):
@@ -168,7 +190,8 @@ def tables(analysis, kind=None):
 
     Pass ``kind`` (e.g. ``"measures"``, ``"steps"``, ``"reliability"``,
     ``"agreement"``, ``"categories"``, ``"design"``, ``"bias"``, ``"intervals"``,
-    ``"joint"``, ``"rater_dff"``, ``"anchor_sensitivity"``, ``"gd"``, ``"pca"``) or an iterable of kinds to filter specific tables.
+    ``"interactions"``, ``"joint"``, ``"rater_dff"``, ``"anchor_sensitivity"``,
+    ``"gd"``, ``"pca"``) or an iterable of kinds to filter specific tables.
     """
     if kind is None:
         return desktop_analysis.current_tables(analysis)
@@ -208,6 +231,8 @@ def summary(analysis) -> pd.DataFrame:
         project.validate_analysis(analysis)
         available = ["design", "categories", "steps"]
         done = analysis["computed_outputs"]
+        if "interactions" in analysis["result"]:
+            available.append("interactions")
         if "measures" in done:
             available.extend(["measures", "reliability", "fair_average"])
         if "agreement" in done:
@@ -233,7 +258,7 @@ def summary(analysis) -> pd.DataFrame:
             for k in (_canonical_table_kind(t) for t, _, _ in all_tables)
         ))
     order = ("design", "measures", "fair_average", "categories", "steps", "connectivity", "reliability",
-             "agreement", "rescaled", "bias", "intervals", "joint", "rater_dff", "anchor_sensitivity", "gd", "pca")
+             "agreement", "rescaled", "bias", "intervals", "interactions", "joint", "rater_dff", "anchor_sensitivity", "gd", "pca")
     names = set(avail_tables.split(", ")) - {""}
     avail_tables = ", ".join([k for k in order if k in names] + sorted(names-set(order)))
     avail_plots = ", ".join(_available_plot_kinds(analysis))
@@ -341,7 +366,13 @@ def _manifest_lock(directory):
 def _previous_export(manifest):
     if not manifest.exists():
         return []
-    previous = pd.read_csv(manifest, dtype=str, keep_default_na=False)
+    try:
+        previous = pd.read_csv(manifest, dtype=str, keep_default_na=False)
+    except pd.errors.EmptyDataError:
+        # Earlier empty exports wrote a single line ending and owned no tables.
+        if manifest.read_bytes() in (b"\n", b"\r\n"):
+            return []
+        raise
     required = {"AnalysisID", "TableIndex", "File", "Title", "Rows", "RunQualificationState"}
     if not required.issubset(previous):
         raise ValueError(f"{manifest} already exists and is not an mfrmpy export manifest")
@@ -378,13 +409,32 @@ def export_csv(analysis, directory, *, kind=None) -> list[Path]:
 
     Applies the same shared qualification rules as :func:`tables`, :func:`plot`
     and :func:`report_html`, while recording both current and save-time
-    qualification reasons in ``00_manifest.csv``.
+    qualification reasons in ``00_manifest.csv``. An empty selection returns
+    an empty list and leaves the destination untouched.
     """
     qualified_tables = tables(analysis, kind=kind)
     return _export_csv(analysis, directory, qualified_tables)
 
 
+def _table_has_interval(title, frame):
+    """Report whether any row actually presents an interval in this table."""
+    if title.startswith("G/D: "):
+        return any(frame[col].eq("approximate_normal_delta").any()
+                   for col in ("G_interval_status", "Phi_interval_status") if col in frame)
+    if title.startswith("Specified intervals:"):
+        return "Interval" in frame and frame["Use"].eq("Approximate").any()
+    if "CIEligible" in frame:
+        return bool(frame["CIEligible"].eq(True).any())
+    bounds = ("ScaledLower", "ScaledUpper") if _canonical_table_kind(title) == "rescaled" else ("Lower", "Upper")
+    if all(col in frame for col in bounds):
+        numeric = frame[list(bounds)].apply(pd.to_numeric, errors="coerce")
+        return bool(numeric.notna().all(axis=1).any())
+    return False
+
+
 def _export_csv(analysis, directory, qualified_tables):
+    if not qualified_tables:
+        return []
     out_dir = Path(directory)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -402,10 +452,11 @@ def _export_csv(analysis, directory, qualified_tables):
             filename = f"{idx:02d}_{slug}.csv"
             target = generation / filename
             out_frame = frame.copy()
-            out_frame["AnalysisID"] = analysis_id
-            out_frame["ContentFingerprint"] = analysis["content_fingerprint"]
-            out_frame["Table"] = title
-            out_frame["Note"] = note
+            provenance = {"AnalysisID": analysis_id, "ContentFingerprint": analysis["content_fingerprint"],
+                          "Table": title, "Note": note}
+            for name, value in provenance.items():
+                if name not in out_frame:
+                    out_frame[name] = value
             payload = out_frame.to_csv(index=False).encode("utf-8")
             project.write_bytes_atomic(target, payload)
             written_paths.append(target)
@@ -420,9 +471,7 @@ def _export_csv(analysis, directory, qualified_tables):
                 "Rows": int(len(frame)),
                 "SupportsFormalInference": False,
                 "CoverageQualified": False,
-                "CIEligible": bool(title.startswith("G/D: ") and any(
-                    frame[column].eq("approximate_normal_delta").any()
-                    for column in ("G_interval_status", "Phi_interval_status") if column in frame)),
+                "CIEligible": _table_has_interval(title, frame),
                 "IntervalBasis": (analysis.get("gd_analysis", {}).get("result", {}).get(
                     "coefficient_intervals", {}).get("method", "not_requested") if title.startswith("G/D: ") else ""),
                 "RunQualificationState": str(current_snap.get("run_state", "gd_observed_scores" if not has_mfrm else "")),
@@ -466,12 +515,18 @@ def load_example():
 
 
 def plot(analysis, kind="wright", *, level=None, index=0, facet=None,
-         statistic="Infit", presentation="explained", gd_swap=False, top_n=40,
+         statistic="Infit", presentation=_DEFAULT_PRESENTATION, gd_swap=False, top_n=40,
          view="levels", style="forest", levels=None):
     """Return a Matplotlib Figure; install the ``figures`` extra first.
 
+    The default ``presentation="manuscript"`` leaves the overall title and
+    explanatory notes outside the graphic. Use ``presentation="explained"``
+    to draw them, or add your own title with ``figure.suptitle(...)``.
+
     Supported ``kind`` values include ``"wright"``, ``"pathway"`` (alias
-    ``"fit_pathway"``; ``statistic="Infit"|"Outfit"|"InfitZSTD"|"OutfitZSTD"``),
+    ``"fit_pathway"``; ``statistic="InfitMnSq"|"OutfitMnSq"|"InfitZSTD"|"OutfitZSTD"``
+    plus MML ``"PostInfitMnSq"|"PostOutfitMnSq"|"PostInfitZSTD"|"PostOutfitZSTD"``,
+    with ``"Infit"|"Outfit"`` retained as aliases),
     ``"category"`` (alias ``"ccc"``), ``"facet"``, ``"rater_severity"``,
     ``"step"`` (alias ``"thresholds"``), ``"bubble"``, ``"expected"`` (alias
     ``"tcc"``), ``"information"``, ``"fair_average"``, ``"unexpected"``,
@@ -483,6 +538,7 @@ def plot(analysis, kind="wright", *, level=None, index=0, facet=None,
     for a labelled normal approximation, or ``levels=[...]`` for other levels.
     No estimator is rerun to draw results.
     """
+    project.validate_analysis(analysis)
     from mfrmpy._core.desktop_outputs import analysis_figure
     return analysis_figure(analysis, kind, level=level, index=index, facet=facet,
                            statistic=statistic, presentation=presentation,

@@ -18,6 +18,7 @@ LEVELS = anchor_levels.TITLE
 REFERENCE = "No anchors"
 _SUPPORTED = {"observed", "anchor_dependent"}
 _HOLD = {
+    "fixed_by_model": "The model fixes all main effects of the selected rater facet at zero.",
     "fixed_by_anchors": "The constraints fix this contrast before estimation.",
     "common_location_only": "The observed assignments need a common work location to identify this contrast.",
     "unsupported": "The contrast is unidentified under these assignments and constraints.",
@@ -108,6 +109,7 @@ def with_anchor_sensitivity(analysis, *, rater, difference, scenarios, intervals
     project.validate_analysis(analysis)
     fit = analysis.get("fit_settings", {})
     if ((fit.get("model"), fit.get("method")) != ("RSM", "MML")
+            or analysis["result"]["config"].get("estimate_population_sd", False)
             or fit.get("anchors") or fit.get("group_anchors")):
         raise ValueError("Anchor sensitivity requires an unanchored fixed-SD MML RSM as the reference")
     project.require_reportable_input(analysis)
@@ -124,6 +126,7 @@ def with_anchor_sensitivity(analysis, *, rater, difference, scenarios, intervals
     args = dict(person=fit["person_col"], facets=fit["facet_cols"], score=fit["score_col"],
                 rater=rater, difference=difference, positive_facets=fit.get("positive_facets"))
     reference = check_rater_contrast(data, **args, noncenter_facet=origin)
+    difference = [term["rater_level"] for term in reference["contrast_weights"]]
     occasion_info = _occasion_info(analysis, rater, difference, occasion) if occasion is not None else None
     receiving = set(analysis["result"]["prep"]["levels"]["Person"])
     names = {REFERENCE}
@@ -170,12 +173,15 @@ def with_anchor_sensitivity(analysis, *, rater, difference, scenarios, intervals
                 calibration["source"] = source_record
         prepared.append((name, audit, sourced_fixed, sourced_means, sd, calibration, scenario_origin))
 
+    # The stored formula is provenance. Its resolved facets are already in the fit options.
+    refit_settings = {k: v for k, v in fit.items() if k not in {"design", "design_terms"}}
+    fixed_by_model = rater in fit.get("dummy_facets", ())
     rows = []
     for name, audit, fixed, means, sd, calibration, scenario_origin in prepared:
-        status = audit["status"]
+        status = "fixed_by_model" if fixed_by_model else audit["status"]
         row = dict(name=name, anchors=fixed, group_anchors=means, noncenter_facet=scenario_origin,
                    population_mean="estimate" if fixed or means else fit.get("population_mean", "fixed_zero"),
-                   support=status, observation_estimable=audit["observation_estimable"],
+                   support=status, observation_estimable=None if fixed_by_model else audit["observation_estimable"],
                    population_prior_sd=sd, calibration=calibration,
                    estimate=None, reason=_HOLD.get(status, ""), fit_id=None)
         labels = analysis["result"]["config"]["facet_levels"][rater]
@@ -187,7 +193,7 @@ def with_anchor_sensitivity(analysis, *, rater, difference, scenarios, intervals
                 if name == REFERENCE:
                     result, fit_id = analysis["result"], analysis["analysis_id"]
                 else:
-                    candidate = basic_analysis.run_basic_analysis(data, **(fit | dict(
+                    candidate = basic_analysis.run_basic_analysis(data, **(refit_settings | dict(
                         anchors=audit["anchors"], group_anchors=audit["group_anchors"],
                         noncenter_facet=scenario_origin, population_prior_sd=sd, compute_pca=False,
                         population_mean="auto", mml_engine=None,
@@ -217,7 +223,7 @@ def with_anchor_sensitivity(analysis, *, rater, difference, scenarios, intervals
 
     out = dict(analysis, anchor_sensitivity=dict(
         version=1, analysis_id=analysis["analysis_id"], rater=rater,
-        difference=[t["rater_level"] for t in reference["contrast_weights"]],
+        difference=difference,
         overlap=reference["overlap"][0], scenarios=rows,
         fit_source=basic_analysis._source_versions(), important_difference=important_difference,
     ))
@@ -271,6 +277,9 @@ def validate_entry(analysis, entry):
                 or not isinstance(row.get("reason"), str) or "fit_id" not in row or "estimate" not in row
                 or "observation_estimable" not in row or row["observation_estimable"] not in (True, False, None)):
             raise project.ProjectError("Invalid anchor sensitivity scenario")
+        if row["support"] == "fixed_by_model" and (entry["rater"] not in fit.get("dummy_facets", ())
+                or row["observation_estimable"] is not None or row["fit_id"] is not None):
+            raise project.ProjectError("A model-fixed contrast must identify a zero-fixed facet and withhold estimation")
         names.add(row["name"])
         if row.get("population_mean", "fixed_zero") not in ("fixed_zero", "estimate"):
             raise project.ProjectError("Invalid anchor population-mean specification")
@@ -408,61 +417,96 @@ def _validate_intervals(analysis, entry, row):
         raise project.ProjectError("An unavailable propagated interval requires a reason")
 
 
-def tables(analysis):
+def reporting_entry(analysis):
+    """Apply current holds to older archives without altering their fingerprint."""
     entry = analysis["anchor_sensitivity"]
-    reference = entry["scenarios"][0]["estimate"]
-    left, right = entry["difference"]
-    signs = {"Person": 1, **analysis["result"]["config"]["facet_signs"]}
-    rows, constraints, intervals = [], [], []
+    if entry["rater"] in analysis["fit_settings"].get("dummy_facets", ()):
+        status, reason = "fixed_by_model", _HOLD["fixed_by_model"]
+        if all(row["support"] == status for row in entry["scenarios"]):
+            return entry
+    elif analysis["result"]["config"].get("estimate_population_sd", False):
+        status, reason = "unsupported", "Anchor sensitivity requires a fixed population SD."
+    else:
+        return entry
+    scenarios = []
     for row in entry["scenarios"]:
-        estimate = row["estimate"]
-        rows.append(dict(Scenario=row["name"], RaterFacet=entry["rater"], FirstLevel=left, SecondLevel=right,
-                         PersonSD=row.get("population_prior_sd", analysis["fit_settings"]["population_prior_sd"]),
-                         PersonMean="estimated" if row.get("calibration") is not None else "fixed_zero",
-                         NoncenterFacet=row["noncenter_facet"], AssignmentSupport=row["support"],
-                         ObservationEstimable=row["observation_estimable"], Estimate=estimate,
-                         ChangeFromNoAnchors=(estimate-reference if estimate is not None and reference is not None else None),
-                         FitID=row["fit_id"], Reason=row["reason"], SupportsFormalInference=False))
+        held = dict(row, support=status, reason=reason, fit_id=None, estimate=None,
+                    observation_estimable=None, level_estimates=None)
         if "interval" in row:
-            intervals.extend(_interval_rows(row, rows[-1]["PersonSD"], entry.get("important_difference")))
+            held["interval"] = dict(se=None, propagated_se=None, sensitivity=None,
+                                    reason=reason, propagation_reason="")
+        scenarios.append(held)
+    return dict(entry, scenarios=scenarios)
+
+
+def _constraint_rows(scenarios, signs):
+    rows = []
+    for row in scenarios:
         for item in row["anchors"]:
-            constraints.append(dict(Scenario=row["name"], Kind="fixed", Facet=item["Facet"], Group="",
-                                    FacetSign=signs[item["Facet"]],
-                                    Levels=json.dumps([item["Level"]], ensure_ascii=False),
-                                    Value=item["Anchor"], Source=item["Source"]))
+            rows.append(dict(Scenario=row["name"], Kind="fixed", Facet=item["Facet"], Group="",
+                             FacetSign=signs[item["Facet"]], Levels=json.dumps([item["Level"]], ensure_ascii=False),
+                             Value=item["Anchor"], Source=item["Source"]))
         by_group = {}
         for item in row["group_anchors"]:
-            key = item["Facet"], item["Group"]
-            by_group.setdefault(key, []).append(item)
+            by_group.setdefault((item["Facet"], item["Group"]), []).append(item)
         for (facet, group), items in by_group.items():
-            constraints.append(dict(Scenario=row["name"], Kind="group_mean", Facet=facet, Group=group,
-                                    FacetSign=signs[facet],
-                                    Levels=json.dumps([item["Level"] for item in items], ensure_ascii=False),
-                                    Value=items[0]["GroupValue"], Source=items[0]["Source"]))
-    overlap = entry["overlap"]
-    works = [dict(WorkColumn=analysis["fit_settings"]["person_col"], Path=overlap["kind"],
-                  FromRater=link["from_rater"], ToRater=link["to_rater"], SharedWorks=len(link["persons"]),
-                  WorkIDs=json.dumps(link["persons"], ensure_ascii=False))
-             for link in (overlap["path"] or [dict(from_rater=left, to_rater=right, persons=[])])]
-    tables = [
-        (TITLE, pd.DataFrame(rows), "Point estimates in native coefficient logits for the first level minus the second. "
-         "The ratings are common to all scenarios. A change in NoncenterFacet changes which facet carries the "
-         "free location. Review the scenario and anchor values together."),
-        (CONSTRAINTS, pd.DataFrame(constraints, columns=["Scenario", "Kind", "Facet", "Group", "FacetSign",
-                                                        "Levels", "Value", "Source"]),
-         "Anchor values in native model logits. With FacetSign = −1 "
-         "the anchor coefficient lowers the predicted score. Each group mean has one row. "
-         "Source is supplied by the analyst."),
-        (WORKS, pd.DataFrame(works), "One observed path between the compared levels. Shared-work links show "
-         "who scored the same work. The assignment status also checks the full facet design."),
-    ]
-    if intervals:
-        tables.append((INTERVALS, pd.DataFrame(intervals),
-            "Pointwise 95% Wald intervals for sensitivity checks under the listed fixed population SD. "
-            "Conditional holds the anchor values fixed. Independent calibration adds their full covariance "
-            "without a cross-sample term. Shared calibration combines both stages' influence for each work. "
-            "Interpret these diagnostic intervals using coverage evidence for the sampling model and assignment."))
-    if info := entry.get("occasion"):
+            rows.append(dict(Scenario=row["name"], Kind="group_mean", Facet=facet, Group=group,
+                             FacetSign=signs[facet], Levels=json.dumps([item["Level"] for item in items], ensure_ascii=False),
+                             Value=items[0]["GroupValue"], Source=items[0]["Source"]))
+    return rows
+
+
+def tables(analysis, *, include):
+    titles = (TITLE, CONSTRAINTS, WORKS, INTERVALS, OCCASIONS, LEVELS)
+    selected = {title for title in titles if include(title)}
+    if not selected:
+        return []
+    entry = reporting_entry(analysis)
+    scenarios = entry["scenarios"]
+    left, right = entry["difference"]
+    default_sd = analysis["fit_settings"]["population_prior_sd"]
+    tables = []
+    if TITLE in selected:
+        reference = scenarios[0]["estimate"]
+        rows = []
+        for row in scenarios:
+            estimate = row["estimate"]
+            mean_mode = row.get("population_mean", "estimate" if row.get("calibration") else "fixed_zero")
+            rows.append(dict(Scenario=row["name"], RaterFacet=entry["rater"], FirstLevel=left, SecondLevel=right,
+                             PersonSD=row.get("population_prior_sd", default_sd),
+                             PersonMean="estimated" if mean_mode == "estimate" else "fixed_zero",
+                             NoncenterFacet=row["noncenter_facet"], AssignmentSupport=row["support"],
+                             ObservationEstimable=row["observation_estimable"], Estimate=estimate,
+                             ChangeFromNoAnchors=(estimate-reference if estimate is not None and reference is not None else None),
+                             FitID=row["fit_id"], Reason=row["reason"], SupportsFormalInference=False))
+        tables.append((TITLE, pd.DataFrame(rows), "Severity of the first level minus the second, in logits. "
+            "A positive difference means the first level lowers expected scores more. The ratings are common "
+            "to all scenarios. Review the location constraint and anchor values together."))
+    if CONSTRAINTS in selected:
+        signs = {"Person": 1, **analysis["result"]["config"]["facet_signs"]}
+        constraints = _constraint_rows(scenarios, signs)
+        tables.append((CONSTRAINTS, pd.DataFrame(constraints, columns=["Scenario", "Kind", "Facet", "Group", "FacetSign",
+                                                                       "Levels", "Value", "Source"]),
+            "Anchor values in native model logits. With FacetSign = −1 the anchor coefficient lowers the predicted score. "
+            "Each group mean has one row. Source is supplied by the analyst."))
+    if WORKS in selected:
+        overlap = entry["overlap"]
+        works = [dict(WorkColumn=analysis["fit_settings"]["person_col"], Path=overlap["kind"],
+                      FromRater=link["from_rater"], ToRater=link["to_rater"], SharedWorks=len(link["persons"]),
+                      WorkIDs=json.dumps(link["persons"], ensure_ascii=False))
+                 for link in (overlap["path"] or [dict(from_rater=left, to_rater=right, persons=[])])]
+        tables.append((WORKS, pd.DataFrame(works), "One observed path between the compared levels. Shared-work links show "
+            "who scored the same work. The assignment status also checks the full facet design."))
+    if INTERVALS in selected:
+        intervals = [item for row in scenarios if "interval" in row
+                     for item in _interval_rows(row, row.get("population_prior_sd", default_sd), entry.get("important_difference"))]
+        if intervals:
+            tables.append((INTERVALS, pd.DataFrame(intervals),
+                "Pointwise 95% Wald intervals for sensitivity checks under the listed fixed population SD. "
+                "Conditional holds the anchor values fixed. Independent calibration adds their full covariance "
+                "without a cross-sample term. Shared calibration combines both stages' influence for each work. "
+                "Interpret these diagnostic intervals using coverage evidence for the sampling model and assignment."))
+    if OCCASIONS in selected and (info := entry.get("occasion")):
         tables.append((OCCASIONS, pd.DataFrame([dict(
             OccasionColumn=info["column"], FirstOccasion=info["first"], SecondOccasion=info["second"],
             FirstOccasionWorks=len(info["first_works"]), SecondOccasionWorks=len(info["second_works"]),
@@ -470,7 +514,8 @@ def tables(analysis):
         )]), "All fitted works shared by the selected occasions, regardless of rater. This is distinct from the "
             "selected raters' shared-work path and from CalibrationWorks/OverlapWorks in the interval table. "
             "The contrast is FirstLevel minus SecondLevel; shared works alone do not remove occasion/mode confounding."))
-    tables.append((LEVELS, anchor_levels.table(analysis), anchor_levels.NOTE))
+    if LEVELS in selected:
+        tables.append((LEVELS, anchor_levels.table(analysis, entry), anchor_levels.NOTE))
     return tables
 
 

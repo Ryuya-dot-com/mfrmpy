@@ -21,7 +21,8 @@ import numpy as np
 import pandas as pd
 
 
-FIT_MNSQ_THRESHOLDS: tuple[float, ...] = (0.5, 1.5, 2.0)
+DEFAULT_MNSQ_RANGE: tuple[float, float] = (0.7, 1.3)
+FIT_MNSQ_THRESHOLDS: tuple[float, ...] = (0.7, 1.3, 2.0)
 FIT_DISPLAY_DECIMALS = 3
 BIAS_DISPLAY_DECIMALS = 4
 _IDENTIFIER_COLUMNS = (
@@ -37,24 +38,45 @@ _IDENTIFIER_COLUMNS = (
 )
 
 
-def classify_fit_mnsq(value: Any) -> str:
+def _validate_mnsq_range(mnsq_range: tuple[float, float] | list[float] | None) -> tuple[float, float]:
+    if mnsq_range is None:
+        return DEFAULT_MNSQ_RANGE
+    if not isinstance(mnsq_range, (tuple, list)) or len(mnsq_range) != 2:
+        raise ValueError("mnsq_range must be a pair of (lower, upper) bounds")
+    lo, hi = float(mnsq_range[0]), float(mnsq_range[1])
+    if not (np.isfinite(lo) and np.isfinite(hi) and 0.0 < lo < hi):
+        raise ValueError("mnsq_range bounds must be finite with 0 < lower < upper")
+    return lo, hi
+
+
+def _fit_mnsq_rule_text(lo: float, hi: float) -> str:
+    if hi < 2.0:
+        return (
+            f"unrounded MNSQ: <{lo:.2f} overfit; {lo:.2f}-{hi:.2f} acceptable; "
+            f">{hi:.2f}-2.00 noisy; >2.00 distorting"
+        )
+    return f"unrounded MNSQ: <{lo:.2f} overfit; {lo:.2f}-{hi:.2f} acceptable; >{hi:.2f} distorting"
+
+
+def classify_fit_mnsq(value: Any, *, mnsq_range: tuple[float, float] | None = None) -> str:
     """Classify a mean-square fit value using explicit endpoint semantics.
 
-    Exact 0.50 and 1.50 are acceptable, and exact 2.00 is noisy.  Thus the
-    bands are ``<0.50``, ``[0.50, 1.50]``, ``(1.50, 2.00]``, and ``>2.00``.
+    With the default ``mnsq_range=(0.70, 1.30)``, exact 0.70 and 1.30 are
+    acceptable, and exact 2.00 is noisy. Thus the bands are ``<0.70``,
+    ``[0.70, 1.30]``, ``(1.30, 2.00]``, and ``>2.00``.
     """
-
+    lo, hi = _validate_mnsq_range(mnsq_range)
     try:
         numeric = float(value)
     except (TypeError, ValueError):
         return "unavailable"
     if not np.isfinite(numeric):
         return "unavailable"
-    if numeric < 0.5:
+    if numeric < lo:
         return "overfit"
-    if numeric <= 1.5:
+    if numeric <= hi:
         return "acceptable"
-    if numeric <= 2.0:
+    if hi < 2.0 and numeric <= 2.0:
         return "noisy"
     return "distorting"
 
@@ -71,24 +93,24 @@ def fit_classification_rank(classification: Any) -> int:
     }.get(str(classification), -1)
 
 
-def worst_fit_classification(*values: Any) -> str:
+def worst_fit_classification(*values: Any, mnsq_range: tuple[float, float] | None = None) -> str:
     """Return the worst finite classification among one or more MNSQ values."""
 
-    classes = [classify_fit_mnsq(value) for value in values]
+    classes = [classify_fit_mnsq(value, mnsq_range=mnsq_range) for value in values]
     available = [value for value in classes if value != "unavailable"]
     if not available:
         return "unavailable"
     return max(available, key=fit_classification_rank)
 
 
-def fit_mnsq_review_mask(values: Any) -> pd.Series:
+def fit_mnsq_review_mask(values: Any, *, mnsq_range: tuple[float, float] | None = None) -> pd.Series:
     """Return ``True`` for finite MNSQ values outside the acceptable band."""
 
     if isinstance(values, pd.Series):
         series = pd.to_numeric(values, errors="coerce")
     else:
         series = pd.to_numeric(pd.Series(values), errors="coerce")
-    classes = series.map(classify_fit_mnsq)
+    classes = series.map(lambda v: classify_fit_mnsq(v, mnsq_range=mnsq_range))
     return classes.isin({"overfit", "noisy", "distorting"})
 
 
@@ -167,19 +189,22 @@ def _boundary_evaluation(
     }
 
 
-def evaluate_fit_mnsq(value: Any, *, display_decimals: int = FIT_DISPLAY_DECIMALS) -> dict[str, Any]:
+def evaluate_fit_mnsq(
+    value: Any,
+    *,
+    display_decimals: int = FIT_DISPLAY_DECIMALS,
+    mnsq_range: tuple[float, float] | None = None,
+) -> dict[str, Any]:
     """Audit one MNSQ value against all canonical fit thresholds."""
-
+    lo, hi = _validate_mnsq_range(mnsq_range)
+    thresholds = (lo, hi, 2.0) if hi < 2.0 else (lo, hi)
     result = _boundary_evaluation(
         value,
-        thresholds=FIT_MNSQ_THRESHOLDS,
-        classifier=classify_fit_mnsq,
+        thresholds=thresholds,
+        classifier=lambda v: classify_fit_mnsq(v, mnsq_range=(lo, hi)),
         display_decimals=display_decimals,
     )
-    result["DecisionRule"] = (
-        "unrounded MNSQ: <0.50 overfit; 0.50-1.50 acceptable; "
-        ">1.50-2.00 noisy; >2.00 distorting"
-    )
+    result["DecisionRule"] = _fit_mnsq_rule_text(lo, hi)
     return result
 
 
@@ -232,29 +257,35 @@ def audit_fit_decision_stability(
     frame: pd.DataFrame,
     *,
     display_decimals: int = FIT_DISPLAY_DECIMALS,
+    mnsq_range: tuple[float, float] | None = None,
 ) -> pd.DataFrame:
     """Return row-level fit threshold and display-rounding evidence."""
-
+    lo, hi = _validate_mnsq_range(mnsq_range)
+    thresholds = (lo, hi, 2.0) if hi < 2.0 else (lo, hi)
+    rule_text = _fit_mnsq_rule_text(lo, hi)
     mnsq_columns = (
         "Infit",
         "Outfit",
         "InfitMnSq",
         "OutfitMnSq",
+        "PostInfitMnSq",
+        "PostOutfitMnSq",
         "Infit_MNSQ",
         "Outfit_MNSQ",
     )
-    zstd_columns = ("InfitZSTD", "OutfitZSTD", "InfitZStd", "OutfitZStd", "Infit_ZSTD", "Outfit_ZSTD")
+    zstd_columns = (
+        "InfitZSTD", "OutfitZSTD",
+        "PostInfitZSTD", "PostOutfitZSTD",
+        "InfitZStd", "OutfitZStd", "Infit_ZSTD", "Outfit_ZSTD",
+    )
     specifications: list[dict[str, Any]] = []
     for column in mnsq_columns:
         specifications.append({
             "column": column,
-            "thresholds": FIT_MNSQ_THRESHOLDS,
-            "classifier": classify_fit_mnsq,
+            "thresholds": thresholds,
+            "classifier": lambda v, _r=(lo, hi): classify_fit_mnsq(v, mnsq_range=_r),
             "display_decimals": display_decimals,
-            "decision_rule": (
-                "unrounded MNSQ: <0.50 overfit; 0.50-1.50 acceptable; "
-                ">1.50-2.00 noisy; >2.00 distorting"
-            ),
+            "decision_rule": rule_text,
         })
     for column in zstd_columns:
         specifications.append({

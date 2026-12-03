@@ -3,9 +3,8 @@ from collections import defaultdict, deque
 
 import numpy as np
 import pandas as pd
-from scipy import sparse
 
-from mfrmpy._core.design_rank import RowSpace
+from mfrmpy._core.design_rank import RowSpace, incidence_design
 
 from mfrmpy._core import basic_analysis, engine
 
@@ -39,18 +38,23 @@ def _observed_assignments(data, person, facets, score, rating_min, rating_max, *
     rows = data.loc[keep, [person, *facets]].rename(columns={person: "Person"}).copy()
     if rows.empty and not allow_empty:
         raise ValueError("No observed ratings remain after input exclusions")
-    for col in rows:
-        rows[col] = pd.Categorical(engine.normalized_rating_ids(rows[col]))
     return rows, scores.to_numpy()
 
 
 def _overlap(rows, rater, pair, group_level):
+    path = shared_unit_path(rows, "Person", rater, *pair)
+    kind = "none" if not path else ("direct" if len(path) == 1 else "indirect")
+    return dict(group_level=group_level, kind=kind, path=[
+        dict(from_rater=a, to_rater=b, persons=ids) for a, b, ids in path])
+
+
+def shared_unit_path(rows, unit, facet, left, right):
+    """Shortest path between two facet levels via shared unit IDs."""
     # Traverse the bipartite graph so one commonly rated work costs O(raters) edges.
     by_rater, by_person = defaultdict(set), defaultdict(set)
-    for person_id, rater_id in rows.loc[:, ["Person", rater]].drop_duplicates().itertuples(index=False, name=None):
+    for person_id, rater_id in rows.loc[:, [unit, facet]].drop_duplicates().itertuples(index=False, name=None):
         by_person[person_id].add(rater_id)
         by_rater[rater_id].add(person_id)
-    left, right = pair
     queue = deque([left])
     parent = {left: None}
     seen_people = set()
@@ -67,12 +71,10 @@ def _overlap(rows, rater, pair, group_level):
         node = right
         while node != left:
             previous = parent[node]
-            path.append(dict(from_rater=previous, to_rater=node,
-                             persons=sorted(by_rater[previous] & by_rater[node])))
+            path.append((previous, node, sorted(by_rater[previous] & by_rater[node])))
             node = previous
         path.reverse()
-    kind = "none" if not path else ("direct" if len(path) == 1 else "indirect")
-    return dict(group_level=group_level, kind=kind, path=path)
+    return path
 
 
 def _in_row_space(matrix, target, n_person=0):
@@ -110,23 +112,15 @@ def _design(rows, levels, signs, rater, group, weights, origin=None, fixed=(), m
             for j in range(n_groups):
                 first = n_main + j*n_raters
                 constraints.append(range(first, first+n_raters))
-    matrix = sparse.lil_matrix((len(rows) + len(constraints), dimension))
-    positions = np.arange(len(rows))
-    maps = {f: {level: i for i, level in enumerate(names)} for f, names in levels.items()}
-    codes = {f: rows[f].map(index).to_numpy(dtype=int) for f, index in maps.items()}
-    for f, start in offsets.items():
-        matrix[positions, start+codes[f]] = signs[f]
-    if group is not None:
-        matrix[positions, n_main+codes[rater]+n_raters*codes[group]] = 1
+    matrix = incidence_design(rows, list(levels), levels, signs, constraints,
+                              interaction=(rater, group) if group is not None else None)
     target = np.zeros(dimension)
     for term in weights:
-        i = maps[rater][term["rater_level"]]
-        j = maps[group][term["group_level"]] if group is not None else None
+        i = levels[rater].index(term["rater_level"])
+        j = levels[group].index(term["group_level"]) if group is not None else None
         col = n_main+j*n_raters+i if group is not None else offsets[rater]+i
         target[col] = term["weight"]
-    for i, cols in enumerate(constraints, len(rows)):
-        matrix[i, cols] = 1
-    return matrix.tocsr(), target
+    return matrix, target
 
 
 def _score_support(ratings, scores, bounds, levels, signs, rater, group, weights, observation_estimable):
@@ -160,8 +154,7 @@ def _planned_rows(data, person, facets):
         raise ValueError("planned_assignments requires a nonempty table with the work and all selected facet columns")
     if any(engine._blank_or_na_mask(data[col]).any() for col in cols):
         raise ValueError("Planned assignments require complete work and facet IDs")
-    rows = data[cols].rename(columns={person: "Person"})
-    return rows.apply(engine.normalized_rating_ids).drop_duplicates().reset_index(drop=True)
+    return data[cols].rename(columns={person: "Person"}).copy()
 
 
 def _restoring_rows(observed, missing, target, n_person=0):
@@ -251,10 +244,25 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     facets = list(facets)
     ratings, scores = _observed_assignments(data, person, facets, score, rating_min, rating_max,
                                            allow_empty=planned_assignments is not None)
-    rows = ratings.drop_duplicates()
     included = len(ratings)
-    levels = {f: list(rows[f].cat.categories) for f in rows}
     planned = None if planned_assignments is None else _planned_rows(planned_assignments, person, facets)
+    for col in ratings:
+        labels = engine.normalized_rating_ids(ratings[col])
+        if planned is not None:
+            expected = engine.normalized_rating_ids(planned[col])
+            # Each roster has unambiguous spelling. Whitespace may differ
+            # between rosters, but a string ID cannot stand in for a numeric ID.
+            originals = pd.Series(
+                [v.strip() if isinstance(v, str) else v for source in (ratings[col], planned[col]) for v in source],
+                dtype=object, name=col)
+            normalized = pd.Series(np.concatenate([labels.to_numpy(), expected.to_numpy()]))
+            engine.validate_rating_id_mapping(originals, normalized)
+            planned[col] = expected
+        ratings[col] = pd.Categorical(labels)
+    if planned is not None:
+        planned = planned.drop_duplicates().reset_index(drop=True)
+    rows = ratings.drop_duplicates()
+    levels = {f: list(rows[f].cat.categories) for f in rows}
     if group is not None and not shared_work_locations:
         work_groups = rows[["Person", group]]
         if planned is not None:

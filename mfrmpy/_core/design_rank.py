@@ -21,7 +21,15 @@ class RowSpace:
         self.shape = matrix.shape
         personal = matrix[:, :n_person]
         candidates = np.flatnonzero(np.diff(personal.indptr) == 1)
-        columns = personal.indices[personal.indptr[candidates]]
+        # A small pivot amplifies roundoff in the reduced design. Pick the
+        # strongest available loading for each unit before eliminating it.
+        entries = personal.indptr[candidates]
+        columns = personal.indices[entries]
+        magnitudes = np.abs(personal.data[entries])
+        maxima = np.zeros(n_person)
+        np.maximum.at(maxima, columns, magnitudes)
+        strongest = magnitudes == maxima[columns]
+        candidates, columns = candidates[strongest], columns[strongest]
         self.pivots, first = np.unique(columns, return_index=True)
         rows = candidates[first]
         values = personal.data[personal.indptr[rows]]
@@ -78,24 +86,36 @@ class RowSpace:
         return bool(np.linalg.norm(residual) <= self.tolerance * max(1., norm))
 
 
-def incidence_design(data, facets, levels, signs, constraints=()):
+def incidence_design(data, facets, levels, signs, constraints=(), *, interaction=None):
     """Sparse signed incidence, followed by homogeneous constraint rows."""
     offsets = np.cumsum([0, *[len(levels[f]) for f in facets]])
-    row = []
-    col = []
-    value = []
-    for f, start in zip(facets, offsets):
+    width = len(facets) + int(interaction is not None)
+    dimension = int(offsets[-1])
+    if interaction is not None:
+        rater, group = interaction
+        dimension += len(levels[rater]) * len(levels[group])
+    index_dtype = np.int32 if max(len(data) * width, dimension) <= np.iinfo(np.int32).max else np.int64
+    indices = np.empty((len(data), width), dtype=index_dtype)
+    row_values = [signs[f] for f in facets]
+    for j, f in enumerate(facets):
         lookup = {level: i for i, level in enumerate(levels[f])}
-        indices = data[f].map(lookup).to_numpy(dtype=int)
-        row.extend(range(len(data)))
-        col.extend(start + indices)
-        value.extend([signs[f]] * len(data))
-    for i, indices in enumerate(constraints, len(data)):
-        indices = list(indices)
-        row.extend([i] * len(indices))
-        col.extend(indices)
-        value.extend([1.] * len(indices))
-    return sparse.csr_matrix((value, (row, col)), shape=(len(data) + len(constraints), int(offsets[-1])))
+        indices[:, j] = offsets[j] + data[f].map(lookup).to_numpy(dtype=int)
+    if interaction is not None:
+        r, g = facets.index(rater), facets.index(group)
+        indices[:, -1] = (offsets[-1] + indices[:, r] - offsets[r]
+                          + len(levels[rater]) * (indices[:, g] - offsets[g]))
+        row_values.append(1.)
+    values = np.tile(np.asarray(row_values, dtype=float), len(data))
+    indptr = np.arange(len(data) + 1, dtype=index_dtype) * width
+    observed = sparse.csr_matrix((values, indices.ravel(), indptr), shape=(len(data), dimension))
+    if not len(constraints):
+        return observed
+    lengths = [len(row) for row in constraints]
+    columns = np.fromiter((i for row in constraints for i in row), dtype=np.intp, count=sum(lengths))
+    constrained = sparse.csr_matrix((np.ones(len(columns)), columns, np.cumsum([0, *lengths])),
+                                    shape=(len(constraints), dimension))
+    constrained.sum_duplicates()
+    return sparse.vstack([observed, constrained], format="csr")
 
 
 def constraint_indices(specs):

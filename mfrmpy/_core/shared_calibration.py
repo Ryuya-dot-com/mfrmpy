@@ -43,6 +43,8 @@ def source_settings(source, target, fixed, rater, rating_id, *, facet=None, leve
     source_facet = facet if mapped else rater
     if (source_facet not in src["facet_names"] or
             (src["method"], src["model"]) != ("MML", "RSM")
+            or src.get("estimate_population_sd", False)
+            or source_facet in source["fit_settings"].get("dummy_facets", ())
             or source["fit_settings"].get("anchors") or source["fit_settings"].get("group_anchors")
             or (src["rating_min"], src["n_cat"]) != (dst["rating_min"], dst["n_cat"])):
         raise ValueError("Use unanchored fixed-SD MML RSM calibration with a fitted source facet and matching rating scale")

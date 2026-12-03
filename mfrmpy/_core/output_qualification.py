@@ -19,6 +19,7 @@ import pandas as pd
 OUTPUT_QUALIFICATION_SCHEMA_VERSION = "mfrm_output_qualification_v1"
 FREE_SD_MML_INFERENCE_HOLD_REASON = "stat.mml_free_sd.numerical_qualification_pending"
 FIXED_SD_MML_INFERENCE_HOLD_REASON = "stat.mml_fixed_sd.numerical_qualification_pending"
+ESTIMATED_SD_MML_INFERENCE_HOLD_REASON = "stat.mml_estimated_sd.numerical_qualification_pending"
 OPTIMIZER_TERMINATION_HOLD_REASON = "stat.estimation.optimizer_termination_unverified"
 JMLE_RANK_DEFICIENT_HOLD_REASON = "stat.jmle.eta_rank_deficient"
 JMLE_AUDIT_SIZE_LIMIT_HOLD_REASON = "stat.jmle.identifiability_audit_size_limit"
@@ -384,18 +385,35 @@ def identifiability_audit_state(result) -> str:
     return status
 
 
+def _is_joint_free_sd(config) -> bool:
+    """Only the grouped-kernel (joint) engine keeps the blanket free-SD hold.
+
+    Ordinary engines estimate the SD inside the retained numerical review's
+    scope, so their general outputs are gated by that review instead.
+    """
+    return bool(isinstance(config, dict) and config.get("estimate_population_sd", False)
+                and config.get("mml_engine") == "joint")
+
+
 def mml_inference_hold_reason(config) -> str:
     if not isinstance(config, dict) or str(config.get("method", "")).upper() != "MML":
         return ""
-    return (FREE_SD_MML_INFERENCE_HOLD_REASON if config.get("estimate_population_sd", False)
-            else FIXED_SD_MML_INFERENCE_HOLD_REASON)
+    if config.get("estimate_population_sd", False):
+        return (FREE_SD_MML_INFERENCE_HOLD_REASON if _is_joint_free_sd(config)
+                else ESTIMATED_SD_MML_INFERENCE_HOLD_REASON)
+    return FIXED_SD_MML_INFERENCE_HOLD_REASON
 
 
 def mml_inference_hold_message(config) -> str:
     if not mml_inference_hold_reason(config):
         return ""
-    if config.get("estimate_population_sd", False):
+    if _is_joint_free_sd(config):
         return "Free-population-SD MML numerical accuracy and sampling uncertainty remain unqualified."
+    if config.get("estimate_population_sd", False):
+        return (
+            "Estimated-population-SD MML general measure and reliability tables do not establish formal inference "
+            "(SupportsFormalInference=FALSE; general SEs and intervals are screening_only)."
+        )
     return (
         "Fixed-population-SD MML general measure and reliability tables do not establish formal inference "
         "(SupportsFormalInference=FALSE; general SEs and intervals are screening_only)."
@@ -445,7 +463,7 @@ def calibration_inference_hold_reason(result) -> str:
     """Requalify current and saved results, separating non-convergence, rank deficiency and audit limits."""
     result = result or {}
     config = result.get("config", {})
-    if isinstance(config, dict) and str(config.get("method", "")).upper() == "MML" and config.get("estimate_population_sd", False):
+    if isinstance(config, dict) and str(config.get("method", "")).upper() == "MML" and _is_joint_free_sd(config):
         return FREE_SD_MML_INFERENCE_HOLD_REASON
     jmle_reason = jmle_inference_hold_reason(result)
     if jmle_reason and jmle_reason != JMLE_AUDIT_SIZE_LIMIT_HOLD_REASON:
@@ -470,7 +488,8 @@ def calibration_inference_hold_message(result) -> str:
         return "Successful optimizer termination has not been established; review the numerical diagnostics."
     if msg := boundary_and_support_hold_message(reason):
         return msg
-    if reason in {FREE_SD_MML_INFERENCE_HOLD_REASON, FIXED_SD_MML_INFERENCE_HOLD_REASON}:
+    if reason in {FREE_SD_MML_INFERENCE_HOLD_REASON, FIXED_SD_MML_INFERENCE_HOLD_REASON,
+                  ESTIMATED_SD_MML_INFERENCE_HOLD_REASON}:
         return mml_inference_hold_message(result.get("config"))
     return jmle_inference_hold_message(result)
 
@@ -481,7 +500,7 @@ def calibration_screening_block_reason(result) -> str:
     if "opt" in result and not optimizer_termination_established(result):
         return OPTIMIZER_TERMINATION_HOLD_REASON
     config = result.get("config", {})
-    if isinstance(config, dict) and str(config.get("method", "")).upper() == "MML" and config.get("estimate_population_sd", False):
+    if isinstance(config, dict) and str(config.get("method", "")).upper() == "MML" and _is_joint_free_sd(config):
         return FREE_SD_MML_INFERENCE_HOLD_REASON
     if (isinstance(config, dict) and str(config.get("method", "")).upper() == "JMLE"
             and config.get("jmle_facet_boundary_review", False)):
@@ -556,6 +575,8 @@ def run_qualification_state(result) -> dict[str, object]:
         state = "facet_score_boundary"
     elif ident_state == "audit_size_limit":
         state = "audit_size_limit_unverified"
+    elif method == "MML" and config.get("estimate_population_sd"):
+        state = "estimated_sd_mml_exploratory"
     elif method == "MML":
         state = "fixed_sd_mml_exploratory"
     else:

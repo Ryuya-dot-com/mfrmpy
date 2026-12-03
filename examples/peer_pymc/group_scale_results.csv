@@ -1,0 +1,36 @@
+target,support,finite_unit_mean_estimable,mean,low95,high95,width95,difference,group,reference,n_ratings,invariant_raters,case,divergences,max_rhat,min_ess_bulk,min_ess_tail
+population_mean_difference,unlinked,False,0.7497662255665135,-0.7716214185552053,2.2454769928437854,3.0170984113989907,,B,A,480,(),common_rubric,0.0,1.005847930016634,1031.7485362442173,1567.359074614862
+reference_sd,distribution_parameter,,1.1859884087224735,0.8641057033251474,1.5777949532172393,0.7136892498920919,,B,A,480,(),common_rubric,0.0,1.005847930016634,1031.7485362442173,1567.359074614862
+group_sd,distribution_parameter,,1.807829162481666,1.3520457382781206,2.3658644595960645,1.013818721317944,,B,A,480,(),common_rubric,0.0,1.005847930016634,1031.7485362442173,1567.359074614862
+variance_ratio,distribution_parameter,,2.4887798229187665,1.133555527588669,4.695015829382602,3.5614603017939332,,B,A,480,(),common_rubric,0.0,1.005847930016634,1031.7485362442173,1567.359074614862
+relative_severity_difference,observed,,0.8585928390015596,0.1445515669707612,1.60682127063733,1.4622697036665686,"('R3', 'R1')",B,A,480,(),common_rubric,0.0,1.005847930016634,1031.7485362442173,1567.359074614862
+population_mean_difference,linked,True,0.9373119957051752,0.16944409410891595,1.7331781060129603,1.5637340119040444,,B,A,480,"('R1',)",invariant_R1,0.0,1.0027664134873444,1199.127102193839,2077.228478841435
+reference_sd,distribution_parameter,,1.1930166574565315,0.8694203845119874,1.5845447741664318,0.7151243896544444,,B,A,480,"('R1',)",invariant_R1,0.0,1.0027664134873444,1199.127102193839,2077.228478841435
+group_sd,distribution_parameter,,1.828898437102044,1.3664248113953272,2.38478919288734,1.0183643814920127,,B,A,480,"('R1',)",invariant_R1,0.0,1.0027664134873444,1199.127102193839,2077.228478841435
+variance_ratio,distribution_parameter,,2.514937983017493,1.169295742491596,4.798332578688669,3.6290368361970726,,B,A,480,"('R1',)",invariant_R1,0.0,1.0027664134873444,1199.127102193839,2077.228478841435
+relative_severity_difference,observed,,0.8355825897226835,0.15066149906027498,1.537890275435562,1.3872287763752869,"('R3', 'R1')",B,A,480,"('R1',)",invariant_R1,0.0,1.0027664134873444,1199.127102193839,2077.228478841435
+population_mean_difference,unlinked,False,,,,,,B,A,480,"('R1',)",all_item_locations_vary,,,,
+reference_sd,distribution_parameter,,,,,,,B,A,480,"('R1',)",all_item_locations_vary,,,,
+group_sd,distribution_parameter,,,,,,,B,A,480,"('R1',)",all_item_locations_vary,,,,
+variance_ratio,distribution_parameter,,,,,,,B,A,480,"('R1',)",all_item_locations_vary,,,,
+relative_severity_difference,observed,,,,,,"('R3', 'R1')",B,A,480,"('R1',)",all_item_locations_vary,,,,
+population_mean_difference,unlinked,False,,,,,,B,A,480,"('R1',)",all_step_locations_vary,,,,
+reference_sd,distribution_parameter,,,,,,,B,A,480,"('R1',)",all_step_locations_vary,,,,
+group_sd,distribution_parameter,,,,,,,B,A,480,"('R1',)",all_step_locations_vary,,,,
+variance_ratio,distribution_parameter,,,,,,,B,A,480,"('R1',)",all_step_locations_vary,,,,
+relative_severity_difference,observed,,,,,,"('R3', 'R1')",B,A,480,"('R1',)",all_step_locations_vary,,,,
+population_mean_difference,linked,True,,,,,,B,A,480,"('R1',)",partial_invariance,,,,
+reference_sd,distribution_parameter,,,,,,,B,A,480,"('R1',)",partial_invariance,,,,
+group_sd,distribution_parameter,,,,,,,B,A,480,"('R1',)",partial_invariance,,,,
+variance_ratio,distribution_parameter,,,,,,,B,A,480,"('R1',)",partial_invariance,,,,
+relative_severity_difference,observed,,,,,,"('R3', 'R1')",B,A,480,"('R1',)",partial_invariance,,,,
+population_mean_difference,linked,False,0.7270051419706905,-0.06779330947884722,1.5489537925734964,1.6167471020523436,,B,A,432,"('R1',)",missing_B_overlap,0.0,1.0036644914932633,1454.0679283349107,2096.175749752293
+reference_sd,distribution_parameter,,1.190742125321742,0.8537996423935311,1.6062020854830905,0.7524024430895594,,B,A,432,"('R1',)",missing_B_overlap,0.0,1.0036644914932633,1454.0679283349107,2096.175749752293
+group_sd,distribution_parameter,,1.8445245911628863,1.3487054657390398,2.4581112290815694,1.1094057633425296,,B,A,432,"('R1',)",missing_B_overlap,0.0,1.0036644914932633,1454.0679283349107,2096.175749752293
+variance_ratio,distribution_parameter,,2.576932807263128,1.14924825986012,4.947706576750209,3.7984583168900885,,B,A,432,"('R1',)",missing_B_overlap,0.0,1.0036644914932633,1454.0679283349107,2096.175749752293
+relative_severity_difference,assumption_dependent,,0.047692246805175774,-1.278077695913207,1.290050203647592,2.568127899560799,"('R3', 'R1')",B,A,432,"('R1',)",missing_B_overlap,0.0,1.0036644914932633,1454.0679283349107,2096.175749752293
+population_mean_difference,linked,True,0.22483488281793323,-0.5289290438075726,1.0045550529333915,1.5334840967409642,,B,A,480,"('R3',)",invariant_R3,0.0,1.0030485006580454,1418.3043379143207,2329.5130868502106
+reference_sd,distribution_parameter,,1.1880842234509879,0.8626062818373217,1.5849791749225755,0.7223728930852538,,B,A,480,"('R3',)",invariant_R3,0.0,1.0030485006580454,1418.3043379143207,2329.5130868502106
+group_sd,distribution_parameter,,1.8174558872228086,1.3651261132770365,2.377231565145268,1.0121054518682315,,B,A,480,"('R3',)",invariant_R3,0.0,1.0030485006580454,1418.3043379143207,2329.5130868502106
+variance_ratio,distribution_parameter,,2.510572474238161,1.152915440856738,4.767897587721692,3.6149821468649543,,B,A,480,"('R3',)",invariant_R3,0.0,1.0030485006580454,1418.3043379143207,2329.5130868502106
+relative_severity_difference,observed,,0.7832798207036419,0.06186021277528653,1.4870782498281356,1.425218037052849,"('R3', 'R1')",B,A,480,"('R3',)",invariant_R3,0.0,1.0030485006580454,1418.3043379143207,2329.5130868502106

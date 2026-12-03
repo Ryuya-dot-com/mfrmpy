@@ -43,17 +43,10 @@ def _source_versions():
     if build_record.exists():
         source_hashes = json.loads(build_record.read_text(encoding="utf-8"))["source_sha256"]
     else:
-        modules = (engine, output_qualification, reporting_facts, project)
-        paths = [Path(module.__file__) for module in modules] + [Path(__file__)]
-        for name in ("anchor_intervals", "anchor_levels", "anchor_sensitivity", "shared_calibration", "rater_contrast", "design_rank", "desktop_analysis", "desktop_examples",
-                     "desktop_outputs", "bias_analysis", "generalizability", "gd_intervals", "multivariate_gd", "unbalanced_gd",
-                     "reliability", "structural_intervals", "joint_interaction", "project_portability",
-                     "mml_fixed_sd_review", "mml_joint"):
-            candidate = Path(__file__).with_name(name + ".py")
-            if candidate.exists():
-                paths.append(candidate)
+        paths = sorted(Path(__file__).parent.glob("*.py"))
         source_hashes = {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
     return {
+        "mfrmpy_version": project.current_package_version(),
         "app_version": engine.APP_VERSION,
         "source_sha256": source_hashes,
         "packages": {name: importlib.metadata.version(name) for name in ("numpy", "pandas", "scipy")},
@@ -192,6 +185,55 @@ def normalize_scale_orientation(
     return norm_nc, [f for f in facet_cols if f in pos_set]
 
 
+def normalize_facet_interactions(pairs, *, facet_cols: list[str]) -> list[list[str]]:
+    """Validate and canonicalize in-model two-way facet interaction pairs."""
+    if pairs is None:
+        return []
+    if isinstance(pairs, (str, bytes)) or not isinstance(pairs, (list, tuple)):
+        raise ValueError("facet_interactions must be a list of (facet_a, facet_b) pairs")
+    out, seen = [], set()
+    for pair in pairs:
+        if isinstance(pair, (str, bytes)) or not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise ValueError("Each facet interaction must be a pair of two facet names")
+        facet_a, facet_b = pair
+        if (not isinstance(facet_a, str) or not isinstance(facet_b, str)
+                or not facet_a.strip() or not facet_b.strip()):
+            raise ValueError("Each facet interaction must name two nonblank facets")
+        facet_a, facet_b = facet_a.strip(), facet_b.strip()
+        for facet in (facet_a, facet_b):
+            if facet not in facet_cols:
+                raise ValueError(f"Interaction facet {facet!r} is not in the selected model facets")
+        if facet_a == facet_b:
+            raise ValueError("A facet interaction needs two distinct facets")
+        marker = frozenset((facet_a, facet_b))
+        if marker in seen:
+            raise ValueError(f"Interaction {facet_a!r}:{facet_b!r} duplicates an earlier interaction")
+        seen.add(marker)
+        if facet_cols.index(facet_a) > facet_cols.index(facet_b):
+            facet_a, facet_b = facet_b, facet_a
+        out.append([facet_a, facet_b])
+    return out
+
+
+def normalize_dummy_facets(facets, *, facet_cols: list[str]) -> list[str]:
+    """Validate facets whose main effect is fixed at zero, in facet order."""
+    if facets is None:
+        return []
+    if isinstance(facets, (str, bytes)) or not isinstance(facets, (list, tuple, set, frozenset)):
+        raise ValueError("dummy_facets must be a list of selected facet names")
+    seen = set()
+    for item in facets:
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError("Each dummy_facets entry must be a nonblank facet name")
+        name = item.strip()
+        if name not in facet_cols:
+            raise ValueError(f"dummy_facets entry {item!r} is not in the selected model facets")
+        if name in seen:
+            raise ValueError(f"dummy_facets entry {item!r} is duplicated")
+        seen.add(name)
+    return [facet for facet in facet_cols if facet in seen]
+
+
 def _finish_analysis(result, data, settings, progress, *, outputs=None):
     compute_pca = bool(settings.get("compute_pca", False))
     umean = float(settings.get("umean", 0.0))
@@ -202,10 +244,13 @@ def _finish_analysis(result, data, settings, progress, *, outputs=None):
         or bool(settings.get("positive_facets"))
     )
     has_anchors = bool(settings.get("anchors") or settings.get("group_anchors"))
+    has_interactions = bool(settings.get("facet_interactions"))
+    has_dummy_facets = bool(settings.get("dummy_facets"))
     analysis = {
         "kind": ("basic-rsm-jmle-v1"
                  if settings["model"] == "RSM" and settings["method"] == "JMLE"
                  and not has_anchors and not compute_pca and not has_rescaling and not has_scale_override
+                 and not has_interactions and not has_dummy_facets
                  else "mfrm-analysis-v2"),
         "analysis_id": engine.build_result_analysis_identity(result).analysis_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -309,17 +354,33 @@ def _is_int(value) -> bool:
     return isinstance(value, (int, np.integer)) and not isinstance(value, (bool, np.bool_))
 
 
+def require_fixed_population(sd, *, estimate_sd, estimate_mean):
+    if sd != 1. or estimate_sd or estimate_mean:
+        raise ValueError("Joint interactions require a fixed N(0,1) population")
+
+
 def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, rating_max,
                        maxit=400, reltol=1e-6, model="RSM", method="JMLE", step_facet=None,
                        quad_points=None, population_prior_sd=1.0, keep_original=True,
                        estimate_population_sd=False, mml_engine=None, population_mean="auto",
+                       population_sd="fixed", mml_engine_defaulted=None, quad_points_defaulted=None,
                        noncenter_facet="Person", positive_facets=None,
-                       anchors=None, group_anchors=None,
-                       compute_pca=False, umean=0.0, uscale=1.0, progress=None, outputs=None):
+                       anchors=None, group_anchors=None, design=None,
+                       facet_interactions=None, dummy_facets=None,
+                       compute_pca=False, umean=0.0, uscale=1.0, progress=None, outputs=None,
+                       _joint_requested=False):
     """Fit once and retain qualified tables. Failure/unknown termination stays so.
 
     Progress identifies phases, not a fabricated percentage. A desktop worker
     owns cancellation; the estimator is never run in the Tk event loop.
+
+    ``mml_engine_defaulted`` and ``quad_points_defaulted`` are recorded
+    provenance, not request settings: they are accepted so stored
+    fit_settings can be replayed into this function, and their values are
+    always recomputed from the request itself. For an estimated population
+    SD, an unspecified engine defaults to Hybrid and unspecified quadrature
+    to GH61; the stored settings then carry the corresponding flag set to
+    True. Explicit engine/quadrature choices are always honored.
     """
     if not isinstance(data, pd.DataFrame) or data.empty:
         raise ValueError("A nonempty long-form ratings table is required")
@@ -336,26 +397,42 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
         raise ValueError("Invalid iteration limit or stopping tolerance")
     maxit, reltol = int(maxit), float(reltol)
     if model not in {"RSM", "PCM"} or method not in {"JMLE", "MML"}:
-        raise ValueError("Desktop analysis supports RSM/PCM with JMLE or fixed-SD MML")
-    if not isinstance(keep_original, (bool, np.bool_)) or not bool(keep_original) or not isinstance(estimate_population_sd, (bool, np.bool_)) or bool(estimate_population_sd):
-        raise ValueError("Requests retain original scores and use fixed population SD")
+        raise ValueError("Desktop analysis supports RSM/PCM with JMLE or MML")
+    if not isinstance(keep_original, (bool, np.bool_)) or not bool(keep_original):
+        raise ValueError("Requests retain original scores")
+    if not isinstance(estimate_population_sd, (bool, np.bool_)) or bool(estimate_population_sd):
+        raise ValueError("estimate_population_sd is not a request setting; use population_sd='estimate' to estimate the population SD")
     if mml_engine not in (None, "EM", "Direct", "Hybrid") or population_mean not in ("auto", "fixed_zero", "estimate"):
         raise ValueError("Choose mml_engine EM/Direct/Hybrid and population_mean auto/fixed_zero/estimate")
-    if method != "MML" and (mml_engine is not None or population_mean != "auto"):
+    if population_sd not in ("fixed", "estimate"):
+        raise ValueError("Choose population_sd fixed/estimate")
+    for provenance in (mml_engine_defaulted, quad_points_defaulted):
+        if provenance is not None and not isinstance(provenance, (bool, np.bool_)):
+            raise ValueError("mml_engine_defaulted and quad_points_defaulted are recorded provenance flags")
+    engine_specified = mml_engine is not None
+    quad_specified = quad_points is not None
+    if method != "MML" and (mml_engine is not None or population_mean != "auto" or population_sd != "fixed"):
         raise ValueError("Population and MML engine options require method='MML'")
-    keep_original, estimate_population_sd = True, False
+    keep_original = True
     if model == "PCM" and step_facet not in facet_cols:
         raise ValueError("PCM requires an explicitly selected step facet")
     if model == "RSM" and step_facet is not None:
         raise ValueError("RSM uses common steps; do not select a PCM step facet")
     if isinstance(population_prior_sd, (bool, np.bool_)) or not np.isfinite(population_prior_sd) or float(population_prior_sd) <= 0:
         raise ValueError("MML requires at least three quadrature points and a positive finite fixed SD")
+    quad_defaulted = False
     if method == "JMLE":
         if (quad_points is not None and (not _is_int(quad_points) or int(quad_points) != 15)) or float(population_prior_sd) != 1.0:
             raise ValueError("Population SD and quadrature settings apply only to MML")
         quad_points = 15
     else:
-        resolved_qp = 31 if quad_points is None else quad_points
+        # An estimated SD defaults to GH61: the global grid theta = sigma*z_k
+        # resolves each person's posterior with too few nodes at GH31 when
+        # sigma is large, displacing the optimum in the log-SD coordinate
+        # beyond the retained review limits (ROADMAP 0.3.0整備4). An explicit
+        # quad_points is always honored, whatever the SD mode.
+        quad_defaulted = not quad_specified and population_sd == "estimate"
+        resolved_qp = (61 if quad_defaulted else 31) if quad_points is None else quad_points
         if not _is_int(resolved_qp) or int(resolved_qp) < 3:
             raise ValueError("MML requires at least three quadrature points and a positive finite fixed SD")
         quad_points = int(resolved_qp)
@@ -400,12 +477,26 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
         observed_levels=observed_levels,
         fixed_pairs={(r["Facet"], r["Level"]) for r in norm_anchors},
     )
-
+    norm_interactions = normalize_facet_interactions(
+        facet_interactions, facet_cols=facet_cols
+    )
+    norm_dummy = normalize_dummy_facets(dummy_facets, facet_cols=facet_cols)
     anchored_facets = {r["Facet"] for r in [*norm_anchors, *norm_groups]} - {"Person"}
+    for facet in norm_dummy:
+        if facet in anchored_facets:
+            raise ValueError(
+                f"Facet {facet!r} cannot be both a dummy facet (main effect "
+                "fixed at zero) and anchored; remove one of the two"
+            )
+
     mean_mode = population_mean
+    engine_defaulted = False
     if method == "MML":
         if mean_mode == "auto":
             mean_mode = "estimate" if anchored_facets else "fixed_zero"
+        if _joint_requested:
+            require_fixed_population(population_prior_sd, estimate_sd=population_sd == "estimate",
+                                     estimate_mean=mean_mode == "estimate")
         if mean_mode == "estimate":
             if norm_noncenter == "Person" and len(anchored_facets) == 1:
                 norm_noncenter = next(iter(anchored_facets))
@@ -413,7 +504,18 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
                 raise ValueError("Estimating the population mean requires an anchored noncenter_facet to fix the origin")
             if mml_engine == "EM":
                 raise ValueError("An estimated population mean requires mml_engine='Direct' or 'Hybrid'")
-        mml_engine = mml_engine or ("Direct" if mean_mode == "estimate" else "EM")
+        if not engine_specified:
+            if population_sd == "estimate":
+                # The EM stopping rule does not reach the retained review's
+                # stationarity limits on the log-SD coordinate; Hybrid's
+                # Direct polish does (ROADMAP 0.3.0整備4). An explicit
+                # engine choice is always honored.
+                mml_engine = "Hybrid"
+                engine_defaulted = True
+            elif mean_mode == "estimate":
+                mml_engine = "Direct"
+            else:
+                mml_engine = "EM"
 
     settings = dict(person_col=person_col, facet_cols=facet_cols, score_col=score_col,
                     rating_min=rating_min, rating_max=rating_max, maxit=maxit, reltol=reltol,
@@ -422,7 +524,12 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
         settings["step_facet"] = step_facet
     if method == "MML":
         settings.update(quad_points=quad_points, population_prior_sd=float(population_prior_sd),
-                        estimate_population_sd=False, mml_engine=mml_engine, population_mean=mean_mode)
+                        estimate_population_sd=(population_sd == "estimate"), population_sd=population_sd,
+                        mml_engine=mml_engine, population_mean=mean_mode)
+        if engine_defaulted:
+            settings["mml_engine_defaulted"] = True
+        if quad_defaulted:
+            settings["quad_points_defaulted"] = True
     if norm_noncenter != "Person":
         settings["noncenter_facet"] = norm_noncenter
     if norm_positive:
@@ -431,6 +538,19 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
         settings["anchors"] = norm_anchors
     if norm_groups:
         settings["group_anchors"] = norm_groups
+    if design is not None:
+        if not isinstance(design, dict) or not isinstance(design.get("source"), str):
+            raise ValueError("design must be a resolved design record from analyze() or fit()")
+        settings["design"] = design["source"]
+        settings["design_terms"] = dict(
+            facets=list(design.get("facets") or []),
+            interactions=[list(pair) for pair in design.get("interactions") or []],
+            dummy_facets=list(design.get("dummy_facets") or []),
+        )
+    if norm_interactions:
+        settings["facet_interactions"] = norm_interactions
+    if norm_dummy:
+        settings["dummy_facets"] = norm_dummy
     if compute_pca:
         settings["compute_pca"] = True
     if (f_umean, f_uscale) != (0.0, 1.0):
@@ -439,7 +559,7 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
 
     estimate_kwargs = {
         k: v for k, v in settings.items()
-        if k not in {"anchors", "group_anchors", "compute_pca", "umean", "uscale", "population_mean"}
+        if k not in {"anchors", "group_anchors", "compute_pca", "umean", "uscale", "population_mean", "population_sd", "design", "design_terms", "mml_engine_defaulted", "quad_points_defaulted"}
     }
     if method == "MML" and mean_mode == "estimate":
         estimate_kwargs["population_formula"] = "~ 1"

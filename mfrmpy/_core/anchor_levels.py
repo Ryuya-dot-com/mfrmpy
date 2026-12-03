@@ -14,7 +14,8 @@ NOTE = (
     "anchors fixed; propagated intervals include calibration uncertainty. Pointwise 95% normal approximations, "
     "not simultaneous intervals. CoverageQualified=False: contrast coverage does not establish level coverage. "
     "Interval overlap is not a test of the difference; use the retained joint covariance or contrast table. "
-    "JointCovariance uses LevelOrder on both axes. Legacy files without level evidence are not refitted."
+    "The first row of each Scenario/Basis carries JointCovariance and its LevelOrder on both axes. "
+    "Severity differences equal minus FacetSign times the native coefficient difference."
 )
 
 
@@ -39,8 +40,9 @@ def validate(analysis, entry, row):
             or not all(isinstance(info[k], str) for k in ("reason", "propagation_reason"))):
         raise project.ProjectError("Invalid retained level estimates")
     weights = np.zeros(n)
-    weights[labels.index(entry["difference"][0])] = 1
-    weights[labels.index(entry["difference"][1])] = -1
+    sign = analysis["result"]["config"]["facet_signs"][entry["rater"]]
+    weights[labels.index(entry["difference"][0])] = -sign
+    weights[labels.index(entry["difference"][1])] = sign
     values = info["estimates"]
     if values is None:
         if row["estimate"] is not None or not info["reason"]:
@@ -115,8 +117,8 @@ def validate(analysis, entry, row):
         raise project.ProjectError("Propagated level covariance disagrees with the retained evidence")
 
 
-def table(analysis):
-    entry, result = analysis["anchor_sensitivity"], analysis["result"]
+def table(analysis, entry, *, include_covariance=True):
+    result = analysis["result"]
     labels = result["config"]["facet_levels"][entry["rater"]]
     critical, rows = norm.ppf(.975), []
     for number, scenario in enumerate(entry["scenarios"]):
@@ -136,6 +138,7 @@ def table(analysis):
         for basis, key, reason_key in bases:
             hold = shared_calibration.retained_quadrature_hold(scenario) if basis == "shared_calibration" else ""
             covariance = None if hold else info.get(key)
+            export_matrix = include_covariance and covariance is not None
             for i, label in enumerate(labels):
                 estimate = info["estimates"][i] if info["estimates"] is not None else None
                 se = float(np.sqrt(max(0., covariance[i][i]))) if covariance is not None else None
@@ -150,6 +153,6 @@ def table(analysis):
                                  Width=2*critical*se if se is not None else None, CILevel=.95,
                                  Origin=origin, FacetSign=result["config"]["facet_signs"][entry["rater"]],
                                  Status=status, Reason=reason, CoverageQualified=False, SupportsFormalInference=False,
-                                 LevelOrder=json.dumps(labels, ensure_ascii=False) if covariance is not None else None,
-                                 JointCovariance=json.dumps(covariance) if covariance is not None else None))
+                                 LevelOrder=json.dumps(labels, ensure_ascii=False) if i == 0 and export_matrix else None,
+                                 JointCovariance=json.dumps(covariance) if i == 0 and export_matrix else None))
     return pd.DataFrame(rows)

@@ -39,6 +39,69 @@ def get_extreme_levels(obs_df, facet_names, rating_min, rating_max):
     return extreme_levels
 
 
+BIAS_SIGN_CONVENTION = "facet_a_measure"
+
+
+def _facet_a_sign_series(tbl: pd.DataFrame, result: dict | None = None) -> pd.Series:
+    cfg = (result.get("config") or {}) if isinstance(result, dict) else {}
+    facet_signs = cfg.get("facet_signs") or {}
+    if "FacetA_Sign" in tbl.columns:
+        raw_s = pd.to_numeric(tbl["FacetA_Sign"], errors="coerce")
+    else:
+        raw_s = pd.Series(np.nan, index=tbl.index, dtype=float)
+    if raw_s.isna().any() and "FacetA" in tbl.columns:
+        inferred = tbl["FacetA"].astype(str).map(
+            lambda f: 1.0 if f == "Person" else float(facet_signs.get(f, -1))
+        )
+        raw_s = raw_s.fillna(inferred)
+    raw_s = raw_s.fillna(-1.0)
+    return pd.Series(np.where(raw_s >= 0, 1.0, -1.0), index=tbl.index, dtype=float)
+
+
+def _to_facet_a_bias_table(
+    tbl: pd.DataFrame,
+    bundle: dict | None = None,
+    result: dict | None = None,
+) -> pd.DataFrame:
+    """Normalize a bias cell table (live or reopened legacy archive) to FacetA's measure scale."""
+    if tbl is None or tbl.empty or "Bias Size" not in tbl.columns:
+        return tbl.copy() if isinstance(tbl, pd.DataFrame) else pd.DataFrame()
+    out = tbl.copy()
+    sign_a = _facet_a_sign_series(out, result=result)
+    is_new = (
+        (isinstance(bundle, dict) and bundle.get("sign_convention") == BIAS_SIGN_CONVENTION)
+        or (
+            "Bias Sign Convention" in out.columns
+            and out["Bias Sign Convention"].astype(str).eq(BIAS_SIGN_CONVENTION).all()
+        )
+    )
+    if is_new:
+        if "Eta Shift" not in out.columns:
+            out["Eta Shift"] = sign_a * pd.to_numeric(out["Bias Size"], errors="coerce")
+        if "Bias Sign Convention" not in out.columns:
+            out["Bias Sign Convention"] = BIAS_SIGN_CONVENTION
+        return out
+
+    eta_shift = pd.to_numeric(out["Bias Size"], errors="coerce")
+    out["Eta Shift"] = eta_shift
+    out["Bias Size"] = sign_a * eta_shift
+    if "Standardized Bias" in out.columns:
+        out["Standardized Bias"] = sign_a * pd.to_numeric(out["Standardized Bias"], errors="coerce")
+    if "Bounded Candidate" in out.columns:
+        out["Bounded Candidate"] = sign_a * pd.to_numeric(out["Bounded Candidate"], errors="coerce")
+    if "Profile CI Lower" in out.columns and "Profile CI Upper" in out.columns:
+        lo = pd.to_numeric(out["Profile CI Lower"], errors="coerce")
+        hi = pd.to_numeric(out["Profile CI Upper"], errors="coerce")
+        neg = sign_a < 0
+        out["Profile CI Lower"] = np.where(neg, -hi, lo)
+        out["Profile CI Upper"] = np.where(neg, -lo, hi)
+    if "FacetA_Measure" in out.columns and "Target Measure" not in out.columns:
+        base_m = pd.to_numeric(out["FacetA_Measure"], errors="coerce")
+        out["Target Measure"] = base_m + out["Bias Size"]
+    out["Bias Sign Convention"] = BIAS_SIGN_CONVENTION
+    return out
+
+
 # =============================================================================
 # Conditional likelihood slices for an additive bias shift
 # Other calibration parameters remain fixed: this is not a nuisance profile.
@@ -462,7 +525,12 @@ def estimate_bias_interaction(
                 step_cum_mat, step_idx_sub, params.get("slopes"), slope_idx_sub)
             fit = _fit_conditional_bias_cell(
                 nll_sub, probability_sub, score_k_sub, slopes, w, max_abs)
-        bias_hat, se = fit["estimate"], fit["se"]
+        sign_a = 1 if facet_a == "Person" else int(config.get("facet_signs", {}).get(facet_a, -1))
+        sign_b = 1 if facet_b == "Person" else int(config.get("facet_signs", {}).get(facet_b, -1))
+        eta_hat, se = fit["estimate"], fit["se"]
+        bias_hat = float(sign_a * eta_hat) if np.isfinite(eta_hat) else np.nan
+        cand_eta = fit["candidate"]
+        cand_hat = float(sign_a * cand_eta) if np.isfinite(cand_eta) else np.nan
         probs = fit["probabilities"]
         infit = outfit = np.nan
         if probs is not None:
@@ -476,8 +544,12 @@ def estimate_bias_interaction(
             if np.all(variance[active] > 0):
                 outfit = float(np.sum(w[active]*residual_sq[active]/variance[active])/np.sum(w[active]))
         profile_ci = fit["ci"]
+        ci_lo = (-profile_ci["upper"] if np.isfinite(profile_ci["upper"]) else np.nan) if sign_a < 0 else profile_ci["lower"]
+        ci_hi = (-profile_ci["lower"] if np.isfinite(profile_ci["lower"]) else np.nan) if sign_a < 0 else profile_ci["upper"]
+        base_meas_a = meas_map.get((facet_a, lvl_a_str), np.nan)
+        target_meas_a = base_meas_a + bias_hat if np.isfinite(base_meas_a) and np.isfinite(bias_hat) else np.nan
         likelihood_basis = (
-            "conditional likelihood slice for one additive bias shift; theta, "
+            "conditional likelihood slice for one local FacetA measure shift; theta, "
             "facets, steps, and slopes fixed; no nuisance reoptimization"
         )
         obs_slice = obs_df.iloc[idx_rows]
@@ -497,6 +569,9 @@ def estimate_bias_interaction(
             "Observd Count": obs_count,
             "Obs-Exp Average": obs_exp_avg,
             "Bias Size": bias_hat,
+            "Eta Shift": eta_hat,
+            "Bias Sign Convention": BIAS_SIGN_CONVENTION,
+            "Target Measure": target_meas_a,
             "S.E.": se,
             "Standardized Bias": standardized,
             "t": np.nan,
@@ -509,7 +584,7 @@ def estimate_bias_interaction(
             "Reference Status": fit["reference_status"],
             "Cell Status": fit["status"],
             "Cell Error": fit["error"],
-            "Bounded Candidate": fit["candidate"],
+            "Bounded Candidate": cand_hat,
             "Search Bound": float(max_abs),
             "Score Residual": fit["score"],
             "Conditional Information": fit["information"],
@@ -517,13 +592,13 @@ def estimate_bias_interaction(
             "PersonN": int(obs_slice.loc[w > 0, "Person"].nunique()) if "Person" in obs_slice else np.nan,
             "Weight Sum": float(np.sum(w)),
             "Weight Sum Squares": float(np.sum(w**2)),
-            "Profile CI Lower": profile_ci["lower"],
-            "Profile CI Upper": profile_ci["upper"],
+            "Profile CI Lower": ci_lo,
+            "Profile CI Upper": ci_hi,
             "Profile CI Level": profile_ci["level"],
             "Profile CI Status": profile_ci["status"],
             "Likelihood Basis": likelihood_basis,
             "SE Basis": (
-                "conditional information for one additive bias shift at fitted "
+                "conditional information for one local measure shift at fitted "
                 "theta, facet, step, and slope values; main-effect uncertainty "
                 "is not propagated"
             ),
@@ -539,15 +614,15 @@ def estimate_bias_interaction(
             "FacetA": facet_a,
             "FacetA_Level": lvl_a_str,
             "FacetA_Index": level_map.get(facet_a, []).index(lvl_a_str) + 1 if lvl_a_str in level_map.get(facet_a, []) else np.nan,
-            "FacetA_Measure": meas_map.get((facet_a, lvl_a_str), np.nan),
+            "FacetA_Measure": base_meas_a,
             "FacetA_SE": se_map.get((facet_a, lvl_a_str), np.nan),
-            "FacetA_Sign": 1 if facet_a == "Person" else config.get("facet_signs", {}).get(facet_a, -1),
+            "FacetA_Sign": sign_a,
             "FacetB": facet_b,
             "FacetB_Level": lvl_b_str,
             "FacetB_Index": level_map.get(facet_b, []).index(lvl_b_str) + 1 if lvl_b_str in level_map.get(facet_b, []) else np.nan,
             "FacetB_Measure": meas_map.get((facet_b, lvl_b_str), np.nan),
             "FacetB_SE": se_map.get((facet_b, lvl_b_str), np.nan),
-            "FacetB_Sign": 1 if facet_b == "Person" else config.get("facet_signs", {}).get(facet_b, -1),
+            "FacetB_Sign": sign_b,
         })
         seq += 1
 
@@ -607,16 +682,21 @@ def estimate_bias_interaction(
             "MaxAbsBias": bias_tbl["Bias Size"].abs().max(),
         }]),
         "calculation_mode": "single_pass_fixed_calibration",
+        "sign_convention": BIAS_SIGN_CONVENTION,
     }
 
 
 def calc_bias_pairwise(bias_tbl, target_facet, context_facet, *, target_sign=None):
     """Technical local contrasts conditional on the fitted calibration.
 
-    Bias Size is an additive eta shift b. For a target with eta coefficient s,
-    the local measure is m + b/s and the contrast is (b1-b2)/s. The shared m
-    cancels exactly. Cell SEs describe disjoint cells with calibration held
-    fixed; joint calibration uncertainty is not available from this table.
+    New bias tables store ``Bias Size`` on ``FacetA``'s measure scale
+    (``Bias Size = s_A * b_eta``; ``Eta Shift = b_eta``), whereas legacy tables
+    without ``Bias Sign Convention`` store the additive eta shift ``b_eta``.
+    For a target with eta coefficient ``s_T``, the local measure is
+    ``m + b_eta / s_T`` (which equals ``m + Bias Size`` when ``target_facet == FacetA``)
+    and the contrast is ``(b_eta1 - b_eta2) / s_T``. The shared ``m`` cancels
+    algebraically. Cell SEs describe disjoint cells with calibration held fixed;
+    joint calibration uncertainty is not available from this table.
     No t reference distribution or pairwise p-value is assigned.
     """
     if bias_tbl is None or bias_tbl.empty:
@@ -650,6 +730,12 @@ def calc_bias_pairwise(bias_tbl, target_facet, context_facet, *, target_sign=Non
     if sub.duplicated([f"{target_prefix}_Level", f"{context_prefix}_Level"]).any():
         raise ValueError("Duplicate target/context cells make the comparison ambiguous.")
 
+    is_facet_a_conv = (
+        "Bias Sign Convention" in sub.columns
+        and sub["Bias Sign Convention"].astype(str).eq(BIAS_SIGN_CONVENTION).all()
+    )
+    has_eta_col = "Eta Shift" in sub.columns
+
     rows = []
     qualification = _output_qualification.bias_pairwise_qualification().to_record()
     for tgt_level, group_df in sub.groupby(f"{target_prefix}_Level"):
@@ -672,13 +758,30 @@ def calc_bias_pairwise(bias_tbl, target_facet, context_facet, *, target_sign=Non
             bias_se1 = float(r1["S.E."]) if np.isfinite(r1["S.E."]) else np.nan
             bias_se2 = float(r2["S.E."]) if np.isfinite(r2["S.E."]) else np.nan
 
-            local1 = tgt_measure + bias1 / target_sign if np.isfinite(tgt_measure) and np.isfinite(bias1) else np.nan
-            local2 = tgt_measure + bias2 / target_sign if np.isfinite(tgt_measure) and np.isfinite(bias2) else np.nan
-            se1 = bias_se1 / abs(target_sign) if np.isfinite(bias1) and np.isfinite(bias_se1) and bias_se1 > 0 else np.nan
-            se2 = bias_se2 / abs(target_sign) if np.isfinite(bias2) and np.isfinite(bias_se2) and bias_se2 > 0 else np.nan
+            if is_facet_a_conv and target_prefix == "FacetA":
+                shift1 = bias1
+                shift2 = bias2
+                contrast = (bias1 - bias2) if np.isfinite(bias1) and np.isfinite(bias2) else np.nan
+            else:
+                if has_eta_col:
+                    eta1 = float(r1["Eta Shift"]) if np.isfinite(r1["Eta Shift"]) else np.nan
+                    eta2 = float(r2["Eta Shift"]) if np.isfinite(r2["Eta Shift"]) else np.nan
+                elif is_facet_a_conv:
+                    sa1 = float(r1["FacetA_Sign"]) if "FacetA_Sign" in r1 and np.isfinite(r1["FacetA_Sign"]) else -1.0
+                    sa2 = float(r2["FacetA_Sign"]) if "FacetA_Sign" in r2 and np.isfinite(r2["FacetA_Sign"]) else -1.0
+                    eta1 = sa1 * bias1 if np.isfinite(bias1) else np.nan
+                    eta2 = sa2 * bias2 if np.isfinite(bias2) else np.nan
+                else:
+                    eta1, eta2 = bias1, bias2
+                shift1 = eta1 / target_sign if np.isfinite(eta1) else np.nan
+                shift2 = eta2 / target_sign if np.isfinite(eta2) else np.nan
+                # Cancel the shared term algebraically before floating-point evaluation.
+                contrast = (eta1 - eta2) / target_sign if np.isfinite(eta1) and np.isfinite(eta2) else np.nan
 
-            # Cancel the shared term algebraically before floating-point evaluation.
-            contrast = (bias1 - bias2) / target_sign if np.isfinite(bias1) and np.isfinite(bias2) else np.nan
+            local1 = tgt_measure + shift1 if np.isfinite(tgt_measure) and np.isfinite(shift1) else np.nan
+            local2 = tgt_measure + shift2 if np.isfinite(tgt_measure) and np.isfinite(shift2) else np.nan
+            se1 = bias_se1 / abs(target_sign) if np.isfinite(shift1) and np.isfinite(bias_se1) and bias_se1 > 0 else np.nan
+            se2 = bias_se2 / abs(target_sign) if np.isfinite(shift2) and np.isfinite(bias_se2) and bias_se2 > 0 else np.nan
             se_contrast = float(np.hypot(se1, se2)) if np.isfinite(se1) and np.isfinite(se2) else np.nan
             standardized = contrast / se_contrast if np.isfinite(contrast) and np.isfinite(se_contrast) and se_contrast > 0 else np.nan
 
@@ -791,7 +894,7 @@ def build_dff_bias_screening_table(
         ])
     settings = _bias_screening_settings(bias_results, alpha=alpha, min_n=min_n, practical_logit=practical_logit)
     alpha, min_n, practical_logit = settings["alpha"], settings["min_n"], settings["practical_logit"]
-    tbl = tbl.reset_index(drop=True)
+    tbl = _to_facet_a_bias_table(tbl, bundle=bias_results if isinstance(bias_results, dict) else None).reset_index(drop=True)
 
     def col_series(name: str, default=np.nan) -> pd.Series:
         if name in tbl.columns:
@@ -846,8 +949,9 @@ def build_dff_bias_screening_table(
     for name, value in _output_qualification.bias_cell_qualification().to_record().items():
         out[name] = value
     out["AbsBias"] = out["BiasSize"].abs()
+    eta_vals = pd.to_numeric(col_series("Eta Shift"), errors="coerce")
     out["Direction"] = np.select(
-        [out["BiasSize"] > 0, out["BiasSize"] < 0],
+        [eta_vals > 0, eta_vals < 0],
         ["Observed higher than expected", "Observed lower than expected"],
         default="No signed departure",
     )
@@ -1364,8 +1468,10 @@ def calc_subsets(obs_df, facet_cols):
 def _bias_table_for_publication(
     all_bias_results: dict | None,
     model: str | None,
+    *,
+    result: dict | None = None,
 ) -> "pd.DataFrame | None":
-    """Export descriptive cells with the current G3 hold, including legacy tables."""
+    """Export descriptive cells with the current G3 hold, normalizing legacy tables to FacetA's measure scale."""
     parts = []
     for pair_key, bundle in (all_bias_results or {}).items():
         if not isinstance(bundle, dict):
@@ -1373,7 +1479,7 @@ def _bias_table_for_publication(
         table = bundle.get("table")
         if not isinstance(table, pd.DataFrame) or table.empty:
             continue
-        rows = table.copy()
+        rows = _to_facet_a_bias_table(table, bundle=bundle, result=result)
         rows.insert(0, "Pair", str(pair_key))
         rows["Use"] = "Withheld"
         if "Cell Status" not in rows:
@@ -1401,7 +1507,9 @@ def _bias_table_caption(model: str | None, table_idx: int | None = None) -> str:
     return (
         (f"Table {table_idx}. " if table_idx is not None else "")
         + f"Descriptive {str(model or '').upper()} interaction estimates. "
-        "Bias Size is an additive eta shift with calibration held fixed. "
+        "Bias Size is the local measure shift in logits on Level A's scale with calibration held fixed "
+        "(when Level A's facet has negative sign such as Rater or Task, positive = stricter/harder than baseline, "
+        "opposite in sign to Observed - Expected). "
         "Validation of tests and intervals is pending: these values are retained only in "
         "technical exports. Use = Withheld: these cells do not establish bias or absence of bias."
     )
@@ -1427,7 +1535,7 @@ def bias_screening_table(
 ) -> "pd.DataFrame | None":
     """Return conditional bias cells with exploratory `screening_only` SE/Z/LR columns.
 
-    Keeps `_bias_table_for_publication` unchanged for Web APA publication exports while
+    Keeps `_bias_table_for_publication` separate for Web APA publication exports while
     exposing retained conditional cell summaries and 1-df conditional LR statistics for
     exploratory screening (`SupportsFormalInference=False`), withholding uncertainty
     whenever calibration screening is blocked or a cell has no interior solution.
@@ -1439,7 +1547,7 @@ def bias_screening_table(
         table = bundle.get("table")
         if not isinstance(table, pd.DataFrame) or table.empty:
             continue
-        rows = table.copy()
+        rows = _to_facet_a_bias_table(table, bundle=bundle, result=result)
         rows.insert(0, "Pair", str(pair_key))
         if "Cell Status" not in rows:
             rows["Cell Status"] = "legacy_unverified"
@@ -1511,8 +1619,11 @@ def bias_screening_caption(model: str | None, result: dict | None = None) -> str
     cal_block = _output_qualification.calibration_screening_block_reason(result) if isinstance(result, dict) else ""
     text = (
         f"Conditional {str(model or '').upper()} interaction screening table with main-effect and step "
-        "calibration held fixed (main-effect uncertainty is not propagated). BiasSize is an additive logit "
-        "shift on eta; SE = 1/sqrt(conditional cell information); Z = BiasSize / SE; LR_ChiSq and LR_Prob "
+        "calibration held fixed (main-effect uncertainty is not propagated). "
+        "ObsExpAvg = Observed - Expected score (positive = higher score than expected); "
+        "BiasSize is the local measure shift in logits on Level A's scale (TargetMeasure = BaseMeasure + BiasSize; "
+        "when Level A's facet has negative sign such as Rater or Task, positive = stricter/harder than baseline, "
+        "opposite in sign to ObsExpAvg); SE = 1/sqrt(conditional cell information); Z = BiasSize / SE; LR_ChiSq and LR_Prob "
         "are 1-df conditional likelihood-ratio slice statistics against BiasSize = 0 (unadjusted across cells). "
         "Use = screening_only (SupportsFormalInference = FALSE): use for exploratory residual/interaction "
         "screening only; use joint_settings for a separately refitted joint interaction model."

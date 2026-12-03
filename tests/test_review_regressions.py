@@ -6,7 +6,129 @@ from scipy import sparse
 
 import mfrmpy
 from mfrmpy._core import engine, project
-from mfrmpy._core.design_rank import RowSpace
+from mfrmpy._core.design_rank import RowSpace, incidence_design
+
+
+def test_mixed_ids_cannot_create_a_link_across_raters_or_rosters():
+    data = pd.DataFrame({"Person": [1, 2, "1", "2"], "Rater": ["A", "A", "B", "B"], "Score": [1, 2, 2, 1]})
+    cfg = dict(person="Person", facets=["Rater"], score="Score", rating_min=1, rating_max=2)
+    contrast = dict(rater="Rater", difference=["B", "A"])
+    with pytest.raises(ValueError, match="Ambiguous IDs"):
+        mfrmpy.fit(data, **cfg)
+    with pytest.raises(ValueError, match="Ambiguous IDs"):
+        mfrmpy.check_rater_contrast(data, **cfg, **contrast)
+    assert mfrmpy.check_design(data, **cfg)["status"] == "invalid_input"
+    with pytest.raises(ValueError, match="Ambiguous IDs"):
+        mfrmpy.check_rater_contrast(data.iloc[:2], **cfg, **contrast, planned_assignments=data.iloc[2:])
+
+    separate = data.assign(Person=["n1", "n2", "s1", "s2"])
+    assert not mfrmpy.check_rater_contrast(separate, **cfg, **contrast)["observation_estimable"]
+    shared = data.assign(Person=[1, 2, 1, 2])
+    assert mfrmpy.check_rater_contrast(shared, **cfg, **contrast)["observation_estimable"]
+    works = data.rename(columns={"Person": "Unit"}).assign(Work=["w1", "w2", "w3", "w4"]).drop(columns="Rater")
+    with pytest.raises(ValueError, match="Ambiguous IDs"):
+        mfrmpy.generate_rating_schedule(works, task=None, window_sizes={"early": 2, "late": 2})
+
+
+def test_saved_fit_with_merged_ids_requires_refit(tmp_path, monkeypatch):
+    data = pd.DataFrame({"Person": [1, 2, "1", "2"], "Rater": ["A", "A", "B", "B"], "Score": [1, 2, 2, 1]})
+    # Produce the earlier preparation behavior and its original fingerprint.
+    with monkeypatch.context() as patch:
+        patch.setattr(engine, "normalized_rating_ids", lambda ids: ids.astype(str).str.strip())
+        a = mfrmpy.fit(data, person="Person", facets=["Rater"], score="Score", rating_min=1, rating_max=2)
+        path = tmp_path / "merged.mfrm"
+        mfrmpy.save_project(path, a)
+    with pytest.warns(UserWarning, match="Ambiguous IDs"):
+        restored = mfrmpy.load_project(path)
+    assert mfrmpy.summary(restored).set_index("Field").at["RunQualificationState", "Value"] == "refit_required"
+    with pytest.raises(mfrmpy.ProjectError, match="Assign distinct IDs"):
+        mfrmpy.tables(restored)
+
+
+@pytest.mark.parametrize("kept", [0, 4])
+def test_preflight_counts_rows_and_categories_with_insufficient_scores(kept):
+    data = pd.DataFrame({"Person": range(6), "Rater": ["A"]*6, "Score": [2]*kept + [None]*(6-kept)})
+    result = mfrmpy.check_design(data, person="Person", facets=["Rater"], score="Score", rating_min=1, rating_max=5)
+    assert result["status"] == "insufficient_data"
+    assert not result["category_support_ok"] and not result["ok"]
+    assert (result["included_rows"], result["excluded_rows"]) == (kept, 6-kept)
+    assert result["unused_categories"] == ([1, 3, 4, 5] if kept else [1, 2, 3, 4, 5])
+
+
+def test_project_roundtrip_with_array_attrs_and_regional_timestamps(tmp_path):
+    data = pd.DataFrame({"Person": ["A", "A", "B", "B"], "Rater": ["X", "Y"]*2, "Score": [0, 1, 3, 5]})
+    winter = pd.Timestamp("2024-01-31 10:00", tz="America/New_York").as_unit("ns")
+    data.attrs.update(weights=np.array([0.4, 0.6]), session=winter)
+    a = mfrmpy.analyze(data, workflow="gd", gd_settings=dict(object_facet="Person", random_facets=["Rater"]))
+    path = tmp_path / "session.mfrm"
+    mfrmpy.save_project(path, a)
+    loaded = mfrmpy.load_project(path)
+    assert loaded["content_fingerprint"] == a["content_fingerprint"]
+    attrs = loaded["input_data"].attrs
+    np.testing.assert_array_equal(attrs["weights"], data.attrs["weights"])
+    assert str(attrs["session"].tz) == "America/New_York" and attrs["session"].unit == winter.unit
+    assert attrs["session"] + pd.DateOffset(months=6) == winter + pd.DateOffset(months=6)
+
+
+def test_project_timestamp_attrs_preserve_instants_across_dst_fallback(tmp_path):
+    from datetime import timedelta, timezone
+    from dateutil.tz import gettz
+
+    zone = gettz("America/New_York")
+    assert zone is not None
+    early = pd.Timestamp("2024-11-03 05:30:00.123456789", tz="UTC").tz_convert(zone)
+    late = early + pd.Timedelta(hours=1)
+    assert early.hour == late.hour and early.utcoffset() != late.utcoffset()
+    data = pd.DataFrame({"Person": ["A", "A", "B", "B"], "Rater": ["X", "Y"] * 2, "Score": [0, 1, 3, 5]})
+    data.attrs.update(start=early, end=late, seconds_offset=early.tz_convert(timezone(timedelta(seconds=42))))
+    fit = mfrmpy.analyze(data, workflow="gd", gd_settings=dict(object_facet="Person", random_facets=["Rater"]))
+    path = tmp_path / "session.mfrm"
+    mfrmpy.save_project(path, fit)
+    restored = mfrmpy.load_project(path)
+    attrs = restored["input_data"].attrs
+    for key in ("start", "end", "seconds_offset"):
+        assert attrs[key] == data.attrs[key]
+        assert attrs[key].utcoffset() == data.attrs[key].utcoffset()
+    assert attrs["end"] - attrs["start"] == pd.Timedelta(hours=1)
+    assert restored["content_fingerprint"] == fit["content_fingerprint"]
+
+
+@pytest.mark.parametrize("facet", ["Table", "Note", "AnalysisID", "ContentFingerprint"])
+def test_csv_preserves_facet_counts_when_provenance_names_collide(facet, tmp_path):
+    data = pd.DataFrame({"Person": ["A", "A", "B", "B"], facet: ["X", "Y"]*2, "Score": [0, 1, 3, 5]})
+    a = mfrmpy.analyze(data, workflow="gd", gd_settings=dict(object_facet="Person", random_facets=[facet],
+                                                              n_max_per_facet=3))
+    title, table, note = mfrmpy.tables(a, "gd_d_study")[0]
+    manifest, exported = mfrmpy.export_csv(a, tmp_path, kind="gd_d_study")
+    pd.testing.assert_frame_equal(pd.read_csv(exported)[table.columns], table.reset_index(drop=True), check_dtype=False)
+    record = pd.read_csv(manifest).iloc[0]
+    assert (record.Title, record.Note) == (title, note)
+    assert (record.AnalysisID, record.ContentFingerprint) == (a["analysis_id"], a["content_fingerprint"])
+
+
+def test_plot_and_tables_reject_the_same_modified_d_study():
+    data = pd.DataFrame({"Person": ["A", "A", "B", "B"], "Rater": ["X", "Y"]*2, "Score": [0, 1, 3, 5]})
+    a = mfrmpy.fit(data, workflow="gd", gd_settings=dict(object_facet="Person", random_facets=["Rater"]))
+    a["gd_analysis"]["result"]["d_study"].loc[:, "G"] = 0.11
+    for read, kind in [(mfrmpy.plot, "gd"), (mfrmpy.tables, "gd_d_study")]:
+        with pytest.raises(mfrmpy.ProjectError, match="content changed"):
+            read(a, kind)
+
+
+def test_sparse_incidence_preserves_interaction_order_and_constraint_rows():
+    levels = dict(Person=["p"], Group=["A", "B", "C"], Rater=["r1", "r2"])
+    data = pd.DataFrame(dict(Person=["p", "p"], Group=["C", "A"], Rater=["r1", "r2"]))
+    expected = np.zeros((4, 12))
+    expected[0, [0, 3, 10]] = 1
+    expected[0, 4] = -1
+    expected[1, [0, 1, 7]] = 1
+    expected[1, 5] = -1
+    expected[2, [1, 4]] = [2, 1]
+    for rows in (2, 0):
+        matrix = incidence_design(data.iloc[:rows], list(levels), levels, dict(Person=1, Group=1, Rater=-1),
+                                  [[4, 1, 1], []], interaction=("Rater", "Group"))
+        assert matrix.has_canonical_format
+        np.testing.assert_array_equal(matrix.toarray(), np.vstack([expected[:rows], expected[2:]]))
 
 
 @pytest.mark.parametrize('number', range(4))

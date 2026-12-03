@@ -1,0 +1,9 @@
+scenario,first_rater,second_rater,source,row_position,Item,Performance,Rater,Script,Speaker
+baseline,B2,A1,baseline,27,Content,C3,B2,C,C3
+baseline,B2,A1,baseline,24,Content,C3,A1,C,C3
+repeat_A1,B2,A1,baseline,27,Content,C3,B2,C,C3
+repeat_A1,B2,A1,baseline,24,Content,C3,A1,C,C3
+invite_A2,A2,A1,candidate,0,Content,C3,A2,C,C3
+invite_A2,A2,A1,baseline,24,Content,C3,A1,C,C3
+invite_A2,B2,A1,baseline,27,Content,C3,B2,C,C3
+invite_A2,B2,A1,baseline,24,Content,C3,A1,C,C3

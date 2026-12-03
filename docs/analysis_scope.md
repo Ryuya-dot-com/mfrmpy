@@ -12,6 +12,11 @@ does not certify those applications.
 
 | Question | Analysis | What to distinguish |
 |---|---|---|
+| Does this assignment identify a contrast in a specified Q/A design? | `RatingDesign.check_contrast()` | The rank check allows free continuous abilities for each person. Estimation precision, population assumptions and skill classifications require separate evidence. [Essay example](../examples/qa_essay/README.md) |
+| Which additional ratings would identify my rater contrast? | `RatingDesign.compare_assignments()` | Compare named additions to the same planned roster. Inspect a sufficient set of assignments for each contrast and check actual participation after scoring. [Score-free API and example](python_library.md#compare-proposed-assignments-before-collecting-scores) |
+| Can these raters be compared across schools or peer panels? | `RatingDesign.rater_model()` and optional PyMC | Declare which units share each trait. The same severity contrast reports structural location support and, after sampling, a model-conditional credible interval. [API and assumptions](python_library.md#compare-rater-severity-across-groups-with-pymc) |
+| Which assumptions link ability distributions across groups? | `RaterModel.group_scale()` | An observed reference group fixes the mean origin. Shared rater and rubric effects can link locations. Group variances are population-model quantities. [Scale specification and report](python_library.md#estimate-group-means-and-variances-on-a-linked-scale) |
+| How much does this comparison change if I choose a different anchor or allow performances of one script to differ? | `compare_assumptions()` | On the same observations, compare the change in the posterior mean, each scenario's interval, and which ratings identify the target under its measurement assumptions. [API and examples](python_library.md#compare-assumptions-on-the-same-observed-ratings) |
 | How do person measures, rater severity and task difficulty compare? | Many-facet RSM or PCM | RSM shares category steps. PCM allows separate steps for levels of the chosen step facet. A main rater effect is not a rater-by-task interaction. |
 | Does a particular combination of facet levels differ from the main-effects pattern? | Conditional bias diagnostics | These hold the original calibration fixed. They identify patterns to investigate, without confirming the presence or absence of bias. |
 | What is the uncertainty in a facet level or a planned difference? | Specified structural intervals for fixed-SD MML | Only targets passing the checks receive intervals. A difference uses the full covariance, not the sum of marginal SEs. |
@@ -79,7 +84,7 @@ Large designs use person-column elimination and a bounded SVD of the reduced
 system. This preserves the distinction between confounding and an unverified
 rank. It does not establish finite estimates or interval coverage. Saving a fit
 before diagnostics and selecting outputs do not relax inference holds.
-[Examples and returned statuses](python_library.md#which-ratings-support-a-rater-comparison-development-version)
+[Examples and returned statuses](python_library.md#which-ratings-support-a-rater-comparison)
 
 ## Annual rater comparisons in the development Python API
 
@@ -169,7 +174,7 @@ raw components and boundary coefficients withhold the corresponding interval.
 Few facet levels can still give poor coverage. The old person-only bootstrap
 remains withheld. The same conditions apply alongside an MFRM analysis; the
 MFRM fit does not validate the normal model for the original scores.
-[Interval assumptions and statuses](python_library.md#approximate-gphi-intervals-development-version)
+[Interval assumptions and statuses](python_library.md#approximate-gphi-intervals)
 
 The development multivariate entry accepts multiple outcomes on the same complete
 balanced crossed cells and explicit nonnegative composite weights. It retains
@@ -180,7 +185,7 @@ covariance matrices or qualify estimated correlations. G/Phi and SEM are reporte
 separately for each outcome and the composite. Multivariate intervals, different
 facet counts by outcome are not supported. Missing/unbalanced/nested designs require
 the separate explicit MINQUE(0) method described below. Fixed-facet conditioning retains its existing elementary-cell checks.
-[Multivariate assumptions and weights](python_library.md#multivariate-scores-and-a-weighted-composite-development-version)
+[Multivariate assumptions and weights](python_library.md#multivariate-scores-and-a-weighted-composite)
 
 The development `method="minque0"` supports one or two random facets, crossed or
 with one non-object facet nested in the other. It estimates single-score variance
@@ -208,7 +213,7 @@ the heterogeneous observed means. MINQUE(0) intervals, arbitrary or person-neste
 layouts, cell replication and fixed-facet aggregation are not supported. Point
 calculations have been checked against mfrmr 0.3.2 and independent dense-kernel
 algebra; interval coverage and estimator efficiency have not been qualified.
-[MINQUE(0) example and retained audit](python_library.md#missing-unbalanced-and-nested-designs-development-version)
+[MINQUE(0) example and retained audit](python_library.md#missing-unbalanced-and-nested-designs)
 
 ## When a result cannot support inference
 

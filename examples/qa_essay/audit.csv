@@ -1,0 +1,5 @@
+plan,model,shared_essay_items,estimable,basis,n_ratings,n_persons,n_profiles
+Crossed,1D,320,True,observed,640,160,8
+Crossed,2D,320,True,observed,640,160,8
+Split,1D,0,False,observed,640,160,4
+Split,2D,0,False,observed,640,160,4

@@ -81,13 +81,56 @@ def wright_map_values(person_table, facet_table):
     return persons, facets
 
 
+_FIT_STAT_SPECS: dict[str, tuple[str, str, bool, bool]] = {
+    "Infit": ("Infit", "Infit", False, False),
+    "InfitMnSq": ("Infit", "Infit", False, False),
+    "Outfit": ("Outfit", "Outfit", False, False),
+    "OutfitMnSq": ("Outfit", "Outfit", False, False),
+    "InfitZSTD": ("InfitZSTD", "Infit", True, False),
+    "OutfitZSTD": ("OutfitZSTD", "Outfit", True, False),
+    "PostInfit": ("PostInfitMnSq", "PostInfit", False, True),
+    "PostInfitMnSq": ("PostInfitMnSq", "PostInfit", False, True),
+    "PostOutfit": ("PostOutfitMnSq", "PostOutfit", False, True),
+    "PostOutfitMnSq": ("PostOutfitMnSq", "PostOutfit", False, True),
+    "PostInfitZSTD": ("PostInfitZSTD", "PostInfit", True, True),
+    "PostOutfitZSTD": ("PostOutfitZSTD", "PostOutfit", True, True),
+}
+
+
+def resolve_fit_statistic(
+    statistic: str,
+    measures: pd.DataFrame | None = None,
+    result: dict | None = None,
+) -> tuple[str, str, bool, bool]:
+    spec = _FIT_STAT_SPECS.get(str(statistic))
+    if spec is None:
+        raise ValueError(
+            "Choose InfitMnSq, OutfitMnSq, InfitZSTD, OutfitZSTD, "
+            "PostInfitMnSq, PostOutfitMnSq, PostInfitZSTD, or PostOutfitZSTD "
+            "(legacy aliases Infit and Outfit are also accepted)"
+        )
+    col_name, stat_base, is_zstd, is_post = spec
+    if is_post and isinstance(result, dict):
+        method = str((result.get("config") or {}).get("method", "")).upper()
+        if method and method != "MML":
+            raise ValueError(
+                "Posterior-integrated fit statistics (PostInfitMnSq / PostOutfitMnSq / "
+                "PostInfitZSTD / PostOutfitZSTD) require method='MML'"
+            )
+    if isinstance(measures, pd.DataFrame):
+        if col_name == "Infit" and "Infit" not in measures.columns and "InfitMnSq" in measures.columns:
+            col_name = "InfitMnSq"
+        elif col_name == "Outfit" and "Outfit" not in measures.columns and "OutfitMnSq" in measures.columns:
+            col_name = "OutfitMnSq"
+    return col_name, stat_base, is_zstd, is_post
+
+
 def pathway_map_values(diagnostics, statistic="InfitZSTD", *, result=None):
-    if statistic not in {"Infit", "Outfit", "InfitZSTD", "OutfitZSTD"}:
-        raise ValueError("Choose Infit, Outfit, InfitZSTD, or OutfitZSTD")
     measures = diagnostics.get("measures")
-    required = {"Estimate", statistic, "Facet", "Level"}
+    col_name, _, _, _ = resolve_fit_statistic(statistic, measures=measures, result=result)
+    required = {"Estimate", col_name, "Facet", "Level"}
     if not isinstance(measures, pd.DataFrame) or not required.issubset(measures):
-        return pd.DataFrame(columns=sorted(required))
+        return pd.DataFrame(columns=sorted({"Estimate", str(statistic), "Facet", "Level"}))
     from mfrmpy._core import engine
     frame = engine.qualify_measures_for_reporting(measures, result, obs_df=diagnostics.get("obs"))
     person = frame["Facet"].astype(str).eq("Person")
@@ -97,9 +140,12 @@ def pathway_map_values(diagnostics, statistic="InfitZSTD", *, result=None):
             frame = frame.loc[~held]
     if "UnboundedFacetEstimate" in frame.columns:
         frame = frame.loc[~frame["UnboundedFacetEstimate"].eq(True).fillna(False)]
-    for name in ("Estimate", statistic):
+    for name in ("Estimate", col_name):
         frame[name] = pd.to_numeric(frame[name], errors="coerce")
-    return frame.loc[np.isfinite(frame["Estimate"]) & np.isfinite(frame[statistic])].copy()
+    out = frame.loc[np.isfinite(frame["Estimate"]) & np.isfinite(frame[col_name])].copy()
+    if str(statistic) != col_name:
+        out[str(statistic)] = out[col_name]
+    return out
 
 
 def map_caution(result, lang="en"):
@@ -176,8 +222,9 @@ def fit_convention_note(diagnostics, lang="en"):
 
 
 def pathway_axis_range(frame, statistic):
+    _, _, is_zstd, _ = resolve_fit_statistic(statistic, measures=frame)
     x = frame[statistic]
-    if statistic in {"Infit", "Outfit"}:
+    if not is_zstd:
         return (0., max(2., float(x.max()) + max(.1, float(x.max() - x.min()) * .12)))
     return (min(-2.8, float(x.min()) - .6), max(2.8, float(x.max()) + .6))
 
@@ -271,19 +318,19 @@ def wright_figure(result):
     return style_figure(figure)
 
 
-def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit"):
+def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_range=(0.70, 1.30)):
     from matplotlib.figure import Figure
-    from mfrmpy._core import engine
+    from mfrmpy._core import decision_stability, engine
 
+    lo_b, hi_b = decision_stability._validate_mnsq_range(mnsq_range)
+    _, stat_base, is_zstd, _ = resolve_fit_statistic(statistic, measures=diagnostics.get("measures"), result=result)
     frame = pathway_map_values(diagnostics, statistic, result=result)
     if facet is not None:
         frame = frame.loc[frame["Facet"].eq(facet)]
     figure = Figure(figsize=(9, 4.8), layout="constrained")
     axes = figure.subplots()
-    is_zstd = statistic in {"InfitZSTD", "OutfitZSTD"}
-    if is_zstd:
-        for x in (-2, 2):
-            axes.axvline(x, linestyle="--", linewidth=.9, color="#8a98a7")
+    for x in ((-2.0, 2.0) if is_zstd else (lo_b, hi_b)):
+        axes.axvline(x, linestyle="--", linewidth=.9, color="#8a98a7")
     axes.axvline(0 if is_zstd else 1, linestyle=":", linewidth=.8, color="#9aa8b5")
     order = list(dict.fromkeys([*result.get("config", {}).get("facet_names", []), "Person", *frame["Facet"].unique()]))
     for index, name in enumerate(order):
@@ -320,7 +367,6 @@ def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit"):
         axes.set_xlim(*pathway_axis_range(frame, statistic))
         axes.margins(y=.22)
         axes.legend(loc="best", frameon=False, fontsize=9)
-    stat_base = statistic[:-4] if is_zstd else statistic
     axes.set(xlabel=f"Approximate {stat_base} ZSTD" if is_zstd else f"{stat_base} MnSq", ylabel="Measure (logits)")
     if is_zstd:
         axes.text(.02, .98, "±2: reference only", va="top", fontsize=9, color="#526274", transform=axes.transAxes)

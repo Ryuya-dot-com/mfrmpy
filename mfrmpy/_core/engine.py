@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import time
+import warnings as _py_warnings
 from collections import OrderedDict
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
@@ -295,6 +296,183 @@ def collapse_sum_zero_gradient(full_grad: np.ndarray) -> np.ndarray:
     if full_grad.size <= 1:
         return np.array([], dtype=float)
     return full_grad[:-1] - full_grad[-1]
+
+
+def sum_zero_basis(n_levels: int) -> np.ndarray:
+    """The ``[I; -1]`` basis mapping free sum-zero coordinates to levels."""
+    n_levels = int(n_levels)
+    if n_levels <= 1:
+        return np.zeros((max(n_levels, 0), 0), dtype=float)
+    return np.vstack([np.eye(n_levels - 1), -np.ones((1, n_levels - 1))])
+
+
+def expand_interaction_free(free: np.ndarray, n_levels_a: int, n_levels_b: int) -> np.ndarray:
+    """Expand free interaction coordinates to the full two-way cell matrix.
+
+    The free block is the ``(La - 1) x (Lb - 1)`` corner ``Gamma`` in
+    row-major order; the full cell matrix is ``B_a @ Gamma @ B_b.T`` with
+    ``B = [I; -1]``, so every row and every column of the expanded matrix
+    sums to zero (two-way zero margins, as in mfrmr's
+    ``two_way_sum_to_zero_margins`` identification). The top-left corner of
+    the expanded matrix is exactly ``Gamma``.
+    """
+    n_levels_a, n_levels_b = int(n_levels_a), int(n_levels_b)
+    free = np.asarray(free, dtype=float).reshape(-1)
+    expected = max(n_levels_a - 1, 0) * max(n_levels_b - 1, 0)
+    if free.size != expected:
+        raise ValueError(
+            f"Expected {expected} free interaction coordinate(s) for a "
+            f"{n_levels_a} x {n_levels_b} interaction, got {free.size}."
+        )
+    if expected == 0:
+        return np.zeros((n_levels_a, n_levels_b), dtype=float)
+    gamma = free.reshape((n_levels_a - 1, n_levels_b - 1))
+    return sum_zero_basis(n_levels_a) @ gamma @ sum_zero_basis(n_levels_b).T
+
+
+def collapse_interaction_gradient(full_grad: np.ndarray, n_levels_a: int, n_levels_b: int) -> np.ndarray:
+    """Apply the two-way expansion Jacobian transpose to a cell gradient."""
+    full_grad = np.asarray(full_grad, dtype=float).reshape(int(n_levels_a), int(n_levels_b))
+    collapsed = sum_zero_basis(n_levels_a).T @ full_grad @ sum_zero_basis(n_levels_b)
+    return np.asarray(collapsed, dtype=float).reshape(-1)
+
+
+def interaction_pair_key(facet_a: str, facet_b: str) -> str:
+    return f"{facet_a}:{facet_b}"
+
+
+def normalize_facet_interactions(facet_interactions, facet_names) -> list:
+    """Validate interaction pairs and canonicalize them to facet order.
+
+    Returns a list of ``[facet_a, facet_b]`` pairs with ``facet_a`` before
+    ``facet_b`` in ``facet_names`` order. Pairs are two-way facet
+    interactions inside the fitted model (mfrmr's ``facet_interactions``);
+    a facet that should carry no main effect is requested separately via
+    ``dummy_facets``.
+    """
+    facet_names = [str(f) for f in facet_names]
+    if facet_interactions is None:
+        return []
+    if isinstance(facet_interactions, (str, bytes)) or not isinstance(
+        facet_interactions, (list, tuple)
+    ):
+        raise ValueError(
+            "facet_interactions must be a list of (facet_a, facet_b) pairs"
+        )
+    pairs = []
+    seen = set()
+    for pair in facet_interactions:
+        if isinstance(pair, (str, bytes)) or not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise ValueError(
+                "Each facet interaction must be a pair of two facet names, "
+                f"got {pair!r}"
+            )
+        facet_a, facet_b = str(pair[0]), str(pair[1])
+        for facet in (facet_a, facet_b):
+            if facet not in facet_names:
+                raise ValueError(
+                    f"Interaction facet {facet!r} is not in the facet list"
+                )
+        if facet_a == facet_b:
+            raise ValueError(
+                f"Interaction {facet_a!r}:{facet_b!r} is a self-interaction; "
+                "an interaction needs two distinct facets"
+            )
+        marker = frozenset((facet_a, facet_b))
+        if marker in seen:
+            raise ValueError(
+                f"Interaction {facet_a!r}:{facet_b!r} duplicates an earlier interaction"
+            )
+        seen.add(marker)
+        if facet_names.index(facet_a) > facet_names.index(facet_b):
+            facet_a, facet_b = facet_b, facet_a
+        key = interaction_pair_key(facet_a, facet_b)
+        if key in facet_names:
+            raise ValueError(
+                f"Interaction key {key!r} collides with a facet of the same name; "
+                "rename that facet before requesting the interaction"
+            )
+        pairs.append([facet_a, facet_b])
+    return pairs
+
+
+def build_interaction_specs(pairs, facet_levels, facet_signs) -> "OrderedDict":
+    """Build the per-pair interaction block specifications for a fit.
+
+    Cells are ordered row-major (``cell = a_index * Lb + b_index``),
+    matching mfrmr's ordering. The block enters the linear predictor with
+    sign ``-(sign_a * sign_b)``: with the default severity orientation of
+    both facets the interaction is subtracted like a bias term, and
+    flipping either facet's orientation flips the reported interaction
+    with it.
+    """
+    specs = OrderedDict()
+    for facet_a, facet_b in pairs:
+        levels_a = [str(level) for level in facet_levels[facet_a]]
+        levels_b = [str(level) for level in facet_levels[facet_b]]
+        if len(levels_a) < 2 or len(levels_b) < 2:
+            raise ValueError(
+                f"Interaction {facet_a!r}:{facet_b!r} requires at least two "
+                "levels on each facet"
+            )
+        sign_a = float(facet_signs.get(facet_a, -1))
+        sign_b = float(facet_signs.get(facet_b, -1))
+        key = interaction_pair_key(facet_a, facet_b)
+        specs[key] = {
+            "key": key,
+            "facet_a": str(facet_a),
+            "facet_b": str(facet_b),
+            "levels_a": levels_a,
+            "levels_b": levels_b,
+            "n_levels_a": len(levels_a),
+            "n_levels_b": len(levels_b),
+            "n_free": (len(levels_a) - 1) * (len(levels_b) - 1),
+            "sign": -sign_a * sign_b,
+            "identification": "two_way_sum_to_zero_margins",
+            "cell_order": "row_major",
+        }
+    return specs
+
+
+def _is_dff_composite_facet(levels_by_facet, facet, facet_a, facet_b) -> bool:
+    """Detect a DFF-style composite facet materialized from two facets.
+
+    ``rater_dff.prepare_rater_dff_data`` builds a composite facet whose
+    level labels are JSON arrays ``[a_level, b_level]``. Fitting such a
+    composite as a main effect already absorbs the A x B cell structure,
+    so combining it with an in-model A:B interaction would double-count
+    the interaction.
+    """
+    levels = [str(level) for level in levels_by_facet.get(facet, [])]
+    if len(levels) < 2:
+        return False
+    levels_a = {str(level) for level in levels_by_facet.get(facet_a, [])}
+    levels_b = {str(level) for level in levels_by_facet.get(facet_b, [])}
+    orientation = None
+    for level in levels:
+        try:
+            parsed = json.loads(level)
+        except (TypeError, ValueError):
+            return False
+        if not (
+            isinstance(parsed, list)
+            and len(parsed) == 2
+            and all(isinstance(part, str) for part in parsed)
+        ):
+            return False
+        forward = parsed[0] in levels_a and parsed[1] in levels_b
+        swapped = parsed[0] in levels_b and parsed[1] in levels_a
+        if forward and not swapped:
+            current = "forward"
+        elif swapped and not forward:
+            current = "swapped"
+        else:
+            return False
+        if orientation is None:
+            orientation = current
+        elif orientation != current:
+            return False
+    return True
 
 
 def build_facet_constraint(levels, anchors=None, groups=None, group_values=None, centered=True):
@@ -716,6 +894,14 @@ def build_population_model(
         numeric = pd.to_numeric(series, errors="coerce")
         forced_numeric = term in numeric_set
         forced_categorical = term in categorical_set
+        if not forced_categorical or (pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series)):
+            nonfinite_mask = numeric.notna() & ~np.isfinite(numeric.to_numpy(dtype=float))
+            if nonfinite_mask.any():
+                nonfinite_people = joined.loc[nonfinite_mask, "Person"].astype(str).head(10).tolist()
+                raise ValueError(
+                    f"population covariate '{term}' has non-finite values (Inf/-Inf) for fitted persons: "
+                    + ", ".join(nonfinite_people)
+                )
         type_info = infer_population_covariate_type(
             term,
             series,
@@ -727,8 +913,10 @@ def build_population_model(
             warnings.append(str(type_info.get("Recommendation", "")))
         if forced_numeric or (not forced_categorical and type_info.get("InferredType") == "numeric"):
             if numeric.isna().any():
+                bad_people = joined.loc[numeric.isna(), "Person"].astype(str).head(10).tolist()
                 raise ValueError(
-                    f"population covariate '{term}' was forced numeric but contains non-numeric value(s)."
+                    f"population covariate '{term}' was forced numeric but contains non-numeric value(s) for fitted persons: "
+                    + ", ".join(bad_people)
                 )
             values = numeric.to_numpy(dtype=float)
             center = 0.0
@@ -763,7 +951,16 @@ def build_population_model(
 
     X = np.column_stack(matrix_parts) if matrix_parts else np.zeros((len(person_levels), 0), dtype=float)
     if X.size and not np.all(np.isfinite(X)):
-        raise ValueError("population model matrix contains non-finite values.")
+        bad_row_mask = ~np.all(np.isfinite(X), axis=1)
+        bad_col_mask = ~np.all(np.isfinite(X), axis=0)
+        bad_cols = [columns[i] for i in np.flatnonzero(bad_col_mask)]
+        bad_people = joined.loc[bad_row_mask, "Person"].astype(str).head(10).tolist()
+        raise ValueError(
+            "population model matrix contains non-finite values in term(s) ("
+            + ", ".join(bad_cols)
+            + ") for fitted persons: "
+            + ", ".join(bad_people)
+        )
     type_summary = pd.DataFrame(type_summary_rows, columns=POPULATION_TYPE_SUMMARY_COLUMNS)
     return {
         "enabled": True,
@@ -804,6 +1001,8 @@ def build_param_sizes(config):
     sizes["population"] = int(pop.get("n_params", 0)) if config["method"] == "MML" and pop.get("enabled") else 0
     for facet in config["facet_names"]:
         sizes[facet] = config["facet_specs"][facet]["n_params"]
+    for key, spec in (config.get("interaction_specs") or {}).items():
+        sizes[key] = int(spec["n_free"])
     if config["model"] == "RSM":
         sizes["steps"] = n_step_free
     elif config["model"] in {"PCM", "GPCM"}:
@@ -940,6 +1139,158 @@ def _person_facet_connectivity_summary(prep):
     return pd.DataFrame(rows)
 
 
+def _person_facet_component_membership(prep):
+    """Per-level connected components of each Person x facet graph.
+
+    Uses the same bipartite graph as `_person_facet_connectivity_summary`,
+    but retains which component every facet level and Person belongs to.
+    Component ids are assigned deterministically in facet-level order.
+    """
+    data = prep.get("data", pd.DataFrame())
+    membership = {}
+    if not isinstance(data, pd.DataFrame) or data.empty:
+        return membership
+    person_levels = list(prep.get("levels", {}).get("Person", []))
+    person_node_index = {f"Person::{person}": i for i, person in enumerate(person_levels)}
+    for facet in prep.get("facet_names", []):
+        adjacency = {}
+        pairs = data[["Person", facet]].drop_duplicates()
+        for pair in pairs.itertuples(index=False, name=None):
+            person_node = f"Person::{pair[0]}"
+            facet_node = f"{facet}::{pair[1]}"
+            adjacency.setdefault(person_node, set()).add(facet_node)
+            adjacency.setdefault(facet_node, set()).add(person_node)
+        levels = list(prep.get("levels", {}).get(facet, []))
+        level_node_index = {f"{facet}::{level}": i for i, level in enumerate(levels)}
+        level_component = np.full(len(levels), -1, dtype=int)
+        person_component = np.full(len(person_levels), -1, dtype=int)
+        component = 0
+        for level in levels:
+            start = f"{facet}::{level}"
+            if level_component[level_node_index[start]] >= 0:
+                continue
+            stack = [start]
+            seen = set()
+            while stack:
+                current = stack.pop()
+                if current in seen:
+                    continue
+                seen.add(current)
+                stack.extend(adjacency.get(current, set()) - seen)
+            for node in seen:
+                if node in level_node_index:
+                    level_component[level_node_index[node]] = component
+                elif node in person_node_index:
+                    person_component[person_node_index[node]] = component
+            component += 1
+        membership[str(facet)] = {
+            "levels": [str(level) for level in levels],
+            "level_component": level_component,
+            "person_component": person_component,
+            "n_components": int(component),
+        }
+    return membership
+
+
+def _withhold_unidentified_facet_components(params, prep, config):
+    """Withhold cross-component contrasts for split facets at the params level.
+
+    JMLE scope only. With free Person effects, a plain sum-to-zero facet
+    whose Person x facet graph splits into several connected components has
+    no common origin across components, so contrasts between components are
+    not identified and the optimizer's relative placement of the components
+    is arbitrary. Each component is re-centered on its own origin and the
+    Person estimates in that component are shifted by the same amount,
+    which leaves every linear predictor (and therefore the likelihood,
+    fitted probabilities, and all within-component contrasts) unchanged.
+    The split is recorded in ``params["facet_components"]`` and
+    ``params["unidentified_contrasts"]`` so a consumer of ``params`` can no
+    longer silently read a cross-component contrast as identified.
+
+    MML is out of scope: its eta audit routes identification through the
+    Person population distribution rather than free Person effects, and no
+    free Person vector exists to absorb component origins. Anchored,
+    group-anchored, dummy, non-centered, and facet-regularized fits are
+    also left untouched; their origins are set by explicit constraints or
+    penalties rather than by the sum-to-zero rule alone.
+    """
+    if str(config.get("method", "")).upper() != "JMLE":
+        return params
+    if config.get("facet_regularization_enabled"):
+        return params
+    theta_spec = config.get("theta_spec", {})
+    if bool(theta_spec.get("centered", False)):
+        return params
+    theta_anchors = np.asarray(theta_spec.get("anchors", []), dtype=float)
+    if theta_anchors.size and np.isfinite(theta_anchors).any():
+        return params
+    if any(
+        group is not None and group != ""
+        and not (isinstance(group, float) and np.isnan(group))
+        for group in theta_spec.get("groups", [])
+    ):
+        return params
+    theta = np.asarray(params.get("theta", []), dtype=float)
+    if theta.size == 0:
+        return params
+    membership = _person_facet_component_membership(prep)
+    facet_signs = config.get("facet_signs", {})
+    facet_components = {}
+    unidentified = []
+    new_facets = dict(params.get("facets", {}))
+    new_theta = theta.copy()
+    for facet in config.get("facet_names", []):
+        info = membership.get(str(facet))
+        if info is None or info["n_components"] <= 1:
+            continue
+        spec = config.get("facet_specs", {}).get(facet, {})
+        if spec.get("origin_constraint") != "sum_to_zero":
+            continue
+        values = np.asarray(new_facets.get(facet, []), dtype=float)
+        level_component = info["level_component"]
+        person_component = info["person_component"]
+        if values.size != len(info["levels"]):
+            continue
+        if (level_component < 0).any() or (person_component < 0).any():
+            continue
+        sign = float(facet_signs.get(facet, -1))
+        adjusted = values.copy()
+        for component in range(info["n_components"]):
+            level_mask = level_component == component
+            shift = float(np.mean(adjusted[level_mask]))
+            adjusted[level_mask] = adjusted[level_mask] - shift
+            person_mask = person_component == component
+            new_theta[person_mask] = new_theta[person_mask] + sign * shift
+        new_facets[facet] = adjusted
+        facet_components[str(facet)] = level_component
+        unidentified.append({
+            "Facet": str(facet),
+            "Components": int(info["n_components"]),
+            "ComponentLevels": [
+                [
+                    info["levels"][i]
+                    for i in np.where(level_component == component)[0]
+                ]
+                for component in range(info["n_components"])
+            ],
+            "Withheld": "cross_component_contrasts",
+            "Reason": (
+                f"Facet levels split into {info['n_components']} disconnected "
+                f"Person x {facet} components; contrasts between components "
+                "are not identified. Facet estimates are centered within "
+                "each component and are not on a common origin."
+            ),
+        })
+    if not unidentified:
+        return params
+    out = dict(params)
+    out["facets"] = new_facets
+    out["theta"] = new_theta
+    out["facet_components"] = facet_components
+    out["unidentified_contrasts"] = unidentified
+    return out
+
+
 def build_jmle_eta_identifiability_audit(
     prep,
     config,
@@ -950,8 +1301,10 @@ def build_jmle_eta_identifiability_audit(
     """Audit exact structural rank of JMLE person/facet eta coordinates.
 
     This audit covers the additive coordinates entering the linear predictor
-    ``eta`` after anchors and centering constraints are expanded. RSM/PCM/GPCM
-    step and GPCM slope identification are intentionally outside this scope.
+    ``eta`` after anchors and centering constraints are expanded, including
+    any in-model two-way facet interaction blocks (Kronecker zero-margin
+    expansions). RSM/PCM/GPCM step and GPCM slope identification are
+    intentionally outside this scope.
     """
     scope = "eta_person_facet_blocks_only"
     empty_summary = pd.DataFrame([{
@@ -1009,12 +1362,92 @@ def build_jmle_eta_identifiability_audit(
             })
             global_coordinate += 1
 
+    interaction_specs = config.get("interaction_specs") or {}
+
+    def add_interaction_block(key, spec):
+        nonlocal global_coordinate
+        n_levels_a = int(spec["n_levels_a"])
+        n_levels_b = int(spec["n_levels_b"])
+        if int(spec["n_free"]) == 0:
+            return
+        matrix = np.kron(sum_zero_basis(n_levels_a), sum_zero_basis(n_levels_b))
+        cell_index = (idx.get("interactions") or {}).get(key)
+        if cell_index is None:
+            cell_index = (
+                np.asarray(idx["facets"][spec["facet_a"]], dtype=int) * n_levels_b
+                + np.asarray(idx["facets"][spec["facet_b"]], dtype=int)
+            )
+        pieces.append(float(spec["sign"]) * matrix[np.asarray(cell_index, dtype=int)])
+        levels_a = [str(level) for level in spec["levels_a"]]
+        levels_b = [str(level) for level in spec["levels_b"]]
+        for p in range(n_levels_a - 1):
+            for q in range(n_levels_b - 1):
+                metadata.append({
+                    "GlobalCoordinate": global_coordinate,
+                    "Block": str(key),
+                    "BlockCoordinate": int(p * (n_levels_b - 1) + q),
+                    "Level": f"{levels_a[p]}:{levels_b[q]}",
+                    "DerivedCounterpart": f"{levels_a[-1]}:{levels_b[-1]}",
+                    "CoordinateMeaning": (
+                        "two-way interaction coordinate; final row and column "
+                        "derived by the zero-margin constraints"
+                    ),
+                })
+                global_coordinate += 1
+
     n_rows = len(idx.get("person", []))
     specs = [config["theta_spec"], *(config["facet_specs"][facet] for facet in config["facet_names"])]
-    n_columns = sum(spec["n_params"] for spec in specs)
-    largest_expansion = max((len(spec["levels"]) * spec["n_params"] for spec in specs), default=0)
+    n_columns = sum(spec["n_params"] for spec in specs) + sum(
+        int(spec["n_free"]) for spec in interaction_specs.values()
+    )
+    largest_expansion = max(
+        (len(spec["levels"]) * spec["n_params"] for spec in specs),
+        default=0,
+    )
+    if interaction_specs:
+        largest_expansion = max(
+            largest_expansion,
+            max(
+                int(spec["n_levels_a"]) * int(spec["n_levels_b"]) * int(spec["n_free"])
+                for spec in interaction_specs.values()
+            ),
+        )
     connectivity = _person_facet_connectivity_summary(prep)
     if max(int(n_rows) * int(n_columns), largest_expansion) > int(max_dense_cells):
+        if interaction_specs:
+            # The large-design path eliminates Person columns from a one-hot
+            # incidence design; interaction columns are Kronecker products,
+            # not one-hot incidence, so that path cannot audit them. Route
+            # interaction designs through the exact dense audit and report
+            # the size limit honestly instead of auditing a smaller model.
+            summary = pd.DataFrame([{
+                "Available": False,
+                "Scope": scope,
+                "Status": "audit_size_limit",
+                "EtaDesignRows": int(n_rows),
+                "EtaDesignColumns": int(n_columns),
+                "EtaDesignRank": np.nan,
+                "EtaStructuralNullity": np.nan,
+                "EtaStructurallyIdentified": pd.NA,
+                "InferenceReady": False,
+                "Action": (
+                    "The exact rank audit for a design with facet interactions "
+                    "exceeded its dense size limit. Do not interpret optimizer "
+                    "convergence as identification; reduce the design or the "
+                    "interaction blocks before inference."
+                ),
+            }])
+            return {
+                "available": False,
+                "scope": scope,
+                "status": "audit_size_limit",
+                "eta_structurally_identified": None,
+                "inference_ready": False,
+                "summary": summary,
+                "coordinate_null_weight": pd.DataFrame(metadata),
+                "null_space_block_energy": pd.DataFrame(),
+                "connectivity": connectivity,
+            }
         from .design_rank import RowSpace, constraint_indices, incidence_design
         facets = ["Person", *config["facet_names"]]
         levels = {f: spec["levels"] for f, spec in zip(facets, specs)}
@@ -1081,6 +1514,8 @@ def build_jmle_eta_identifiability_audit(
             idx["facets"][facet],
             facet_signs.get(facet, -1),
         )
+    for key, spec in interaction_specs.items():
+        add_interaction_block(key, spec)
     design = np.column_stack(pieces) if pieces else np.zeros((n_rows, 0), dtype=float)
     # Economy SVD avoids allocating an n_columns x n_columns Vh for a wide
     # design that still falls below the dense-cell guard. Rank remains exact
@@ -1339,6 +1774,15 @@ def expand_params(par, sizes, config):
     for facet in config["facet_names"]:
         facets[facet] = expand_facet_with_constraints(parts[facet], config["facet_specs"][facet])
 
+    interaction_specs = config.get("interaction_specs") or {}
+    interactions = {}
+    for key, spec in interaction_specs.items():
+        interactions[key] = expand_interaction_free(
+            parts.get(key, np.array([], dtype=float)),
+            spec["n_levels_a"],
+            spec["n_levels_b"],
+        )
+
     if config["model"] == "RSM":
         steps = expand_sum_zero_free(parts["steps"], max(config["n_cat"] - 1, 0))
         steps_mat = None
@@ -1366,7 +1810,7 @@ def expand_params(par, sizes, config):
         )
         slopes = np.exp(log_slopes)
 
-    return {
+    expanded = {
         "theta": theta,
         "population": np.asarray(parts.get("population", []), dtype=float),
         "facets": facets,
@@ -1375,6 +1819,11 @@ def expand_params(par, sizes, config):
         "log_slopes": log_slopes,
         "slopes": slopes,
     }
+    if interaction_specs:
+        # Full two-way cell matrices (row-major cells); the free corner is
+        # the top-left (La - 1) x (Lb - 1) block of each matrix.
+        expanded["interactions"] = interactions
+    return expanded
 
 
 def build_optimizer_bounds(sizes, config):
@@ -1460,6 +1909,31 @@ def build_parameterization_audit(config, sizes, params) -> pd.DataFrame:
         "Status": "PASS" if step_constraint <= 1e-10 else "FAIL",
         "RoadmapIssueID": "STAT-001",
     }]
+
+    for key, spec in (config.get("interaction_specs") or {}).items():
+        cells = np.asarray(
+            (params.get("interactions") or {}).get(key, np.zeros((0, 0))),
+            dtype=float,
+        )
+        margin_residual = 0.0
+        if cells.size:
+            margin_residual = float(max(
+                np.max(np.abs(np.sum(cells, axis=1))),
+                np.max(np.abs(np.sum(cells, axis=0))),
+            ))
+        rows.append({
+            "SchemaVersion": "mfrm_exact_identified_v1",
+            "Block": f"interaction:{key}",
+            "ExpandedCoordinates": int(cells.size),
+            "FreeCoordinates": int(sizes.get(key, 0)),
+            "ExpansionRank": int(sizes.get(key, 0)),
+            "ArtificialCoordinateNullDirections": 0,
+            "Constraint": "two-way zero margins: every row and column of the cell matrix sums to 0",
+            "ConstraintMaxAbsResidual": margin_residual,
+            "ExpandedBoundsSatisfied": True,
+            "Status": "PASS" if margin_residual <= 1e-10 else "FAIL",
+            "RoadmapIssueID": "STAT-001",
+        })
 
     if model == "GPCM":
         log_slopes = np.asarray(params.get("log_slopes", []), dtype=float)
@@ -2052,15 +2526,108 @@ def validate_rating_scores(audit_rows):
             raise ValueError(f"{message}. Check input row(s) {invalid.head(5).tolist()}.")
 
 
+def validate_rating_id_mapping(series, normalized):
+    """Each normalized label must represent at most one distinct input ID."""
+    if normalized.is_unique:
+        return
+    labels = pd.DataFrame({"original": series, "normalized": normalized})
+    try:
+        labels = labels.drop_duplicates()
+    except TypeError:
+        # Pandas cannot factorize container-valued object labels such as lists.
+        identity = series.map(lambda value: stable_json_fingerprint(value, length=64))
+        labels = labels.assign(identity=identity).drop_duplicates(["identity", "normalized"])
+    ambiguous = labels.loc[labels.normalized.duplicated(keep=False), "original"]
+    if not ambiguous.empty:
+        raise ValueError(f"Ambiguous IDs after normalization in {series.name!r}: {ambiguous.tolist()!r}")
+
+
 def normalized_rating_ids(series):
-    values = series.astype(str)
-    trimmed = values.str.strip()
-    if not trimmed.equals(values):
-        labels = pd.DataFrame({"original": values, "trimmed": trimmed}).drop_duplicates()
-        ambiguous = labels.loc[labels.trimmed.duplicated(keep=False), "original"]
-        if not ambiguous.empty:
-            raise ValueError(f"Ambiguous IDs after trimming spaces in {series.name!r}: {ambiguous.tolist()!r}")
-    return trimmed
+    normalized = series.astype(str).str.strip()
+    validate_rating_id_mapping(series, normalized)
+    return normalized
+
+
+def detect_repeated_cell_omitted_facets(
+    data: pd.DataFrame,
+    included_mask: np.ndarray | None = None,
+    *,
+    person_col: str,
+    facet_cols: list[str],
+    score_col: str,
+    weight_col: str | None = None,
+) -> dict[str, object]:
+    """Identify repeated person-facet cells and unused columns that distinguish them."""
+    empty = {
+        "n_repeated_rows": 0,
+        "omitted_facets": [],
+        "warning_en": "",
+        "warning_ja": "",
+    }
+    if not isinstance(data, pd.DataFrame) or data.empty or not facet_cols:
+        return empty
+    key_cols = [person_col, *facet_cols]
+    if any(c not in data.columns for c in key_cols):
+        return empty
+    if included_mask is not None:
+        retained = data.iloc[np.flatnonzero(np.asarray(included_mask, dtype=bool))]
+    else:
+        retained = data.dropna(subset=key_cols)
+    if len(retained) < 2:
+        return empty
+
+    key_df = pd.DataFrame({c: retained[c].astype(str).str.strip() for c in key_cols}, index=retained.index)
+    n_dup = int(key_df.duplicated(keep="first").sum())
+    if n_dup == 0:
+        return empty
+
+    used = {person_col, *facet_cols, score_col, "Weight"}
+    if weight_col:
+        used.add(weight_col)
+    omitted: list[tuple[str, int]] = []
+    for col in data.columns:
+        if col in used:
+            continue
+        col_s = retained[col]
+        if getattr(col_s, "ndim", 1) != 1 or col_s.dropna().empty:
+            continue
+        if pd.api.types.is_numeric_dtype(col_s) and not pd.api.types.is_bool_dtype(col_s):
+            num_v = pd.to_numeric(col_s.dropna(), errors="coerce").to_numpy(dtype=float)
+            if not np.isfinite(num_v).all() or np.any(np.abs(num_v - np.round(num_v)) > 1e-8):
+                continue
+        clean = col_s.dropna().astype(str).str.strip()
+        clean = clean.loc[clean.ne("")]
+        n_lv = int(clean.nunique())
+        if 2 <= n_lv < len(retained):
+            ext_df = key_df.assign(_cand=col_s.astype("string").str.strip().fillna(""))
+            dup_after = int(ext_df.duplicated(keep="first").sum())
+            if dup_after < n_dup:
+                omitted.append((str(col), n_lv))
+
+    if omitted:
+        desc_en = ", ".join(f"{c} ({n} levels)" for c, n in omitted)
+        desc_ja = "、".join(f"{c}（{n}水準）" for c, n in omitted)
+        warn_en = (
+            f"Repeated person-facet cells: {n_dup} additional rating row(s). "
+            f"Unused column(s) in data that distinguish these rows: {desc_en}. "
+            "Did you omit a facet in facet_cols / design? Otherwise review repeat occasions before inference."
+        )
+        warn_ja = (
+            f"同一セルに反復評定（追加 {n_dup} 行）があります（これらを区別する未使用列：{desc_ja}）。"
+            "相の指定漏れがないか、または反復評定の扱いを推論前に確認してください。"
+        )
+    else:
+        warn_en = (
+            f"Repeated person-facet cells: {n_dup} additional rating row(s). "
+            "Review repeat occasions before inference."
+        )
+        warn_ja = f"同一セルに反復評定（追加 {n_dup} 行）があります。推論前に反復評定の扱いを確認してください。"
+    return {
+        "n_repeated_rows": n_dup,
+        "omitted_facets": omitted,
+        "warning_en": warn_en,
+        "warning_ja": warn_ja,
+    }
 
 
 def prepare_mfrm_data(
@@ -2072,6 +2639,8 @@ def prepare_mfrm_data(
     rating_max=None,
     weight_col=None,
     keep_original=False,
+    *,
+    warn_repeated_cells: bool = True,
 ):
     required = [person_col, score_col] + list(facet_cols)
     if weight_col:
@@ -2091,6 +2660,14 @@ def prepare_mfrm_data(
 
     audit_bundle = build_response_data_audit(
         data,
+        person_col=person_col,
+        facet_cols=list(facet_cols),
+        score_col=score_col,
+        weight_col=weight_col,
+    )
+    rep_audit = detect_repeated_cell_omitted_facets(
+        data,
+        audit_bundle["rows"]["IncludedInLikelihood"].to_numpy(dtype=bool),
         person_col=person_col,
         facet_cols=list(facet_cols),
         score_col=score_col,
@@ -2128,6 +2705,8 @@ def prepare_mfrm_data(
         )
 
     validate_rating_scores(audit_bundle["rows"])
+    if warn_repeated_cells and int(rep_audit["n_repeated_rows"]) > 0:
+        _py_warnings.warn(str(rep_audit["warning_en"]), UserWarning, stacklevel=2)
     df["Score"] = pd.to_numeric(df["Score"], errors="coerce").round()
 
     if "Weight" in df.columns:
@@ -2363,10 +2942,15 @@ def _log_denom_and_probs(log_num: np.ndarray, *, axis: int = -1, need_probs: boo
     return log_denom, shifted / sum_exp
 
 
-def build_indices(prep, step_facet=None, slope_facet=None):
+def build_indices(prep, step_facet=None, slope_facet=None, interactions=None):
     df = prep["data"]
     person_idx = df["Person"].cat.codes.to_numpy(dtype=int)
     facets_idx = {facet: df[facet].cat.codes.to_numpy(dtype=int) for facet in prep["facet_names"]}
+    interaction_idx = {}
+    for key, facet_a, facet_b in (interactions or []):
+        # Row-major cell index, matching mfrmr's interaction cell ordering.
+        n_levels_b = len(prep["levels"][facet_b])
+        interaction_idx[key] = facets_idx[facet_a] * n_levels_b + facets_idx[facet_b]
     step_idx = df[step_facet].cat.codes.to_numpy(dtype=int) if step_facet else None
     slope_idx = df[slope_facet].cat.codes.to_numpy(dtype=int) if slope_facet else None
     n_persons = len(prep["levels"]["Person"])
@@ -2381,6 +2965,7 @@ def build_indices(prep, step_facet=None, slope_facet=None):
     return {
         "person": person_idx,
         "facets": facets_idx,
+        "interactions": interaction_idx,
         "step_idx": step_idx,
         "slope_idx": slope_idx,
         "score_k": df[prep.get("score_index_col", "score_k")].to_numpy(dtype=int),
@@ -2767,6 +3352,25 @@ def compute_base_eta(idx, params, config):
     for facet in config["facet_names"]:
         sign = facet_signs.get(facet, -1)
         eta += sign * params["facets"][facet][idx["facets"][facet]]
+    interaction_specs = config.get("interaction_specs") or {}
+    if interaction_specs:
+        cells_by_key = params.get("interactions") or {}
+        precomputed = idx.get("interactions") or {}
+        for key, spec in interaction_specs.items():
+            cells = cells_by_key.get(key)
+            if cells is None:
+                continue
+            cells = np.asarray(cells, dtype=float)
+            cell_index = precomputed.get(key)
+            if cell_index is None:
+                # Indices rebuilt without interaction pairs (diagnostics,
+                # saved projects) derive the same row-major cell index from
+                # the two facet indices.
+                cell_index = (
+                    idx["facets"][spec["facet_a"]] * cells.shape[1]
+                    + idx["facets"][spec["facet_b"]]
+                )
+            eta += float(spec["sign"]) * cells.reshape(-1)[cell_index]
     return eta
 
 
@@ -2863,6 +3467,24 @@ def mfrm_loglik_jmle_value_grad(par, idx, config, sizes):
             minlength=facet_levels,
         )
         grad_parts.append(collapse_facet_gradient(facet_full_grad, config["facet_specs"][facet]))
+
+    for key, spec in (config.get("interaction_specs") or {}).items():
+        if sizes.get(key, 0) == 0:
+            continue
+        n_levels_a = int(spec["n_levels_a"])
+        n_levels_b = int(spec["n_levels_b"])
+        cell_index = (idx.get("interactions") or {}).get(key)
+        if cell_index is None:
+            cell_index = (
+                idx["facets"][spec["facet_a"]] * n_levels_b
+                + idx["facets"][spec["facet_b"]]
+            )
+        cell_full_grad = np.bincount(
+            cell_index,
+            weights=eta_grad * float(spec["sign"]),
+            minlength=n_levels_a * n_levels_b,
+        )
+        grad_parts.append(collapse_interaction_gradient(cell_full_grad, n_levels_a, n_levels_b))
 
     n_steps = max(k_cat - 1, 0)
     if n_steps > 0:
@@ -3041,8 +3663,87 @@ def mfrm_loglik_mml_value_grad(par, idx, config, sizes, quad, *, include_log_sig
     return -marginal_ll + penalty_value, grad
 
 
+def mfrm_direct_mml_free_sd(start, idx, config, sizes, quad, maxit=400, reltol=1e-6,
+                            sigma_start=None):
+    """Direct MML with log(population SD) as an added optimizer coordinate.
+
+    The quadrature nodes rescale with ``exp(log sigma)`` at every evaluation
+    (standardized nodes and weights stay fixed), so the returned point jointly
+    maximises the same marginal likelihood the EM engine approaches through
+    its Bock-Aitkin variance M-step. Structural bounds and constraints are
+    padded with a zero column; the log-SD coordinate itself is bounded by
+    ``config['population_sd_bounds']``. The returned result keeps structural
+    coordinates in ``x`` and records the fitted scale separately, matching
+    the EM result's ``estimated_population_sd`` convention.
+    """
+    sd_lo, sd_hi = (float(bound) for bound in config.get("population_sd_bounds", (0.05, 10.0)))
+    quad_sd = float(quad.get("sd", get_population_prior_sd(config)))
+    sigma0 = float(sigma_start) if sigma_start is not None else quad_sd
+    if not np.isfinite(sigma0) or sigma0 <= 0:
+        sigma0 = quad_sd
+    sigma0 = min(max(sigma0, sd_lo), sd_hi)
+    nodes = np.asarray(quad["nodes"], dtype=float)
+    weights = np.asarray(quad["weights"], dtype=float)
+    standard_nodes = nodes / quad_sd
+
+    def objective(point):
+        sigma = float(np.exp(point[-1]))
+        moving_quad = {"nodes": standard_nodes * sigma, "weights": weights, "sd": sigma}
+        return mfrm_loglik_mml_value_grad(
+            point[:-1], idx, config, sizes, moving_quad, include_log_sigma=True,
+        )
+
+    structural_bounds = build_optimizer_bounds(sizes, config)
+    if structural_bounds is None:
+        structural_bounds = [(None, None)] * len(start)
+    bounds = list(structural_bounds) + [(float(np.log(sd_lo)), float(np.log(sd_hi)))]
+    constraints = [
+        LinearConstraint(
+            np.column_stack([np.atleast_2d(c.A), np.zeros((np.atleast_2d(c.A).shape[0], 1))]),
+            c.lb, c.ub,
+        )
+        for c in build_optimizer_constraints(sizes, config)
+    ]
+    method, options = optimizer_method_and_options(
+        sizes,
+        config,
+        maxiter=maxit,
+        gtol=reltol,
+        ftol=reltol,
+    )
+    opt = minimize(
+        objective,
+        np.concatenate([np.asarray(start, dtype=float), [np.log(sigma0)]]),
+        jac=True,
+        method=method,
+        bounds=bounds,
+        constraints=constraints,
+        options=options,
+    )
+    full = np.asarray(opt.x, dtype=float)
+    opt.x = full[:-1].copy()
+    sigma_hat = float(np.exp(full[-1]))
+    opt.estimated_population_sd = sigma_hat
+    opt.sigma_trace = [sigma0, sigma_hat]
+    opt.mml_engine = "direct"
+    fitted_quad = gauss_hermite_normal(len(nodes), sd=sigma_hat)
+    raw_nll = mfrm_loglik_mml(opt.x, idx, config, sizes, fitted_quad)
+    penalty_value, _ = facet_regularization_value_grad(opt.x, sizes, config)
+    opt.raw_fun = raw_nll
+    opt.penalty_value = penalty_value
+    opt.ll_trace = [-float(raw_nll)] if np.isfinite(raw_nll) else []
+    opt.gradient_norm = (
+        float(np.linalg.norm(opt.jac)) if getattr(opt, "jac", None) is not None else np.nan
+    )
+    return opt
+
+
 def mfrm_direct_mml(start, idx, config, sizes, quad, maxit=400, reltol=1e-6):
     """Direct analytical-gradient MML optimization."""
+    if config.get("estimate_population_sd"):
+        return mfrm_direct_mml_free_sd(
+            start, idx, config, sizes, quad, maxit=maxit, reltol=reltol,
+        )
     method, options = optimizer_method_and_options(
         sizes,
         config,
@@ -3075,7 +3776,19 @@ def mfrm_hybrid_mml(start, idx, config, sizes, quad, maxit=400, reltol=1e-6):
     warm_maxit = max(2, min(10, int(maxit // 4))) if maxit >= 4 else max(1, int(maxit))
     direct_maxit = max(1, int(maxit) - warm_maxit)
     warm = mfrm_em_mml(start, idx, config, sizes, quad, maxit=warm_maxit, reltol=reltol)
-    opt = mfrm_direct_mml(warm.x, idx, config, sizes, quad, maxit=direct_maxit, reltol=reltol)
+    if config.get("estimate_population_sd"):
+        # The EM warm start already updates sigma through its variance
+        # M-step; the direct polish then optimises log(sigma) jointly with
+        # the structural coordinates from that warm scale.
+        opt = mfrm_direct_mml_free_sd(
+            warm.x, idx, config, sizes, quad, maxit=direct_maxit, reltol=reltol,
+            sigma_start=getattr(warm, "estimated_population_sd", None),
+        )
+        warm_trace = list(getattr(warm, "sigma_trace", []) or [])
+        if warm_trace:
+            opt.sigma_trace = warm_trace + [opt.estimated_population_sd]
+    else:
+        opt = mfrm_direct_mml(warm.x, idx, config, sizes, quad, maxit=direct_maxit, reltol=reltol)
     opt.mml_engine = "hybrid"
     opt.em_warmup_failure = getattr(warm, "m_step_failure", None)
     opt.em_warmup_iterations = int(getattr(warm, "nit", warm_maxit))
@@ -3260,7 +3973,11 @@ def qualify_fit_table(frame: pd.DataFrame | None, result: dict | None = None, ob
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         return frame if isinstance(frame, pd.DataFrame) else pd.DataFrame()
     out = frame.copy()
-    for col in ("Infit", "Outfit", "InfitZSTD", "OutfitZSTD", "FitStatus", "FitReason"):
+    for col in (
+        "Infit", "Outfit", "InfitZSTD", "OutfitZSTD",
+        "PostInfitMnSq", "PostOutfitMnSq", "PostInfitZSTD", "PostOutfitZSTD",
+        "FitStatus", "FitReason",
+    ):
         if col in out.columns and f"Saved{col}" not in out.columns:
             out[f"Saved{col}"] = out[col]
 
@@ -3328,7 +4045,8 @@ def qualify_fit_table(frame: pd.DataFrame | None, result: dict | None = None, ob
         else:
             out["FitBoundaryRows"] = 0
 
-    zstd_cols = [c for c in out.columns if c.startswith(("InfitZSTD", "OutfitZSTD")) and not c.startswith("Saved")]
+    zstd_cols = [c for c in out.columns if c.startswith(("InfitZSTD", "OutfitZSTD", "PostInfitZSTD", "PostOutfitZSTD")) and not c.startswith("Saved")]
+    post_mnsq_cols = [c for c in ("PostInfitMnSq", "PostOutfitMnSq") if c in out.columns]
     infit_num = pd.to_numeric(out.get("Infit", pd.Series(np.nan, index=out.index)), errors="coerce")
     outfit_num = pd.to_numeric(out.get("Outfit", pd.Series(np.nan, index=out.index)), errors="coerce")
     df_infit = pd.to_numeric(out.get("DF_Infit", pd.Series(np.nan, index=out.index)), errors="coerce")
@@ -3346,7 +4064,7 @@ def qualify_fit_table(frame: pd.DataFrame | None, result: dict | None = None, ob
         & ((np.isfinite(df_infit) & (df_infit > 0) & np.isfinite(df_outfit) & (df_outfit > 0))
            if has_df_cols else True)
     )
-    for col in ("Infit", "Outfit", "DF_Infit", "DF_Outfit", "DF_Infit_FACETS", "DF_Outfit_FACETS", *zstd_cols):
+    for col in ("Infit", "Outfit", *post_mnsq_cols, "DF_Infit", "DF_Outfit", "DF_Infit_FACETS", "DF_Outfit_FACETS", *zstd_cols):
         if col in out.columns:
             out.loc[~complete, col] = np.nan
 
@@ -3354,6 +4072,8 @@ def qualify_fit_table(frame: pd.DataFrame | None, result: dict | None = None, ob
     df_pair_map = (
         ("InfitZSTD", "DF_Infit"),
         ("OutfitZSTD", "DF_Outfit"),
+        ("PostInfitZSTD", "DF_Infit"),
+        ("PostOutfitZSTD", "DF_Outfit"),
         ("InfitZSTD_FACETS", "DF_Infit_FACETS"),
         ("OutfitZSTD_FACETS", "DF_Outfit_FACETS"),
         ("InfitZSTD_ENGINE", "DF_Infit_ENGINE"),
@@ -3380,14 +4100,14 @@ def qualify_fit_table(frame: pd.DataFrame | None, result: dict | None = None, ob
         key = (str(facet_strs.iloc[pos]), str(level_strs.iloc[pos]))
         is_extreme_person = bool(person_col_mask.iloc[pos] and level_strs.iloc[pos] in boundary_persons)
         if is_extreme_person:
-            for col in ("Infit", "Outfit", *zstd_cols):
+            for col in ("Infit", "Outfit", *post_mnsq_cols, *zstd_cols):
                 if col in out.columns:
                     out.loc[idx, col] = np.nan
             statuses.append("unavailable_extreme_score")
             reasons.append("No finite JMLE: all ratings for this person are at a scale endpoint.")
             continue
         if key in unbounded_levels:
-            for col in ("Infit", "Outfit", "DF_Infit", "DF_Outfit", "DF_Infit_FACETS", "DF_Outfit_FACETS", *zstd_cols):
+            for col in ("Infit", "Outfit", *post_mnsq_cols, "DF_Infit", "DF_Outfit", "DF_Infit_FACETS", "DF_Outfit_FACETS", *zstd_cols):
                 if col in out.columns:
                     out.loc[idx, col] = np.nan
             statuses.append("unavailable_boundary")
@@ -3403,7 +4123,7 @@ def qualify_fit_table(frame: pd.DataFrame | None, result: dict | None = None, ob
             )
         )
         if single_obs_free_jmle:
-            for col in ("Infit", "Outfit", "DF_Infit", "DF_Outfit", "DF_Infit_FACETS", "DF_Outfit_FACETS", *zstd_cols):
+            for col in ("Infit", "Outfit", *post_mnsq_cols, "DF_Infit", "DF_Outfit", "DF_Infit_FACETS", "DF_Outfit_FACETS", *zstd_cols):
                 if col in out.columns:
                     out.loc[idx, col] = np.nan
             statuses.append("unavailable_zero_df")
@@ -3790,7 +4510,10 @@ def build_convergence_summary(opt, config: dict, loglik: float, elapsed_seconds:
         "GradientNorm": float(grad_norm) if np.isfinite(grad_norm) else np.nan,
         "GradientScope": (
             "structural coordinates and log(population SD)"
-            if config.get("mml_engine") == "joint" else (
+            if config.get("mml_engine") == "joint" or (
+                config.get("estimate_population_sd")
+                and config.get("mml_engine") in ("direct", "hybrid")
+            ) else (
                 "structural coordinates only; population SD excluded"
                 if _free_sd_mml_inference_withheld(config) else "optimizer coordinates"
             )
@@ -4938,6 +5661,77 @@ def prepare_constraint_specs(prep, anchor_df=None, group_anchor_df=None, noncent
     }
 
 
+def build_interaction_result_tables(prep, config, params, idx):
+    """Cell estimates and observation support for in-model interactions.
+
+    Estimates are the fitted two-way cell values (zero margins). Standard
+    errors are withheld: no qualified SE machinery covers interaction
+    coordinates in this phase, so ``SE`` stays empty with an explicit
+    status instead of borrowing a main-effect approximation. Cell counts
+    are retained-row counts; cells below the recorded minimum-observation
+    policy are flagged as a reporting status, not a fit failure (the exact
+    rank audit is the hard identification gate).
+    """
+    specs = config.get("interaction_specs") or {}
+    min_obs = int(config.get("interaction_min_obs_per_cell", 10))
+    estimate_rows = []
+    support_rows = []
+    precomputed = idx.get("interactions") or {}
+    for key, spec in specs.items():
+        facet_a, facet_b = spec["facet_a"], spec["facet_b"]
+        n_levels_a, n_levels_b = int(spec["n_levels_a"]), int(spec["n_levels_b"])
+        cell_index = precomputed.get(key)
+        if cell_index is None:
+            cell_index = (
+                np.asarray(idx["facets"][facet_a], dtype=int) * n_levels_b
+                + np.asarray(idx["facets"][facet_b], dtype=int)
+            )
+        counts = np.bincount(
+            np.asarray(cell_index, dtype=int),
+            minlength=n_levels_a * n_levels_b,
+        ).reshape(n_levels_a, n_levels_b)
+        cells = np.asarray((params.get("interactions") or {}).get(key), dtype=float)
+        below = int(np.sum(counts < min_obs))
+        support_rows.append({
+            "Interaction": key,
+            "FacetA": facet_a,
+            "FacetB": facet_b,
+            "Cells": int(n_levels_a * n_levels_b),
+            "FreeCoordinates": int(spec["n_free"]),
+            "MinimumCellObservations": int(counts.min()) if counts.size else 0,
+            "CellsBelowMinimum": below,
+            "MinimumObservationsPerCell": min_obs,
+            "SupportStatus": "low_cell_support" if below else "ok",
+        })
+        for i, level_a in enumerate(spec["levels_a"]):
+            for j, level_b in enumerate(spec["levels_b"]):
+                count = int(counts[i, j])
+                estimate_rows.append({
+                    "Interaction": key,
+                    "FacetA": facet_a,
+                    "LevelA": level_a,
+                    "FacetB": facet_b,
+                    "LevelB": level_b,
+                    "Estimate": float(cells[i, j]) if cells.size else np.nan,
+                    "SE": np.nan,
+                    "SE_Status": "interaction_se_withheld",
+                    "Observations": count,
+                    "SupportStatus": "below_min_obs" if count < min_obs else "ok",
+                })
+    estimates = pd.DataFrame(
+        estimate_rows,
+        columns=["Interaction", "FacetA", "LevelA", "FacetB", "LevelB",
+                 "Estimate", "SE", "SE_Status", "Observations", "SupportStatus"],
+    )
+    support = pd.DataFrame(
+        support_rows,
+        columns=["Interaction", "FacetA", "FacetB", "Cells", "FreeCoordinates",
+                 "MinimumCellObservations", "CellsBelowMinimum",
+                 "MinimumObservationsPerCell", "SupportStatus"],
+    )
+    return estimates, support
+
+
 def _combined_measure_table_for_linking(result: dict) -> pd.DataFrame:
     facets = result.get("facets", {})
     frames = []
@@ -5326,6 +6120,11 @@ def mfrm_joint_mml(start, prep, idx, config, sizes, quad):
 
     if config.get("method") != "MML" or not config.get("estimate_population_sd"):
         raise ValueError("Joint MML requires MML with estimate_population_sd=True.")
+    if config.get("interaction_specs"):
+        raise ValueError(
+            "Joint MML excludes in-model facet interactions; the grouped "
+            "kernel's dimension is built from facet main effects only."
+        )
     if sizes.get("theta", 0) or sizes.get("population", 0):
         raise ValueError("Joint MML excludes fitted Person coordinates and latent regression.")
     theta_spec = config.get("theta_spec", {})
@@ -5402,6 +6201,7 @@ def mfrm_estimate(
     group_anchor_df=None,
     noncenter_facet="Person",
     dummy_facets=None,
+    facet_interactions=None,
     positive_facets=None,
     quad_points=15,
     population_prior_sd=1.0,
@@ -5497,6 +6297,40 @@ def mfrm_estimate(
 
     dummy_facets = [f for f in (dummy_facets or []) if f in ["Person"] + prep["facet_names"]]
 
+    interaction_pairs = normalize_facet_interactions(
+        facet_interactions, prep["facet_names"]
+    )
+    if interaction_pairs:
+        if method == "MML":
+            raise ValueError(
+                "In-model facet interactions are JMLE-only in this phase; "
+                "for fixed-SD MML use joint_settings (the separate joint "
+                "interaction fit) instead of facet_interactions."
+            )
+        if model == "GPCM":
+            for facet_a, facet_b in interaction_pairs:
+                for facet in (facet_a, facet_b):
+                    if facet in {step_facet, slope_facet}:
+                        raise ValueError(
+                            f"GPCM facet {facet!r} carries the step/slope "
+                            "structure and cannot also appear in an "
+                            "interaction; choose a different interaction pair."
+                        )
+        levels_by_facet = {f: prep["levels"][f] for f in prep["facet_names"]}
+        for facet_a, facet_b in interaction_pairs:
+            for other in prep["facet_names"]:
+                if other in {facet_a, facet_b}:
+                    continue
+                if _is_dff_composite_facet(levels_by_facet, other, facet_a, facet_b):
+                    raise ValueError(
+                        f"Facet {other!r} is a composite of {facet_a!r} x "
+                        f"{facet_b!r} levels (DFF-style); fitting it as a main "
+                        f"effect together with the in-model interaction "
+                        f"{facet_a!r}:{facet_b!r} would double-count the "
+                        "interaction. Remove the composite facet or the "
+                        "interaction."
+                    )
+
     positive_facets = set(positive_facets or [])
     facet_signs = {facet: (1 if facet in positive_facets else -1) for facet in prep["facet_names"]}
     anchor_policy = str(anchor_policy or "warn").lower()
@@ -5590,19 +6424,17 @@ def mfrm_estimate(
         mml_engine_resolved = "direct"
     else:
         mml_engine_resolved = "em"
-    # Existing free-SD paths retain their EM override. The explicit joint path
-    # uses the audited two-stage solver and preserves the same inference hold.
+    # The explicit joint path uses the audited two-stage solver and preserves
+    # its own inference hold. Ordinary engines all estimate the population SD
+    # when asked: EM through its Bock-Aitkin variance M-step, Direct/Hybrid
+    # (and Auto through them) through a log-SD optimizer coordinate with a
+    # sigma-moving quadrature. Both maximise the same marginal likelihood, so
+    # the requested engine is retained; the pre-0.3.0.dev4 forced EM override
+    # no longer applies.
     config["estimate_population_sd"] = bool(estimate_population_sd) if method == "MML" else False
     config["population_sd_bounds"] = (0.05, 10.0)
     if config["estimate_population_sd"] and mml_engine_resolved != "joint":
         maxit = max(int(maxit), 300)
-        if mml_engine_resolved != "em":
-            config["mml_engine_requested_before_sd_override"] = mml_engine_resolved
-            config["population_sd_engine_notice"] = (
-                "Population-SD estimation requires the EM engine; overrode "
-                f"requested '{mml_engine_resolved}' to 'em'."
-            )
-            mml_engine_resolved = "em"
     config["mml_engine"] = mml_engine_resolved if method == "MML" else None
     exact_optimizer = "SLSQP" if model == "GPCM" else "L-BFGS-B"
     if method == "JMLE":
@@ -5647,6 +6479,59 @@ def mfrm_estimate(
     config["anchor_summary"] = constraint_specs["anchor_summary"]
     config["anchor_audit"] = anchor_audit
 
+    interaction_specs = OrderedDict()
+    if interaction_pairs:
+        interaction_specs = build_interaction_specs(
+            interaction_pairs, facet_levels, facet_signs
+        )
+        config["facet_interactions"] = [list(pair) for pair in interaction_pairs]
+        config["interaction_specs"] = interaction_specs
+        config["interaction_min_obs_per_cell"] = 10
+        # FairM/FairZ reference predictions in calc_facets_report_tbls hold
+        # other facets at their fitted means; a two-way interaction has no
+        # single mean, and its zero margins make the marginal mean over
+        # either facet's levels exactly zero, so the consistent reference
+        # value is 0. Recorded here so the rule is a decision, not an
+        # accident of the table code.
+        config["interaction_fair_reference"] = "held_at_zero_two_way_margins"
+        idx["interactions"] = {
+            key: (
+                idx["facets"][spec["facet_a"]] * int(spec["n_levels_b"])
+                + idx["facets"][spec["facet_b"]]
+            )
+            for key, spec in interaction_specs.items()
+        }
+        # Gate, following the joint route's precedent: if a member facet's
+        # Person x facet graph splits into disconnected components while
+        # the facet varies within Person (the disconnected-raters case),
+        # the interaction contrasts across components share no common
+        # origin and are not identified, so the fit is refused rather than
+        # shipped with silently ambiguous interaction estimates. A facet
+        # that is nested in Person (every Person has exactly one level,
+        # e.g. an examinee group) splits by construction; its interaction
+        # is identified through the crossed partner facet, and the exact
+        # rank audit below remains the hard gate for that case.
+        membership = _person_facet_component_membership(prep)
+        gate_data = prep.get("data", pd.DataFrame())
+        for key, spec in interaction_specs.items():
+            for facet in (spec["facet_a"], spec["facet_b"]):
+                info = membership.get(str(facet))
+                if info is None or info["n_components"] <= 1:
+                    continue
+                varies_within_person = False
+                if isinstance(gate_data, pd.DataFrame) and not gate_data.empty:
+                    per_person = gate_data.groupby("Person", observed=True)[facet].nunique()
+                    varies_within_person = bool(len(per_person) and per_person.max() > 1)
+                if varies_within_person:
+                    raise ValueError(
+                        f"Facet {facet!r} splits into {info['n_components']} "
+                        f"disconnected Person components; the in-model "
+                        f"interaction {key!r} is not fitted because "
+                        "interaction contrasts across components are not "
+                        "identified. Add linking observations that connect "
+                        "the components, or remove the interaction."
+                    )
+
     # MML integrates person locations; theta_spec does not constrain EAP scores.
     if method == "MML" and (
         np.isfinite(config["theta_spec"]["anchors"]).any()
@@ -5676,7 +6561,12 @@ def mfrm_estimate(
         ),
         "log_slope_expanded_count": int(n_slope_levels),
         "log_slope_free_count": int(sizes.get("log_slopes", 0)),
-        "optimizer_dimension": int(sum(sizes.values())) + int(method == "MML" and mml_engine_resolved == "joint"),
+        "optimizer_dimension": int(sum(sizes.values())) + int(
+            method == "MML" and (
+                mml_engine_resolved == "joint"
+                or (config["estimate_population_sd"] and mml_engine_resolved != "em")
+            )
+        ),
         "roadmap_issue_ids": ["STAT-001", "STAT-003"],
     }
     regularization_bundle = prepare_facet_regularization(facet_regularization, config, sizes)
@@ -5712,10 +6602,15 @@ def mfrm_estimate(
     )
     step_init = sum_zero_free_from_expanded(step_init_expanded)
     facet_starts = np.concatenate([np.zeros(sizes[f]) for f in config["facet_names"]]) if config["facet_names"] else np.array([], dtype=float)
+    interaction_starts = (
+        np.concatenate([np.zeros(sizes[key]) for key in interaction_specs])
+        if interaction_specs else np.array([], dtype=float)
+    )
     start = np.concatenate([
         np.zeros(sizes["theta"]),
         np.zeros(sizes.get("population", 0)),
         facet_starts,
+        interaction_starts,
         step_init if model == "RSM" else np.tile(step_init, len(facet_levels[step_facet])),
         np.zeros(sizes.get("log_slopes", 0)),
     ])
@@ -5779,6 +6674,9 @@ def mfrm_estimate(
     elapsed_seconds = time.perf_counter() - fit_start_time
 
     params = expand_params(opt.x, sizes, config)
+    # Withhold unidentified cross-component contrasts for split facets
+    # before any table, boundary audit, or posterior consumes `params`.
+    params = _withhold_unidentified_facet_components(params, prep, config)
 
     # Keep fixed-nuisance curvature as a technical diagnostic, never an SE/CI.
     if config.get("estimate_population_sd") and config.get("estimated_population_sd"):
@@ -6067,6 +6965,12 @@ def mfrm_estimate(
             "penalty_summary": facet_regularization_penalty_summary(opt.x, sizes, config),
         },
     }
+    if interaction_specs:
+        interaction_tbl, interaction_support_tbl = build_interaction_result_tables(
+            prep, config, params, idx
+        )
+        result["interactions"] = interaction_tbl
+        result["interaction_support"] = interaction_support_tbl
     # Qualification needs the optimizer record and identification audit, not just the table.
     result["summary"] = qualified_estimation_summary(result)
     if method == "MML" and config.get("mml_engine") == "joint":
@@ -6383,6 +7287,166 @@ def calc_facet_fit(
         facets_zstd_cap=facets_zstd_cap,
     )
     return _finalize_fit_safeguards(tbl, fit_df_method)
+
+
+def compute_mml_posterior_fit(res: dict | None) -> pd.DataFrame:
+    """Compute MML posterior-integrated fit (PostInfitMnSq / PostOutfitMnSq / ZSTDs).
+
+    Integrates observation squared residuals, conditional variances, and fourth
+    central moments over each person's quadrature posterior distribution,
+    matching mfrmr 0.4.0 and TAM::msq.itemfit without refitting.
+    """
+    cols = ["Facet", "Level", "PostInfitMnSq", "PostOutfitMnSq", "PostInfitZSTD", "PostOutfitZSTD"]
+    if not isinstance(res, dict):
+        return pd.DataFrame(columns=cols)
+    config = res.get("config") or {}
+    prep = res.get("prep") or {}
+    params = res.get("params") or {}
+    if str(config.get("method", "")).upper() != "MML" or not prep or not params:
+        return pd.DataFrame(columns=cols)
+
+    idx = build_indices(
+        prep,
+        step_facet=config.get("step_facet"),
+        slope_facet=config.get("slope_facet"),
+        interactions=config.get("facet_interactions"),
+    )
+    score_k = idx.get("score_k")
+    if score_k is None or len(score_k) == 0:
+        return pd.DataFrame(columns=cols)
+    n_obs = len(score_k)
+    n_persons = _mml_person_count(idx, config)
+    k_cat = int(config.get("n_cat", prep["rating_max"] - prep["rating_min"] + 1))
+    if n_persons <= 0 or k_cat < 2:
+        return pd.DataFrame(columns=cols)
+
+    quad_points = int(config.get("quad_points") or 15)
+    quad = make_mml_quadrature(config, quad_points)
+    nodes = np.asarray(quad["nodes"], dtype=float)
+    if nodes.size == 0:
+        return pd.DataFrame(columns=cols)
+
+    ll_mat, _ = _compute_mml_person_node_loglik(idx, config, params, quad, n_persons=n_persons)
+    log_w = _log_mml_quadrature_weights(quad)
+    log_post = log_w[None, :] + ll_mat
+    log_post = log_post - logsumexp(log_post, axis=1, keepdims=True)
+    post_w_person = np.exp(log_post)
+
+    base_eta = compute_base_eta(idx, params, config)
+    pop_mu_person = _mml_pop_mu_per_person(params, config, n_persons)
+    person_idx = np.asarray(idx["person"], dtype=int)
+    base_shift = pop_mu_person[person_idx] + base_eta
+    k_vals = np.arange(k_cat, dtype=float)
+    y = np.asarray(score_k, dtype=float)
+
+    raw_w = idx.get("weight")
+    if raw_w is not None:
+        w_arr = np.asarray(raw_w, dtype=float)
+        w_obs = np.where(np.isfinite(w_arr) & (w_arr > 0.0), w_arr, 0.0)
+    else:
+        w_obs = np.ones(n_obs, dtype=float)
+
+    model = str(config.get("model", "RSM")).upper()
+    if model == "RSM":
+        step_2d = np.concatenate([[0.0], np.cumsum(params["steps"])])[None, :]
+        slope_obs = None
+    elif model == "PCM":
+        step_2d = _build_step_cum_mat(params["steps_mat"])[idx["step_idx"]]
+        slope_obs = None
+    else:
+        step_2d = _build_step_cum_mat(params["steps_mat"])[idx["step_idx"]]
+        slope_idx = idx.get("slope_idx") if idx.get("slope_idx") is not None else idx["step_idx"]
+        slope_obs = np.asarray(params["slopes"], dtype=float)[slope_idx]
+
+    e_sq = np.zeros(n_obs, dtype=float)
+    e_v = np.zeros(n_obs, dtype=float)
+    e_f4i = np.zeros(n_obs, dtype=float)
+    e_std = np.zeros(n_obs, dtype=float)
+    e_f4o = np.zeros(n_obs, dtype=float)
+    w_out_ok = np.zeros(n_obs, dtype=float)
+
+    for q_i, theta_q in enumerate(nodes):
+        wq = post_w_person[person_idx, q_i]
+        eta_q = base_shift + float(theta_q)
+        linear_q = eta_q[:, None] * k_vals[None, :] - step_2d
+        log_num_q = linear_q if slope_obs is None else (slope_obs[:, None] * linear_q)
+        probs_q = np.exp(log_num_q - logsumexp(log_num_q, axis=1, keepdims=True))
+        mq = probs_q @ k_vals
+        diff_k = k_vals[None, :] - mq[:, None]
+        diff_k2 = diff_k * diff_k
+        vq = np.sum(probs_q * diff_k2, axis=1)
+        m4q = np.sum(probs_q * (diff_k2 * diff_k2), axis=1)
+        r2 = (y - mq) ** 2
+
+        ok_q = (wq > 0.0) & np.isfinite(mq) & np.isfinite(vq) & np.isfinite(m4q)
+        wq_in = np.where(ok_q, wq, 0.0)
+        e_sq += wq_in * r2
+        e_v += wq_in * vq
+        e_f4i += wq_in * (m4q - vq * vq)
+
+        out_q = ok_q & (vq > 1e-12)
+        wq_out = np.where(out_q, wq, 0.0)
+        vq_safe = np.where(out_q, vq, 1.0)
+        e_std += wq_out * (r2 / vq_safe)
+        e_f4o += wq_out * (m4q / (vq_safe * vq_safe) - 1.0)
+        w_out_ok += wq_out
+
+    valid_in = (w_obs > 0.0) & (e_v > 1e-12)
+    valid_out = valid_in & (w_out_ok > 0.999)
+    w_out_safe = np.where(valid_out, w_out_ok, 1.0)
+    e_std_sc = e_std / w_out_safe
+    e_f4o_sc = e_f4o / w_out_safe
+
+    def _finalize_group(codes_arr: np.ndarray, level_list: list, facet_name: str) -> pd.DataFrame:
+        n_lv = len(level_list)
+        if n_lv == 0:
+            return pd.DataFrame(columns=cols)
+        n_in = np.bincount(codes_arr[valid_in], weights=w_obs[valid_in], minlength=n_lv)
+        sc_v = np.bincount(codes_arr[valid_in], weights=(w_obs * e_v)[valid_in], minlength=n_lv)
+        sq_r = np.bincount(codes_arr[valid_in], weights=(w_obs * e_sq)[valid_in], minlength=n_lv)
+        f4_i = np.bincount(codes_arr[valid_in], weights=(w_obs * e_f4i)[valid_in], minlength=n_lv)
+
+        n_out = np.bincount(codes_arr[valid_out], weights=w_obs[valid_out], minlength=n_lv)
+        std_sq = np.bincount(codes_arr[valid_out], weights=(w_obs * e_std_sc)[valid_out], minlength=n_lv)
+        f4_o = np.bincount(codes_arr[valid_out], weights=(w_obs * e_f4o_sc)[valid_out], minlength=n_lv)
+
+        post_infit = np.full(n_lv, np.nan, dtype=float)
+        post_infit_z = np.full(n_lv, np.nan, dtype=float)
+        post_outfit = np.full(n_lv, np.nan, dtype=float)
+        post_outfit_z = np.full(n_lv, np.nan, dtype=float)
+
+        in_ok = (n_in > 0.0) & (sc_v > 1e-12)
+        post_infit[in_ok] = sq_r[in_ok] / sc_v[in_ok]
+        in_z_ok = in_ok & (f4_i > 1e-18) & (post_infit >= 0.0) & (sc_v >= 1.0)
+        if np.any(in_z_ok):
+            q_in = np.sqrt(f4_i[in_z_ok]) / sc_v[in_z_ok]
+            z_in = 3.0 * (np.cbrt(post_infit[in_z_ok]) - 1.0) / q_in + q_in / 3.0
+            post_infit_z[in_z_ok] = np.clip(z_in, -9.0, 9.0)
+
+        out_ok = n_out > 0.0
+        post_outfit[out_ok] = std_sq[out_ok] / n_out[out_ok]
+        out_z_ok = out_ok & (f4_o > 1e-18) & (post_outfit >= 0.0) & (n_out >= 1.0)
+        if np.any(out_z_ok):
+            q_out = np.sqrt(f4_o[out_z_ok]) / n_out[out_z_ok]
+            z_out = 3.0 * (np.cbrt(post_outfit[out_z_ok]) - 1.0) / q_out + q_out / 3.0
+            post_outfit_z[out_z_ok] = np.clip(z_out, -9.0, 9.0)
+
+        return pd.DataFrame({
+            "Facet": facet_name,
+            "Level": [str(lv) for lv in level_list],
+            "PostInfitMnSq": post_infit,
+            "PostOutfitMnSq": post_outfit,
+            "PostInfitZSTD": post_infit_z,
+            "PostOutfitZSTD": post_outfit_z,
+        })
+
+    levels_map = prep.get("levels") or {}
+    parts = [_finalize_group(person_idx, list(levels_map.get("Person", [])), "Person")]
+    for f_name in config.get("facet_names") or []:
+        if f_name in idx.get("facets", {}):
+            f_levels = list(config.get("facet_levels", {}).get(f_name) or levels_map.get(f_name) or [])
+            parts.append(_finalize_group(np.asarray(idx["facets"][f_name], dtype=int), f_levels, str(f_name)))
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame(columns=cols)
 
 
 def calc_facet_se(obs_df, facet_cols):
@@ -7484,15 +8548,26 @@ def calc_facets_report_tbls(
         tbl.loc[(tbl["Status"] == "") & (tbl["TotalCountAll"] == 1), "Status"] = "One datum"
 
         sign = facet_signs.get(facet, -1)
+        # FairM/FairZ reference rule for in-model facet interactions
+        # (explicit policy, recorded as config["interaction_fair_reference"]
+        # at fit time): the reference predictions hold every interaction
+        # contribution at 0. An interaction has no single level whose fitted
+        # mean could be held, and its two-way zero margins make the marginal
+        # mean over either member facet's levels exactly zero, so 0 is the
+        # reference value consistent with holding the other facets at their
+        # fitted means (FairM) or at zero (FairZ). The fitted interaction
+        # itself is reported in the result's interaction table, never folded
+        # into these reference predictions.
+        interaction_reference = 0.0
         if facet == "Person":
             other_sum = float(np.sum([facet_signs[k] * v for k, v in facet_means.items()]))
-            eta_m = tbl["Estimate"] + other_sum
+            eta_m = tbl["Estimate"] + other_sum + interaction_reference
             eta_z = tbl["Estimate"]
         else:
             other_sum = float(np.sum([
                 facet_signs[k] * v for k, v in facet_means.items() if k != facet
             ]))
-            eta_m = theta_mean + other_sum + sign * tbl["Estimate"]
+            eta_m = theta_mean + other_sum + sign * tbl["Estimate"] + interaction_reference
             eta_z = sign * tbl["Estimate"]
 
         # Build per-row step-cumulative thresholds and per-row slopes for the
@@ -7581,6 +8656,7 @@ def calc_facets_report_tbls(
         extreme_fit_cols = [
             col for col in (
                 "Infit", "Outfit", "InfitZSTD", "OutfitZSTD",
+                "PostInfitMnSq", "PostOutfitMnSq", "PostInfitZSTD", "PostOutfitZSTD",
                 "InfitZSTD_ENGINE", "OutfitZSTD_ENGINE",
                 "InfitZSTD_FACETS", "OutfitZSTD_FACETS",
             )
@@ -7615,6 +8691,8 @@ def calc_facets_report_tbls(
             "InfitZStd",
             "OutfitMnSq",
             "OutfitZStd",
+            *[col for col in ("PostInfitMnSq", "PostInfitZSTD", "PostOutfitMnSq", "PostOutfitZSTD")
+              if col in tbl.columns],
             "PtMeaCorr",
             *[
                 col for col in (
@@ -7734,19 +8812,25 @@ def _information_matrix_spectrum(info) -> dict[str, object]:
     return out
 
 
-def _mml_covariance_scope_issue(config):
+def _mml_covariance_scope_issue(config, *, sd_review_passed=False):
     """Reasons the current structural Hessian is not a sampling covariance."""
     if str(config.get("method", "")).upper() != "MML":
         return ""
     reasons = []
     if config.get("estimate_population_sd"):
-        reasons.append(
-            "The joint finite-quadrature information is retained for technical audit; "
-            "quadrature accuracy and sampling uncertainty are not yet qualified."
-            if config.get("mml_engine") == "joint" else
-            "The structural Hessian holds the estimated population SD fixed; "
-            "joint nuisance-adjusted covariance is not implemented."
-        )
+        if config.get("mml_engine") == "joint":
+            reasons.append(
+                "The joint finite-quadrature information is retained for technical audit; "
+                "quadrature accuracy and sampling uncertainty are not yet qualified."
+            )
+        elif not sd_review_passed:
+            reasons.append(
+                "The structural Hessian holds the estimated population SD fixed; "
+                "joint nuisance-adjusted covariance is not implemented."
+            )
+        # With a passed estimated-SD numerical review, the retained review
+        # supplies the nuisance-adjusted covariance from the full joint
+        # information, so the fixed-SD scope objection no longer applies.
     if config.get("facet_regularization_enabled") or (config.get("facet_regularization") or {}).get("enabled"):
         reasons.append(
             "The Hessian includes a facet regularization penalty; inverse "
@@ -7760,7 +8844,16 @@ def build_mml_covariance_audit(covariance: dict | None, result: dict | None = No
     """Machine-readable audit for MML observed-information covariance quality."""
     cov_info = covariance if isinstance(covariance, dict) else {}
     config = (result or {}).get("config", {}) if isinstance(result, dict) else {}
-    scope_issue = _mml_covariance_scope_issue(config)
+    sd_review_passed = False
+    if config.get("estimate_population_sd") and config.get("mml_engine") != "joint":
+        try:
+            from .numerical_qualification import valid_record
+
+            record = valid_record(result) if isinstance(result, dict) else None
+            sd_review_passed = bool(record and record.get("passed") is True)
+        except Exception:
+            sd_review_passed = False
+    scope_issue = _mml_covariance_scope_issue(config, sd_review_passed=sd_review_passed)
     if scope_issue:
         cov_info = {"status": "unsupported_covariance_scope", "detail": scope_issue}
     par = _get_opt_par(result or {}) if isinstance(result, dict) else None
@@ -9334,6 +10427,14 @@ def mfrm_diagnostics(
             fit_df_method=fit_df_method,
             facets_zstd_cap=facets_zstd_cap,
         )
+        if str(res.get("config", {}).get("method", "")).upper() == "MML":
+            post_fit_tbl = compute_mml_posterior_fit(res)
+            if not post_fit_tbl.empty:
+                fit_tbl = fit_tbl.merge(post_fit_tbl, on=["Facet", "Level"], how="left")
+                fit_tbl = qualify_fit_table(fit_tbl, result=res, obs_df=obs_df)
+                for col in list(fit_tbl.columns):
+                    if col.startswith("Saved"):
+                        fit_tbl = fit_tbl.drop(columns=col)
         if fit_df_method != "engine":
             overall_fit["FitDfApplicability"] = fit_df_metadata["applicability"]
             fit_tbl["FitDfApplicability"] = fit_df_metadata["applicability"]

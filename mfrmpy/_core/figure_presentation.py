@@ -6,6 +6,7 @@ Panel labels, legends, data labels and unavailable-result messages stay in the i
 import html
 
 MODES = ('explained', 'manuscript')
+DEFAULT_PRESENTATION = 'manuscript'
 
 
 def mode(value):
@@ -14,7 +15,7 @@ def mode(value):
     return value
 
 
-def matplotlib_figure(fig, presentation='explained'):
+def matplotlib_figure(fig, presentation=DEFAULT_PRESENTATION):
     """Apply to a newly constructed figure; retain a separate caption in both modes."""
     mode(presentation)
     title = getattr(fig, '_suptitle', None)
@@ -29,8 +30,13 @@ def matplotlib_figure(fig, presentation='explained'):
             axes[0].set_title('')
     fig._mfrm_caption = dict(title='; '.join(titles), notes=notes)
     if presentation == 'manuscript':
-        if title: title.set_visible(False)
-        if note: note.set_visible(False)
+        # Detach the artists so layout and any later user-supplied title work normally.
+        if title is not None:
+            title.remove()
+            fig._suptitle = None
+        if note is not None:
+            note.remove()
+            fig._supxlabel = None
     return fig
 
 
@@ -66,8 +72,8 @@ def caption_text(caption, analysis_id=''):
     return '\n\n'.join(part for part in parts if part)
 
 
-def caption_html(caption):
+def caption_html(caption, *, heading=''):
     title = caption.get('title', '')
-    parts = ['<p><em>' + html.escape(title) + '</em></p>'] if title else []
+    parts = ['<p><em>' + html.escape(title) + '</em></p>'] if title and title != heading else []
     parts.extend('<p><em>Note.</em> ' + html.escape(note) + '</p>' for note in caption.get('notes', []) if note)
     return '\n'.join(parts)

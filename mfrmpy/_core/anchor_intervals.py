@@ -48,7 +48,13 @@ def calibration_settings(spec, fixed, means, rater, receiving):
 def fit_with_anchor_origin(data, settings, audit):
     """Use the existing engine with the anchors setting the population origin."""
     options = {k: v for k, v in settings.items() if k not in {
-        "anchors", "group_anchors", "umean", "uscale", "compute_pca", "mml_engine", "population_mean",
+        "anchors", "group_anchors", "design", "design_terms", "umean", "uscale", "compute_pca", "mml_engine", "population_mean",
+        # The anchor-origin refit keeps the recorded fixed population scale,
+        # as it did before population_sd existed in fit_settings.
+        "population_sd", "estimate_population_sd",
+        # Estimated-SD defaulting provenance is a fit_settings record, not
+        # an engine option.
+        "mml_engine_defaulted", "quad_points_defaulted",
     }}
     return engine.mfrm_estimate(data, **(options | dict(
         noncenter_facet=audit["rater"], population_formula="~ 1", mml_engine="direct",

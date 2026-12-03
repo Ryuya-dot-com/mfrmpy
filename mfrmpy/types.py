@@ -19,6 +19,9 @@ class FitSettings(TypedDict, total=False):
     person_col: str
     facets: Sequence[str]
     facet_cols: Sequence[str]
+    design: str
+    facet_interactions: Sequence[Sequence[str]] | None
+    dummy_facets: Sequence[str] | None
     score: str
     score_col: str
     rating_min: int
@@ -30,9 +33,12 @@ class FitSettings(TypedDict, total=False):
     reltol: float
     quad_points: int | None
     population_prior_sd: float
-    estimate_population_sd: Literal[False]
+    estimate_population_sd: bool
+    population_sd: Literal['fixed', 'estimate']
     population_mean: Literal['auto', 'fixed_zero', 'estimate']
     mml_engine: Literal['EM', 'Direct', 'Hybrid'] | None
+    mml_engine_defaulted: bool
+    quad_points_defaulted: bool
     noncenter_facet: str
     positive_facets: Sequence[str] | None
     anchors: list[dict[str, Any]] | None

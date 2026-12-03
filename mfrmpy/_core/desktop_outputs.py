@@ -11,6 +11,7 @@ from scipy.stats import norm
 from mfrmpy._core import basic_analysis as basic, desktop_analysis as desktop, engine, output_qualification, project, rater_dff, anchor_sensitivity
 from mfrmpy._core import structural_intervals as intervals, visual_maps as maps
 from mfrmpy._core import joint_interaction as joint
+from mfrmpy._core.figure_presentation import DEFAULT_PRESENTATION
 
 KIND_ALIASES = {
     'fit_pathway': 'pathway',
@@ -25,7 +26,7 @@ DIAGNOSTIC_GUIDES = {
         'facet': '各相水準の推定位置（logit）です。条件付き／固定SD MMLの区間バーは探索的スクリーニング用（screening_only, SupportsFormalInference=FALSE）であり、固定アンカー・極端得点・識別不能時は点位置のみを示します。',
         'rater_severity': '相の推定位置（logit）の順位図です。正方向の意味は横軸に示します。区間バーは探索的スクリーニング用（screening_only, SupportsFormalInference=FALSE）であり、正式な差の検定ではありません。',
         'step': '中心化された段階閾値オフセット（logit）のラダーです。閾値の逆転は中間カテゴリーの最頻領域が狭いことを示しますが、自動的にカテゴリー統合を決める規則ではありません。',
-        'bubble': '縦軸は推定値（logit）、横軸は適合度、円の面積はスクリーニングSE（保留時は評定数）です。0.5・1.5（またはZSTDの±2）は点検用の参照線であり、固定の合否基準ではありません。',
+        'bubble': '縦軸は推定値（logit）、横軸は適合度、円の面積はスクリーニングSE（保留時は評定数）です。0.70・1.30（またはZSTDの±2）は点検用の参照線であり、固定の合否基準ではありません。',
         'expected': '正味予測子（logit）に対する期待得点曲線 E[X | eta] です。採点基準の最低点・最高点と中央値を破線で示します。',
         'information': '単一評定あたりのカテゴリーFisher情報量 I(eta) と条件付きSE = 1/sqrt(I(eta)) です。較正パラメータを固定した条件付き指標（SupportsFormalInference=FALSE）です。',
         'fair_average': '観測平均得点と、相手相の厳しさ・難しさを調整した公正平均（FairM／FairZ）の比較です。45度破線からの縦方向のずれが文脈調整量を示します。',
@@ -33,13 +34,13 @@ DIAGNOSTIC_GUIDES = {
         'residual_qq': '対象者ごとに集約した標準化残差（sum(z)/sqrt(n)）の正規Q-Qプロットです。極端得点境界の対象者は除外しています。離散評定のため45度線からの軽微な乖離は生じ得ます。',
         'pca': '標準化残差の主成分分析（PCA）における上位コントラストの固有値です。第1コントラスト固有値が2.0前後以上の場合は、負荷量の正負両極と欠測の重なりを併せて確認してください。',
         'pca_loadings': '標準化残差PCAの第1コントラスト負荷量です。正負両極（±0.4参照線）に位置する相組合せの内容的な共通性を点検します。',
-        'bias_ranked': '主効果較正を固定した条件付きバイアス交互作用セルの記述的シフト量（logit）の順位図です。非内部解セルは除外し、検定・区間は保留としています。',
+        'bias_ranked': '主効果較正を固定した条件付きバイアス交互作用セルの局所尺度シフト（FacetA 尺度・logit）の順位図です。非内部解セルは除外し、検定・区間は保留としています。',
     },
     'en': {
         'facet': 'Ranked facet-level locations (logits). Displayed interval bars are exploratory screening bands (screening_only; SupportsFormalInference=FALSE); fixed, extreme-score and unidentifiable levels show point locations only.',
         'rater_severity': 'Ranked facet locations (logits); the axis shows the direction of increasing estimates. Displayed interval bars are exploratory screening bands (screening_only; SupportsFormalInference=FALSE), not formal significance tests.',
         'step': 'Centered step threshold ladder (logits). Disordered crossings indicate narrow intermediate modal zones, not an automatic category-collapsing rule.',
-        'bubble': 'Diagnostic bubble chart of measure (logits) vs fit statistic, with bubble area proportional to screening ModelSE (or observation count when SE is withheld). Reference lines at 0.5/1.5 (or ±2 ZSTD) are inspection prompts, not fixed cutoffs.',
+        'bubble': 'Diagnostic bubble chart of measure (logits) vs fit statistic, with bubble area proportional to screening ModelSE (or observation count when SE is withheld). Reference lines at 0.70/1.30 (or ±2 ZSTD) are inspection prompts, not fixed cutoffs.',
         'expected': 'Expected score curve E[X | eta] across the net logit predictor, bounded by rubric minimum, midpoint and maximum reference lines.',
         'information': 'Single-observation category Fisher information I(eta) and conditional SE = 1/sqrt(I(eta)), holding calibration parameters fixed (screening_only; SupportsFormalInference=FALSE).',
         'fair_average': 'Fair average (FairM / FairZ) versus observed average score across facet levels. Vertical offsets from the 45-degree identity line show context adjustment for partner-facet locations.',
@@ -47,7 +48,7 @@ DIAGNOSTIC_GUIDES = {
         'residual_qq': 'Normal Q-Q plot of person-aggregated standardized residuals (sum(z)/sqrt(n)), excluding JMLE extreme-score boundary persons. Discrete ratings produce approximate normality only.',
         'pca': 'Standardized residual PCA scree plot. Inspect substantive contrast poles alongside missingness overlap when the first contrast eigenvalue approaches or exceeds 2.0.',
         'pca_loadings': 'First-contrast loadings from standardized residual PCA. Inspect substantive patterns contrasting opposite loading poles (±0.4 guides).',
-        'bias_ranked': 'Ranked descriptive conditional eta shifts (logits) for interior bias cells with main calibration held fixed. Non-interior cells are omitted and formal tests/intervals remain withheld.',
+        'bias_ranked': 'Ranked descriptive local measure shifts (logits on FacetA scale) for interior bias cells with main calibration held fixed. Non-interior cells are omitted and formal tests/intervals remain withheld.',
     },
 }
 
@@ -212,14 +213,14 @@ def _anchor_sensitivity_figure(analysis, *, view='levels', style='forest', level
         if levels is not None:
             raise ValueError('levels selects individual levels; the difference is retained from the analysis')
         return _anchor_difference_figure(analysis, style=style)
-    entry = analysis['anchor_sensitivity']
+    entry = anchor_sensitivity.reporting_entry(analysis)
     known = analysis['result']['config']['facet_levels'][entry['rater']]
     if levels is None:
         levels = entry['difference']
     if (not isinstance(levels, (tuple, list)) or not levels or any(not isinstance(x, str) or x not in known for x in levels)
             or len(set(levels)) != len(levels)):
         raise ValueError('levels must contain distinct retained rater levels')
-    table = anchor_levels.table(analysis)
+    table = anchor_levels.table(analysis, entry, include_covariance=False)
     table = table.loc[table.Level.isin(levels)]
     groups = list(table.groupby('Scenario', sort=False))
     heights = [max(2.2, .32*len(rows)+1.5) for _, rows in groups]
@@ -268,7 +269,7 @@ def _anchor_difference_figure(analysis, *, style='forest'):
     project.validate_analysis(analysis)
     if "anchor_sensitivity" not in analysis:
         raise ValueError("No retained anchor sensitivity analysis")
-    entry = analysis["anchor_sensitivity"]
+    entry = anchor_sensitivity.reporting_entry(analysis)
     rows = []
     for scenario in entry["scenarios"]:
         if "interval" in scenario:
@@ -298,7 +299,7 @@ def _anchor_difference_figure(analysis, *, style='forest'):
         ax.set_xticks([])
         ax.text(.5, .5, 'Contrast withheld', transform=ax.transAxes, ha='center', va='center')
     ax.set(yticks=range(len(rows)), yticklabels=labels,
-           xlabel=textwrap.fill(' minus '.join(entry['difference']) + ' (logits)', 80))
+           xlabel=textwrap.fill(' minus '.join(entry['difference']) + ' (severity logits)', 80))
     ax.set_ylim(len(rows)-.5, -.5)
     fig.suptitle('Anchor sensitivity · 95% model-based intervals when available')
     note = ('Conditional intervals hold anchors fixed; shared intervals include calibration, receiving and cross terms. '
@@ -497,11 +498,12 @@ def _step_ladder_figure(analysis, *, level=None):
     return maps.style_figure(fig)
 
 
-def _bubble_figure(analysis, *, facet=None, statistic='Infit', top_n=60):
+def _bubble_figure(analysis, *, facet=None, statistic='Infit', top_n=60, mnsq_range=(0.70, 1.30)):
+    from mfrmpy._core import decision_stability
     result, diagnostics = _require_mfrm(analysis, 'bubble')
-    if statistic not in {'Infit', 'Outfit', 'InfitZSTD', 'OutfitZSTD'}:
-        raise ValueError('Choose Infit, Outfit, InfitZSTD, or OutfitZSTD')
+    lo_b, hi_b = decision_stability._validate_mnsq_range(mnsq_range)
     raw = diagnostics.get('measures')
+    col_name, stat_base, is_zstd, _ = maps.resolve_fit_statistic(statistic, measures=raw, result=result)
     extra = raw['Facet'].astype(str).unique() if isinstance(raw, pd.DataFrame) and 'Facet' in raw.columns else ()
     _validate_facet_choice(facet, result, extra)
     top_n = max(1, int(top_n))
@@ -512,7 +514,6 @@ def _bubble_figure(analysis, *, facet=None, statistic='Infit', top_n=60):
     )
     fig = Figure(figsize=(9, 4.8), layout='constrained')
     ax = fig.subplots()
-    is_zstd = statistic in {'InfitZSTD', 'OutfitZSTD'}
     rows = q.loc[q['Facet'].astype(str).eq(str(facet)) if facet is not None else ~q['Facet'].astype(str).eq('Person')].copy() if not q.empty else pd.DataFrame()
     if facet == 'Person' and not rows.empty:
         for col in ('FiniteJMLEEstimate', 'PersonInferenceReady'):
@@ -530,8 +531,12 @@ def _bubble_figure(analysis, *, facet=None, statistic='Infit', top_n=60):
         if 'unavailable' in f_statuses:
             guard_detail += ' Fit omitted where variance/residuals/weights are unavailable.'
         rows['Estimate'] = pd.to_numeric(rows['Estimate'], errors='coerce')
-        rows[statistic] = pd.to_numeric(rows[statistic], errors='coerce')
-        rows = rows.loc[np.isfinite(rows['Estimate']) & np.isfinite(rows[statistic])].copy()
+        if col_name not in rows.columns:
+            rows[col_name] = np.nan
+        rows[col_name] = pd.to_numeric(rows[col_name], errors='coerce')
+        if str(statistic) != col_name:
+            rows[str(statistic)] = rows[col_name]
+        rows = rows.loc[np.isfinite(rows['Estimate']) & np.isfinite(rows[col_name])].copy()
 
     if rows.empty:
         _empty(ax, 'No finite measure / fit pairs' + (f' ({guard_detail.strip()})' if guard_detail else ''))
@@ -558,7 +563,7 @@ def _bubble_figure(analysis, *, facet=None, statistic='Infit', top_n=60):
 
     ax.axhline(0, color='#8593a4', linestyle='--', linewidth=.75, zorder=1)
     ax.axvline(ref_x, color='#9aa8b5', linestyle=':', linewidth=.85, zorder=1)
-    for gx in ((-2.0, 2.0) if is_zstd else (0.5, 1.5)):
+    for gx in ((-2.0, 2.0) if is_zstd else (lo_b, hi_b)):
         ax.axvline(gx, color='#8a98a7', linestyle='--', linewidth=.85, zorder=1)
 
     fnames = list(dict.fromkeys([*(result.get('config', {}).get('facet_names') or []), *rows['Facet'].astype(str)]))
@@ -575,7 +580,6 @@ def _bubble_figure(analysis, *, facet=None, statistic='Infit', top_n=60):
         if len(rows) <= 16:
             for _, r in sub.iterrows():
                 ax.annotate(str(r['Level'])[:18], (r[statistic], r['Estimate']), xytext=(5, 4), textcoords='offset points', fontsize=8)
-    stat_base = statistic[:-4] if is_zstd else statistic
     ax.set(xlabel=f'Approximate {stat_base} ZSTD' if is_zstd else f'{stat_base} MnSq', ylabel='Measure (logits)')
     ax.set_xlim(*maps.pathway_axis_range(rows, statistic))
     ax.margins(y=.18)
@@ -889,7 +893,7 @@ def _bias_ranked_figure(analysis, *, index=0, top_n=30):
     entry = entries[index]
     s = entry['settings']
     label = s['facet_a'] + ' × ' + s['facet_b']
-    table = bias._bias_table_for_publication({label: entry['result']}, result['config']['model'])
+    table = bias._bias_table_for_publication({label: entry['result']}, result['config']['model'], result=result)
     fig = Figure(figsize=(9, 4.8), layout='constrained')
     ax = fig.subplots()
     if table is None or table.empty:
@@ -927,7 +931,7 @@ def _bias_ranked_figure(analysis, *, index=0, top_n=30):
     ]
     ax.set_yticks(ys, cell_labels, fontsize=8)
     lim = max(0.75, float(np.max(np.abs(vals))) * 1.15)
-    ax.set(xlabel='Conditional eta shift (logits)', xlim=(-lim, lim))
+    ax.set(xlabel=f"Local {s['facet_a']} measure shift (logits)", xlim=(-lim, lim))
     ax.legend(fontsize=8, loc='best', frameon=False)
     fig.suptitle(label + ' · ranked conditional shifts')
     omit_txt = f' Omitted {omitted} non-interior cell(s).' if omitted else ''
@@ -935,7 +939,7 @@ def _bias_ranked_figure(analysis, *, index=0, top_n=30):
     return maps.style_figure(fig)
 
 
-def analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statistic='Infit', presentation='explained', gd_swap=False, top_n=40, view='levels', style='forest', levels=None):
+def analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statistic='Infit', presentation=DEFAULT_PRESENTATION, gd_swap=False, top_n=40, view='levels', style='forest', levels=None):
     from mfrmpy._core.figure_presentation import matplotlib_figure
     project.require_reportable_input(analysis)
     canonical = KIND_ALIASES.get(str(kind), str(kind))
@@ -999,7 +1003,7 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
         from mfrmpy._core import bias_analysis as bias
         entry = analysis['bias_analyses'][index]
         s = entry['settings']; label = s['facet_a'] + ' × ' + s['facet_b']
-        table = bias._bias_table_for_publication({label: entry['result']}, analysis['result']['config']['model'])
+        table = bias._bias_table_for_publication({label: entry['result']}, analysis['result']['config']['model'], result=analysis['result'])
         if table is None:
             _empty(ax, entry['result'].get('_skip_reason', 'No computed cells'))
         else:
@@ -1019,7 +1023,7 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
             ax.set_xticks(range(len(pivot.columns)), pivot.columns, rotation=30, ha='right')
             ax.set_yticks(range(len(pivot.index)), pivot.index)
             ax.set(xlabel=s['facet_b'], ylabel=s['facet_a'])
-            fig.colorbar(artist, ax=ax, label='Conditional eta shift (logits)')
+            fig.colorbar(artist, ax=ax, label=f"Local {s['facet_a']} measure shift (logits)")
         fig.suptitle(label + ' · descriptive cell estimates')
         fig.supxlabel('Tests / intervals withheld. Gaps: no interior estimate; see cell status in table.', fontsize=8)
     elif kind == 'interval':
@@ -1174,7 +1178,7 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic='Infit', face
     pathway_facet = facet if facet is not None else pathway_facet
     pathway_statistic = statistic if statistic is not None else pathway_statistic
     view = analysis.get('view_settings', {})
-    presentation = presentation or view.get('presentation', 'explained')
+    presentation = presentation or view.get('presentation', DEFAULT_PRESENTATION)
     if language not in (None, 'en', 'ja'):
         raise ValueError('Reports use English (language must be en or the legacy ja alias)')
     language = 'en'
@@ -1235,9 +1239,10 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic='Infit', face
             options.update(gd_swap=gd_swap)
         fig = analysis_figure(analysis, **options, presentation=presentation)
         svg = basic.figure_bytes(analysis, 'figure_' + str(i), figure=fig).decode('utf-8')
-        parts.extend(['<h2>' + escape(text(title, language)) + '</h2>', svg[svg.index('<svg'):]])
+        heading = text(title, language)
+        parts.extend(['<h2>' + escape(heading) + '</h2>', svg[svg.index('<svg'):]])
         if presentation == 'manuscript':
-            parts.append(caption_html(fig._mfrm_caption))
+            parts.append(caption_html(fig._mfrm_caption, heading=heading))
         if options['kind'] in maps.MAP_GUIDES:
             parts.append('<p>' + escape((maps.MAP_GUIDES if language == 'ja' else maps.MAP_GUIDES_EN)[options['kind']][1]) + '</p>')
         elif options['kind'] in DIAGNOSTIC_GUIDES.get(language, {}):

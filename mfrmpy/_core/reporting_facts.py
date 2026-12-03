@@ -233,8 +233,13 @@ def publication_measure_table(
     lo_col = pd.to_numeric(qualified.get("CI_Lower", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(ci_eligible, np.nan).round(3)
     hi_col = pd.to_numeric(qualified.get("CI_Upper", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(ci_eligible, np.nan).round(3)
     lvl_col = pd.to_numeric(qualified.get("CI_Level", pd.Series(0.95, index=qualified.index)), errors="coerce").where(ci_eligible, np.nan).round(3)
-    infit_col = pd.to_numeric(qualified.get("Infit", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
-    outfit_col = pd.to_numeric(qualified.get("Outfit", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
+    is_mml = str(((result or {}).get("config") or {}).get("method", "")).upper() == "MML"
+    infit_src = qualified["Infit"] if "Infit" in qualified.columns else qualified.get("InfitMnSq", pd.Series(np.nan, index=qualified.index))
+    outfit_src = qualified["Outfit"] if "Outfit" in qualified.columns else qualified.get("OutfitMnSq", pd.Series(np.nan, index=qualified.index))
+    infit_col = pd.to_numeric(infit_src, errors="coerce").where(~level_held, np.nan).round(3)
+    outfit_col = pd.to_numeric(outfit_src, errors="coerce").where(~level_held, np.nan).round(3)
+    post_infit_col = pd.to_numeric(qualified.get("PostInfitMnSq", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
+    post_outfit_col = pd.to_numeric(qualified.get("PostOutfitMnSq", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
     basis = qualified["Basis"].astype(str)
 
     if not extended:
@@ -243,10 +248,13 @@ def publication_measure_table(
             "Level": qualified["Level"].astype(str),
             "Estimate": est_col,
         })
-        if "Infit" in qualified.columns:
-            out["Infit"] = infit_col
-        if "Outfit" in qualified.columns:
-            out["Outfit"] = outfit_col
+        if "Infit" in qualified.columns or "InfitMnSq" in qualified.columns:
+            out["InfitMnSq"] = infit_col
+        if "Outfit" in qualified.columns or "OutfitMnSq" in qualified.columns:
+            out["OutfitMnSq"] = outfit_col
+        if is_mml:
+            out["PostInfitMnSq"] = post_infit_col
+            out["PostOutfitMnSq"] = post_outfit_col
         if "SE" in qualified.columns or "ModelSE" in qualified.columns:
             out["SE / SD"] = model_se_col
         if "CI_Lower" in qualified.columns or extended:
@@ -259,9 +267,11 @@ def publication_measure_table(
     else:
         infit_z = pd.to_numeric(qualified.get("InfitZSTD", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
         outfit_z = pd.to_numeric(qualified.get("OutfitZSTD", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
+        post_infit_z = pd.to_numeric(qualified.get("PostInfitZSTD", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
+        post_outfit_z = pd.to_numeric(qualified.get("PostOutfitZSTD", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
         df_infit = pd.to_numeric(qualified.get("DF_Infit", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
         df_outfit = pd.to_numeric(qualified.get("DF_Outfit", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
-        out = pd.DataFrame({
+        cols_dict: dict[str, object] = {
             "Facet": qualified["Facet"].astype(str),
             "Level": qualified["Level"].astype(str),
             "Estimate": est_col,
@@ -271,10 +281,17 @@ def publication_measure_table(
             "Lower": lo_col,
             "Upper": hi_col,
             "Interval level": lvl_col,
-            "Infit": infit_col,
-            "Outfit": outfit_col,
+            "InfitMnSq": infit_col,
+            "OutfitMnSq": outfit_col,
             "InfitZSTD": infit_z,
             "OutfitZSTD": outfit_z,
+        }
+        if is_mml:
+            cols_dict["PostInfitMnSq"] = post_infit_col
+            cols_dict["PostOutfitMnSq"] = post_outfit_col
+            cols_dict["PostInfitZSTD"] = post_infit_z
+            cols_dict["PostOutfitZSTD"] = post_outfit_z
+        cols_dict.update({
             "DF_Infit": df_infit,
             "DF_Outfit": df_outfit,
             "FitStatus": qualified["FitStatus"].astype(str),
@@ -285,6 +302,7 @@ def publication_measure_table(
             "SupportsFormalInference": qualified["SupportsFormalInference"].astype(bool),
             "StatusReason": qualified["StatusReason"].astype(str),
         })
+        out = pd.DataFrame(cols_dict)
         if "ObservedCategories" in qualified.columns and qualified["ObservedCategories"].notna().any():
             out["ObservedCategories"] = qualified["ObservedCategories"].astype("Int64")
         if "SavedEstimate" in qualified.columns and unbounded_facet.any():
@@ -299,8 +317,11 @@ def publication_measure_table(
             saved_st = qualified["SavedSE_Status"].fillna("").astype(str)
             if (saved_st.ne("") & saved_st.ne(qualified["EffectiveSE_Status"].astype(str))).any():
                 out["SavedSE_Status"] = saved_st
-        for raw_z, saved_z in (("InfitZSTD", "SavedInfitZSTD"), ("OutfitZSTD", "SavedOutfitZSTD")):
-            if saved_z in qualified.columns:
+        z_pairs: list[tuple[str, str]] = [("InfitZSTD", "SavedInfitZSTD"), ("OutfitZSTD", "SavedOutfitZSTD")]
+        if is_mml:
+            z_pairs.extend([("PostInfitZSTD", "SavedPostInfitZSTD"), ("PostOutfitZSTD", "SavedPostOutfitZSTD")])
+        for raw_z, saved_z in z_pairs:
+            if saved_z in qualified.columns and raw_z in out.columns:
                 sv = pd.to_numeric(qualified[saved_z], errors="coerce").round(3)
                 cur = pd.to_numeric(out[raw_z], errors="coerce")
                 changed = sv.notna() & (cur.isna() | ~np.isclose(sv.fillna(0.0), cur.fillna(0.0), atol=1e-6))
@@ -384,11 +405,18 @@ def publication_measure_table(
         if b_code in reason_set:
             hold_detail += f" Hold cause: {output_qualification.boundary_and_support_hold_message(b_code)} ({b_code})"
 
+    post_note = ""
+    if is_mml:
+        if "PostInfitMnSq" in qualified.columns:
+            post_note = " PostInfitMnSq and PostOutfitMnSq integrate squared residuals and variances over the MML quadrature posterior."
+        else:
+            post_note = " Posterior-integrated fit columns (PostInfitMnSq / PostOutfitMnSq) were not stored in this older MML archive and are left blank without refitting."
+
     caption = (
         "Estimates and interval bounds are in logits. "
-        "SE = standard error; SD = standard deviation; RealSE = ModelSE * sqrt(max(Infit, 1)). "
+        "SE = standard error; SD = standard deviation; RealSE = ModelSE * sqrt(max(InfitMnSq, 1)). "
         "Displayed general-table SEs and intervals are exploratory (Use = screening_only; SupportsFormalInference = FALSE). "
-        + fit_note + " "
+        + fit_note + post_note + " "
         "These are not automatic pass/fail judgments."
         + fit_guard_note + " "
         + " ".join(notes[label] for label in notes if basis.eq(label).any())

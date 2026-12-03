@@ -7,19 +7,24 @@ from __future__ import annotations
 
 import base64
 from collections import OrderedDict
+from datetime import timedelta, timezone
 import gzip
 import hashlib
+import importlib.metadata
 import io
 import json
 import math
 import os
 from pathlib import Path
+import re
+import sys
 import tempfile
 import warnings
 import zlib
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 from scipy.optimize import OptimizeResult
 
 from mfrmpy._core import engine
@@ -35,9 +40,102 @@ class ProjectError(ValueError):
     """The archive is unsupported, incomplete, changed, or malformed."""
 
 
+def current_package_version() -> str:
+    pkg = sys.modules.get("mfrmpy")
+    ver = getattr(pkg, "__version__", None)
+    if isinstance(ver, str) and ver.strip():
+        return ver.strip()
+    init_py = Path(__file__).resolve().parents[1] / "__init__.py"
+    if init_py.exists():
+        match = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', init_py.read_text(encoding="utf-8"), re.M)
+        if match:
+            return match.group(1)
+    try:
+        return importlib.metadata.version("mfrmpy")
+    except importlib.metadata.PackageNotFoundError:
+        return engine.APP_VERSION
+
+
+def _extract_encoded_dict_str(node, *keys: str) -> str | None:
+    cur = node
+    for key in keys:
+        if isinstance(cur, dict):
+            cur = cur.get(key)
+        elif (isinstance(cur, list) and len(cur) == 2
+              and cur[0] in ("dict", "ordered-dict") and isinstance(cur[1], list)):
+            found = None
+            for pair in cur[1]:
+                if isinstance(pair, list) and len(pair) == 2 and pair[0] == key:
+                    found = pair[1]
+                    break
+            cur = found
+        else:
+            return None
+    return cur.strip() if isinstance(cur, str) and cur.strip() else None
+
+
+def _archive_producer_label(document=None, *, analysis=None) -> str:
+    if isinstance(document, dict):
+        pkg_v = document.get("package_version")
+        if isinstance(pkg_v, str) and pkg_v.strip():
+            return f"mfrmpy {pkg_v.strip()}"
+    if isinstance(analysis, dict):
+        src = analysis.get("source")
+        if isinstance(src, dict):
+            pkg_v = src.get("mfrmpy_version")
+            if isinstance(pkg_v, str) and pkg_v.strip():
+                return f"mfrmpy {pkg_v.strip()}"
+            app_v = src.get("app_version")
+            if isinstance(app_v, str) and app_v.strip():
+                return f"pre-0.3.0.dev5 archive (app_version={app_v.strip()})"
+    if isinstance(document, dict) and "analysis" in document:
+        raw_an = document.get("analysis")
+        pkg_v = _extract_encoded_dict_str(raw_an, "source", "mfrmpy_version")
+        if pkg_v:
+            return f"mfrmpy {pkg_v}"
+        app_v = _extract_encoded_dict_str(raw_an, "source", "app_version")
+        if app_v:
+            return f"pre-0.3.0.dev5 archive (app_version={app_v})"
+    return "not recorded (pre-0.3.0.dev5 archive)"
+
+
+def _arrow_storage_type(arrow_type):
+    # Keep temporal values as integer ticks, including nanoseconds and nulls.
+    if pa.types.is_date32(arrow_type) or pa.types.is_time32(arrow_type):
+        return pa.int32()
+    if (pa.types.is_timestamp(arrow_type) or pa.types.is_duration(arrow_type)
+            or pa.types.is_date64(arrow_type) or pa.types.is_time64(arrow_type)):
+        return pa.int64()
+    if (pa.types.is_integer(arrow_type) or pa.types.is_floating(arrow_type)
+            or pa.types.is_boolean(arrow_type) or pa.types.is_string(arrow_type)
+            or pa.types.is_large_string(arrow_type) or pa.types.is_null(arrow_type)):
+        return arrow_type
+    raise ProjectError(f"Unsupported Arrow project dtype: {arrow_type}")
+
+
 def _dtype_encode(dtype):
+    if isinstance(dtype, pd.ArrowDtype):
+        arrow_type = dtype.pyarrow_dtype
+        if pa.types.is_timestamp(arrow_type):
+            return ["arrow_timestamp", arrow_type.unit, arrow_type.tz]
+        _arrow_storage_type(arrow_type)
+        return ["arrow", str(arrow_type)]
     if isinstance(dtype, pd.CategoricalDtype):
         return ["category", _encode(dtype.categories), dtype.ordered]
+    if isinstance(dtype, pd.DatetimeTZDtype):
+        tz = dtype.tz
+        zone = getattr(tz, "key", None) or getattr(tz, "zone", None)
+        if zone:
+            return ["datetime_tz", dtype.unit, zone]
+        offset = tz.utcoffset(None)
+        if offset is None:
+            raise ProjectError(f"Timezone has no reproducible zone name or fixed offset: {tz}")
+        if offset == timedelta(0) and tz.tzname(None) == "UTC":
+            return ["datetime_tz", dtype.unit, "UTC"]
+        micros = offset // timedelta(microseconds=1)
+        return ["datetime_tz", dtype.unit, [micros, tz.tzname(None) or timezone(offset).tzname(None)]]
+    if isinstance(dtype, pd.IntervalDtype):
+        return ["interval", _dtype_encode(dtype.subtype), dtype.closed]
     if isinstance(dtype, pd.StringDtype):
         return ["string", dtype.storage, _encode(dtype.na_value)]
     if isinstance(dtype, np.dtype):
@@ -51,8 +149,24 @@ def _dtype_encode(dtype):
 
 def _dtype_decode(spec):
     kind = spec[0]
+    if kind == "arrow_timestamp" and len(spec) == 3 and spec[1] in {"s", "ms", "us", "ns"}:
+        if spec[2] is None or isinstance(spec[2], str):
+            return pd.ArrowDtype(pa.timestamp(spec[1], tz=spec[2]))
+    if kind == "arrow" and len(spec) == 2 and isinstance(spec[1], str):
+        arrow_type = pa.type_for_alias(spec[1])
+        _arrow_storage_type(arrow_type)
+        return pd.ArrowDtype(arrow_type)
     if kind == "category":
         return pd.CategoricalDtype(_decode(spec[1]), ordered=spec[2])
+    if kind == "datetime_tz" and len(spec) == 3 and spec[1] in {"s", "ms", "us", "ns"}:
+        zone = spec[2]
+        if isinstance(zone, list) and len(zone) == 2 and type(zone[0]) is int and isinstance(zone[1], str):
+            zone = timezone(timedelta(microseconds=zone[0]), zone[1])
+        elif not isinstance(zone, str):
+            raise ProjectError("Invalid stored timezone")
+        return pd.DatetimeTZDtype(unit=spec[1], tz=zone)
+    if kind == "interval" and len(spec) == 3 and spec[2] in {"left", "right", "both", "neither"}:
+        return pd.IntervalDtype(_dtype_decode(spec[1]), closed=spec[2])
     if kind == "string" and spec[1] in {"python", "pyarrow"}:
         missing = _decode(spec[2])
         try:
@@ -68,6 +182,50 @@ def _dtype_decode(spec):
         if not dtype.fields and not dtype.subdtype and dtype.kind in "biufUSOmM" and 0 < dtype.itemsize <= MAX_PROJECT_BYTES:
             return dtype
     raise ProjectError("Unsupported stored dtype")
+
+
+def _uses_category_codes(dtype):
+    return isinstance(dtype, pd.CategoricalDtype) and isinstance(dtype.categories.dtype, (pd.IntervalDtype, pd.DatetimeTZDtype))
+
+
+def _column_values(value):
+    dtype = value.dtype
+    if isinstance(dtype, pd.ArrowDtype):
+        array = value.array.__arrow_array__()
+        return _encode(array.cast(_arrow_storage_type(dtype.pyarrow_dtype)).to_pylist())
+    if isinstance(dtype, pd.DatetimeTZDtype):
+        return _encode(value.array.asi8)
+    if isinstance(dtype, pd.IntervalDtype):
+        return _encode((value.array.left, value.array.right))
+    if _uses_category_codes(dtype):
+        return _encode(value.array.codes)
+    return _encode(value.tolist())
+
+
+def _restore_column(dtype, items):
+    if isinstance(dtype, pd.ArrowDtype):
+        if not isinstance(items, list):
+            raise ProjectError("Invalid stored Arrow column values")
+        arrow_type = dtype.pyarrow_dtype
+        # Arrow distinguishes a valid floating-point NaN from a null.
+        array = pa.array(items, type=_arrow_storage_type(arrow_type), from_pandas=False)
+        return pd.array(array.cast(arrow_type), dtype=dtype)
+    if isinstance(dtype, pd.DatetimeTZDtype):
+        if not isinstance(items, np.ndarray) or items.ndim != 1 or items.dtype != np.int64:
+            raise ProjectError("Invalid stored UTC timestamps")
+        return pd.DatetimeIndex(items.view(f"datetime64[{dtype.unit}]")).tz_localize("UTC").tz_convert(dtype.tz)
+    if isinstance(dtype, pd.IntervalDtype):
+        if not isinstance(items, tuple) or len(items) != 2 or any(
+                not isinstance(axis, pd.Index) or axis.dtype != dtype.subtype for axis in items):
+            raise ProjectError("Invalid interval endpoints")
+        return pd.arrays.IntervalArray.from_arrays(*items, closed=dtype.closed)
+    if _uses_category_codes(dtype):
+        if not isinstance(items, np.ndarray) or items.ndim != 1 or items.dtype.kind != "i":
+            raise ProjectError("Invalid stored category codes")
+        return pd.Categorical.from_codes(items, dtype=dtype)
+    if not isinstance(items, list):
+        raise ProjectError("Invalid stored column values")
+    return items
 
 
 def _encode(value):
@@ -90,9 +248,9 @@ def _encode(value):
     if isinstance(value, pd.MultiIndex):
         return ["multi-index", _encode(list(value.levels)), _encode(list(value.codes)), _encode(list(value.names))]
     if isinstance(value, pd.Index):
-        return ["index", _dtype_encode(value.dtype), _encode(value.tolist()), _encode(value.name)]
+        return ["index", _dtype_encode(value.dtype), _column_values(value), _encode(value.name)]
     if isinstance(value, pd.Series):
-        return ["series", _dtype_encode(value.dtype), _encode(value.tolist()), _encode(value.index), _encode(value.name), _encode(value.attrs)]
+        return ["series", _dtype_encode(value.dtype), _column_values(value), _encode(value.index), _encode(value.name), _encode(value.attrs)]
     if isinstance(value, pd.DataFrame):
         return ["frame", _encode(value.index), _encode(value.columns),
                 [_encode(value.iloc[:, i]) for i in range(value.shape[1])], _encode(value.attrs)]
@@ -110,7 +268,24 @@ def _encode(value):
         if any(x is not None and type(x) is not int for x in parts) or value.step == 0:
             raise ProjectError("Only integer parameter slices are supported")
         return ["slice", *parts]
+    if isinstance(value, pd.Timedelta):
+        return ["timedelta", int(value.asm8.view("i8")), np.datetime_data(value.asm8.dtype)[0]]
+    if isinstance(value, pd.Interval):
+        return ["interval", _encode(value.left), _encode(value.right), value.closed]
     if isinstance(value, pd.Timestamp):
+        if value.tz is not None:
+            offset = value.utcoffset()
+            fixed_zone = timezone(offset)
+            zone = value.tz
+            try:
+                encoded_dtype = _dtype_encode(pd.DatetimeTZDtype(unit=value.unit, tz=zone))
+            except ProjectError:
+                # A scalar can retain its instant even without a portable zone key.
+                zone = fixed_zone
+                encoded_dtype = _dtype_encode(pd.DatetimeTZDtype(unit=value.unit, tz=zone))
+            # pandas' ISO parser only accepts offsets in whole minutes.
+            if str(zone) != str(fixed_zone) or offset % timedelta(minutes=1):
+                return ["zoned_timestamp", int(value.asm8.view("i8")), encoded_dtype]
         return ["timestamp", value.isoformat()]
     raise ProjectError(f"Unsupported project value: {type(value).__name__}")
 
@@ -132,6 +307,8 @@ def _decode(value, depth=0):
         return float.fromhex(parts[0])
     if tag == "array" and len(parts) == 3:
         dtype, shape, data = _dtype_decode(parts[0]), parts[1], parts[2]
+        if not isinstance(dtype, np.dtype):
+            raise ProjectError("Expected a NumPy array dtype")
         if (not isinstance(shape, list) or len(shape) > 32
                 or any(type(n) is not int or n < 0 or n > MAX_PROJECT_BYTES for n in shape)):
             raise ProjectError("Invalid array shape")
@@ -163,10 +340,12 @@ def _decode(value, depth=0):
     if tag == "multi-index" and len(parts) == 3:
         return pd.MultiIndex(levels=decode(parts[0]), codes=decode(parts[1]), names=decode(parts[2]), verify_integrity=True)
     if tag == "index" and len(parts) == 3:
-        return pd.Index(decode(parts[1]), dtype=_dtype_decode(parts[0]), name=decode(parts[2]), tupleize_cols=False)
+        dtype = _dtype_decode(parts[0])
+        return pd.Index(_restore_column(dtype, decode(parts[1])), dtype=dtype, name=decode(parts[2]), tupleize_cols=False)
     if tag == "series" and len(parts) == 5:
         items, dtype, index = decode(parts[1]), _dtype_decode(parts[0]), decode(parts[2])
-        if not isinstance(items, list) or len(items) != len(index):
+        items = _restore_column(dtype, items)
+        if len(items) != len(index):
             raise ProjectError("Series axes/content mismatch")
         if len(items) * getattr(dtype, "itemsize", 8) > MAX_PROJECT_BYTES:
             raise ProjectError("Series exceeds project limit")
@@ -178,6 +357,10 @@ def _decode(value, depth=0):
         series = [decode(part) for part in parts[2]]
         if len(series) != len(columns) or any(not s.index.equals(index) for s in series):
             raise ProjectError("Table axes/content mismatch")
+        # Column attributes are inherited from the frame. Concat would compare
+        # copies of those attributes, including arrays without a scalar truth value.
+        for column in series:
+            column.attrs.clear()
         frame = pd.concat(series, axis=1) if series else pd.DataFrame(index=index)
         frame.columns = columns
         frame.attrs = decode(parts[3])
@@ -199,6 +382,15 @@ def _decode(value, depth=0):
         return result
     if tag == "optimizer" and len(parts) == 1:
         return OptimizeResult(decode(parts[0]))
+    if tag == "timedelta" and len(parts) == 2 and type(parts[0]) is int and parts[1] in {"s", "ms", "us", "ns"}:
+        return pd.Timedelta(parts[0], unit=parts[1])
+    if tag == "interval" and len(parts) == 3 and parts[2] in {"left", "right", "both", "neither"}:
+        return pd.Interval(decode(parts[0]), decode(parts[1]), closed=parts[2])
+    if tag == "zoned_timestamp" and len(parts) == 2 and type(parts[0]) is int:
+        dtype = _dtype_decode(parts[1])
+        if not isinstance(dtype, pd.DatetimeTZDtype):
+            raise ProjectError("Expected a timezone-aware timestamp dtype")
+        return pd.Timestamp(parts[0], unit=dtype.unit, tz=dtype.tz)
     if tag == "timestamp" and len(parts) == 1:
         return pd.Timestamp(parts[0])
     raise ProjectError(f"Unsupported project tag: {tag}")
@@ -368,7 +560,15 @@ def _validate_gd_entry(data, entry):
 def validate_analysis(analysis, *, _computed_fingerprint=None):
     kinds = ("basic-rsm-jmle-v1", "mfrm-analysis-v2", "gd-analysis-v2", "mfrm-analysis-v3")
     if not isinstance(analysis, dict) or analysis.get("kind") not in kinds:
-        raise ProjectError("Unsupported desktop analysis kind")
+        got_kind = analysis.get("kind") if isinstance(analysis, dict) else type(analysis).__name__
+        prod_ver = _archive_producer_label(analysis=analysis if isinstance(analysis, dict) else None)
+        cur_ver = current_package_version()
+        raise ProjectError(
+            f"Unsupported desktop analysis kind {got_kind!r} "
+            f"(archive written by: {prod_ver}; current mfrmpy={cur_ver}; "
+            f"supported kinds: {', '.join(kinds)}). "
+            "Upgrade mfrmpy if this archive was saved by a newer release, or refit from the original rating data."
+        )
     expected_fp = content_fingerprint(analysis) if _computed_fingerprint is None else _computed_fingerprint
     if analysis.get("content_fingerprint") != expected_fp:
         raise ProjectError("Analysis content changed: input, settings, results or tables no longer match")
@@ -409,7 +609,6 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
     cfg = result["config"]
     legacy = analysis["kind"] == "basic-rsm-jmle-v1"
     if (cfg.get("model") not in ("RSM", "PCM") or cfg.get("method") not in ("JMLE", "MML")
-            or cfg.get("estimate_population_sd")
             or (legacy and (cfg["model"], cfg["method"]) != ("RSM", "JMLE"))):
         raise ProjectError("Project model/method does not match the supported workflow")
     if engine.build_result_analysis_identity(result).analysis_id != analysis.get("analysis_id"):
@@ -451,6 +650,32 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
         actual_pos = [f for f in cfg["facet_names"] if int((cfg.get("facet_signs") or {}).get(f, -1)) == 1]
         if expected_pos != actual_pos:
             raise ProjectError("Stored positive_facets disagree with the fitted result")
+        expected_dummy = settings.get("dummy_facets", [])
+        if "dummy_facets" in settings and (
+            not isinstance(expected_dummy, list)
+            or not expected_dummy
+            or any(not isinstance(f, str) or f not in cfg["facet_names"] for f in expected_dummy)
+            or expected_dummy != [f for f in cfg["facet_names"] if f in set(expected_dummy)]
+        ):
+            raise ProjectError("Invalid stored dummy_facets setting")
+        actual_dummy = [f for f in cfg["facet_names"] if f in set(cfg.get("dummy_facets") or [])]
+        if list(expected_dummy) != actual_dummy:
+            raise ProjectError("Stored dummy_facets disagree with the fitted result")
+        expected_inter = settings.get("facet_interactions", [])
+        if "facet_interactions" in settings and (
+            not isinstance(expected_inter, list)
+            or not expected_inter
+            or any(
+                not isinstance(pair, (list, tuple)) or len(pair) != 2
+                or any(not isinstance(f, str) or f not in cfg["facet_names"] for f in pair)
+                or pair[0] == pair[1]
+                for pair in expected_inter
+            )
+        ):
+            raise ProjectError("Invalid stored facet_interactions setting")
+        actual_inter = [[str(a), str(b)] for a, b in (cfg.get("facet_interactions") or [])]
+        if [[str(f) for f in pair] for pair in expected_inter] != actual_inter:
+            raise ProjectError("Stored facet_interactions disagree with the fitted result")
         if cfg["method"] == "MML":
             if "population_mean" in settings:
                 mode = settings["population_mean"]
@@ -459,12 +684,37 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
             s_eng = settings.get("mml_engine")
             c_eng = cfg.get("mml_engine")
             if (settings.get("quad_points") != cfg.get("quad_points")
-                    or settings.get("population_prior_sd") != cfg.get("population_prior_sd")
-                    or settings.get("estimate_population_sd") is not False
                     or s_eng not in ("EM", "Hybrid", "Direct")
                     or c_eng not in ("em", "hybrid", "direct")
                     or s_eng.lower() != c_eng):
-                raise ProjectError("Stored fixed-SD MML settings disagree with the fitted result")
+                raise ProjectError("Stored MML settings disagree with the fitted result")
+            sd_mode = settings.get("population_sd", "fixed")
+            if sd_mode == "fixed":
+                if (settings.get("population_prior_sd") != cfg.get("population_prior_sd")
+                        or settings.get("estimate_population_sd") is not False
+                        or cfg.get("estimate_population_sd")):
+                    raise ProjectError("Stored fixed-SD MML settings disagree with the fitted result")
+            elif sd_mode == "estimate":
+                estimated = cfg.get("estimated_population_sd")
+                if (settings.get("estimate_population_sd") is not True
+                        or not cfg.get("estimate_population_sd")
+                        or settings.get("population_prior_sd") != cfg.get("population_prior_sd_input")
+                        or isinstance(estimated, (bool, np.bool_))
+                        or not isinstance(estimated, (int, float))
+                        or not math.isfinite(float(estimated)) or float(estimated) <= 0
+                        or cfg.get("population_prior_sd") != estimated):
+                    raise ProjectError("Stored estimated-SD MML settings disagree with the fitted result")
+            else:
+                raise ProjectError("Invalid stored population_sd setting")
+            # Estimated-SD defaulting provenance (0.3.0.dev4 follow-up):
+            # absent in archives written before the flags existed, and when
+            # present each flag must be True and match the default it names.
+            for key, consistent in (
+                ("mml_engine_defaulted", sd_mode == "estimate" and s_eng == "Hybrid"),
+                ("quad_points_defaulted", sd_mode == "estimate" and settings.get("quad_points") == 61),
+            ):
+                if key in settings and (settings[key] is not True or not consistent):
+                    raise ProjectError(f"Stored {key} provenance disagrees with the fitted result")
     if legacy and (
         any(analysis.get(key) for key in ("bias_analyses", "interval_analyses", "gd_analysis"))
         or settings.get("anchors") or settings.get("group_anchors")
@@ -511,7 +761,7 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
                     or not np.allclose(meas[mask], est[mask] * s_uscale + s_umean, rtol=1e-9, atol=1e-9)
                 ):
                     raise ProjectError(f"Stored report_tables[{r_facet!r}] Measure disagrees with umean/uscale")
-    if "anchors" in settings or "group_anchors" in settings:
+    if "anchors" in settings or "group_anchors" in settings or "dummy_facets" in settings:
         from mfrmpy._core import basic_analysis
         try:
             norm_a = basic_analysis.normalize_anchor_records(
@@ -527,10 +777,15 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
             raise ProjectError(f"Invalid stored anchor settings: {exc}") from exc
         if settings.get("anchors", []) != norm_a or settings.get("group_anchors", []) != norm_g:
             raise ProjectError("Stored anchor settings are not in canonical form")
+        dummy_setting = set(settings.get("dummy_facets") or [])
         for facet in ["Person", *cfg["facet_names"]]:
             spec = cfg["theta_spec"] if facet == "Person" else cfg["facet_specs"][facet]
             levels = list(map(str, spec["levels"]))
             expected_fixed = {r["Level"]: r["Anchor"] for r in norm_a if r["Facet"] == facet}
+            if facet in dummy_setting:
+                # A dummy facet is fitted as every level fixed at exactly
+                # zero; that fixed pattern is its stored expectation.
+                expected_fixed = {level: 0.0 for level in levels}
             actual_fixed = {
                 levels[i]: float(v)
                 for i, v in enumerate(spec.get("anchors", []))
@@ -630,8 +885,13 @@ def serialize_project(analysis, *, compress=True, assign_fingerprint=False):
         analysis["content_fingerprint"] = fp
     validate_analysis(analysis, _computed_fingerprint=fp)
     schema = SCHEMA_VERSION if analysis["kind"] == "mfrm-analysis-v3" else 2
-    header = (f'{{"format":{_json_bytes(FORMAT).decode("utf-8")},'
-              f'"schema_version":{schema},"analysis":').encode("utf-8")
+    pkg_ver = current_package_version()
+    header = (
+        f'{{"format":{_json_bytes(FORMAT).decode("utf-8")},'
+        f'"schema_version":{schema},'
+        f'"package_version":{_json_bytes(pkg_ver).decode("utf-8")},'
+        f'"analysis":'
+    ).encode("utf-8")
     buf = io.BytesIO()
     stream = gzip.GzipFile(fileobj=buf, mode="wb", compresslevel=6, mtime=0) if compress else buf
     uncompressed_len = 0
@@ -711,7 +971,7 @@ def _unpack_project_bytes(data):
 
 
 def input_refit_reason(analysis):
-    """Detect the two legacy preparation errors from retained rows without refitting."""
+    """Detect legacy preparation errors from retained rows without refitting."""
     prep = analysis.get("result", {}).get("prep", {})
     settings = analysis.get("fit_settings", {})
     raw, fitted = analysis.get("input_data"), prep.get("data")
@@ -726,6 +986,14 @@ def input_refit_reason(analysis):
     scores = pd.to_numeric(included[settings["score_col"]], errors="coerce").to_numpy(dtype=float)
     if not np.array_equal(np.rint(scores), fitted["Score"].to_numpy(dtype=float)):
         return "Saved fitted categories differ from rounded input scores. Refit the original ratings with mfrmpy 0.2.1 or later."
+    for col in [settings["person_col"], *settings["facet_cols"]]:
+        ids = included[col]
+        source = ids.cat.categories if isinstance(ids.dtype, pd.CategoricalDtype) else ids
+        if pd.api.types.infer_dtype(source, skipna=True).startswith("mixed"):
+            try:
+                engine.normalized_rating_ids(ids)
+            except ValueError as exc:
+                return f"{exc}. Assign distinct IDs and refit the original ratings."
     if "score_k" in settings["facet_cols"] and "score_index_col" not in prep:
         if not np.array_equal(included["score_k"].astype(str), fitted["score_k"].astype(str)):
             return "Saved score_k facet levels differ from the input IDs. Refit the original ratings with mfrmpy 0.2.1 or later."
@@ -744,17 +1012,63 @@ def loads_project(data):
         raw_json = _unpack_project_bytes(data)
         document = json.loads(raw_json)
         if not isinstance(document, dict) or document.get("format") != FORMAT:
-            raise ProjectError("Not an MFRM basic project")
-        if type(document.get("schema_version")) is not int or document["schema_version"] not in (1, 2, SCHEMA_VERSION):
-            raise ProjectError("Unsupported project schema version")
-        if set(document) != {"format", "schema_version", "analysis"}:
-            raise ProjectError("Unknown project document fields")
+            got_fmt = document.get("format") if isinstance(document, dict) else type(document).__name__
+            raise ProjectError(
+                f"Not an MFRM basic project (expected format={FORMAT!r}, got {got_fmt!r}). "
+                "Supply a .mfrm archive written by mfrmpy.save_project()."
+            )
+        if "package_version" in document and (
+            not isinstance(document["package_version"], str) or not document["package_version"].strip()
+        ):
+            raise ProjectError("Malformed project: 'package_version' must be a non-empty version string")
+        raw_schema = document.get("schema_version")
+        supported = (1, 2, SCHEMA_VERSION)
+        if type(raw_schema) is not int or raw_schema not in supported:
+            prod_ver = _archive_producer_label(document)
+            cur_ver = current_package_version()
+            hint = (
+                f"Upgrade mfrmpy (pip install -U mfrmpy) to read newer schema {raw_schema} archives, "
+                "or re-run mfrmpy.analyze() / mfrmpy.fit() from the original rating data."
+                if type(raw_schema) is int and raw_schema > SCHEMA_VERSION
+                else "Re-save or refit from the original rating data with mfrmpy.analyze() / mfrmpy.fit()."
+            )
+            raise ProjectError(
+                f"Unsupported project schema version {raw_schema!r} "
+                f"(archive written by: {prod_ver}; current mfrmpy={cur_ver}; "
+                f"supported schema_version values: {', '.join(map(str, supported))}). "
+                f"{hint}"
+            )
+        allowed_fields = {"format", "schema_version", "package_version", "analysis"}
+        required_fields = {"format", "schema_version", "analysis"}
+        extra_fields = sorted(set(document) - allowed_fields)
+        missing_fields = sorted(required_fields - set(document))
+        if extra_fields or missing_fields:
+            prod_ver = _archive_producer_label(document)
+            cur_ver = current_package_version()
+            parts = []
+            if missing_fields:
+                parts.append(f"missing: {', '.join(missing_fields)}")
+            if extra_fields:
+                parts.append(f"unexpected: {', '.join(extra_fields)}")
+            raise ProjectError(
+                f"Unknown project document fields ({'; '.join(parts)}; "
+                f"archive written by: {prod_ver}; current mfrmpy={cur_ver}). "
+                "Upgrade mfrmpy if this archive was saved by a newer release, or refit from the original rating data."
+            )
         analysis = _decode(document["analysis"])
         validate_analysis(analysis)
         if document["schema_version"] < 3 and analysis["kind"] == "mfrm-analysis-v3":
-            raise ProjectError("Partial analyses require schema 3")
+            prod_ver = _archive_producer_label(document, analysis=analysis)
+            raise ProjectError(
+                f"Partial analyses require schema 3 (got schema_version={document['schema_version']}, "
+                f"archive written by: {prod_ver})."
+            )
         if document["schema_version"] == 1 and analysis["kind"] != "basic-rsm-jmle-v1":
-            raise ProjectError("Schema 1 supports only the original RSM/JMLE workflow")
+            prod_ver = _archive_producer_label(document, analysis=analysis)
+            raise ProjectError(
+                f"Schema 1 supports only the original RSM/JMLE workflow (got kind={analysis['kind']!r}, "
+                f"archive written by: {prod_ver})."
+            )
         reason = input_refit_reason(analysis)
         if reason:
             warnings.warn(reason, UserWarning, stacklevel=2)

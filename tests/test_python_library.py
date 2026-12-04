@@ -2,6 +2,7 @@
 import importlib.util
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -2526,12 +2527,14 @@ def test_partial_anchor_links_only_estimable_levels(tmp_path):
     assert table.loc[table.Facet.eq("Rater"), "SEUse"].eq("withheld").all()
 
 
-def test_empty_csv_selection_preserves_last_export_and_allows_retry(tmp_path):
+def test_empty_csv_selection_preserves_last_export_and_allows_retry(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     analysis = mfrmpy.fit(ratings(), **settings())
-    dest = tmp_path / "results"
+    dest = Path("results_csv")
     assert mfrmpy.export_csv(analysis, dest, kind="bias") == []
     assert not dest.exists()
     paths = mfrmpy.export_csv(analysis, dest, kind="steps")
+    assert paths == [dest / "00_manifest.csv", dest / pd.read_csv(paths[0]).File.item()]
     original = {path: path.read_bytes() for path in paths}
     assert mfrmpy.export_csv(analysis, dest, kind="bias") == []
     assert {path: path.read_bytes() for path in paths} == original

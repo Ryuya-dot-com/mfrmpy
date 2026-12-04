@@ -443,7 +443,9 @@ def _export_csv(analysis, directory, qualified_tables):
     current_snap = basic_analysis.qualification_snapshot(analysis["result"]) if has_mfrm else {}
     saved_snap = analysis.get("qualification_at_save") if isinstance(analysis.get("qualification_at_save"), dict) else {}
 
-    generation = Path(tempfile.mkdtemp(prefix="mfrmpy-tables-", dir=out_dir))
+    # mkdtemp returns an absolute path on Python 3.12+ even for a relative directory.
+    generation_name = Path(tempfile.mkdtemp(prefix="mfrmpy-tables-", dir=out_dir)).name
+    generation = out_dir / generation_name
     try:
         manifest_rows: list[dict[str, object]] = []
         written_paths: list[Path] = [out_dir / "00_manifest.csv"]

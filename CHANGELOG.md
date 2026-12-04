@@ -10,6 +10,8 @@ methods and validation findings belong in their dedicated technical records.
 
 ## mfrmpy 0.3.0
 
+- Fix CSV export to relative directories on Python 3.12 and later. Paths in `00_manifest.csv` remain relative to the export directory.
+
 - Add `RatingDesign.compare_assignments()` for comparing proposed additions to a roster before scoring. It reports newly estimable rater contrasts and the works and raters sufficient for each comparison. The 40-student example includes both equal-cost proposals and their source rows.
 
 - Add `compare_assumptions()` to compare a signed severity contrast, population mean difference or variance ratio under named assumptions on the same ratings. Reports retain the source rows and can replay saved posterior summaries. The two-school and peer examples include the original synthetic ratings.

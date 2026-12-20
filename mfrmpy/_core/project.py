@@ -228,6 +228,14 @@ def _restore_column(dtype, items):
     return items
 
 
+def _archive_mapping(value):
+    # Persist the result as the original plain dictionary, with no class tag.
+    if type(value) in (dict, OrderedDict):
+        return True
+    from mfrmpy._analysis import Analysis
+    return type(value) is Analysis
+
+
 def _encode(value):
     if value is pd.NA:
         return ["NA"]
@@ -258,7 +266,7 @@ def _encode(value):
         # The inverse-Hessian operator is optimizer machinery, not a reported
         # uncertainty estimate. It is deliberately absent from result archives.
         return ["optimizer", _encode({k: v for k, v in value.items() if k != "hess_inv"})]
-    if type(value) in (dict, OrderedDict):
+    if isinstance(value, dict) and _archive_mapping(value):
         tag = "ordered-dict" if type(value) is OrderedDict else "dict"
         return [tag, [[_encode(k), _encode(v)] for k, v in value.items()]]
     if type(value) in (list, tuple):
@@ -413,7 +421,7 @@ def _encoded_chunks(value):
         yield b'["optimizer",'
         yield from _encoded_chunks({k: v for k, v in value.items() if k != "hess_inv"})
         yield b']'
-    elif type(value) in (dict, OrderedDict):
+    elif isinstance(value, dict) and _archive_mapping(value):
         yield b'["ordered-dict",[' if type(value) is OrderedDict else b'["dict",['
         for i, (key, item) in enumerate(value.items()):
             yield b',' if i else b''
@@ -423,9 +431,12 @@ def _encoded_chunks(value):
         yield b']]'
     elif isinstance(value, pd.DataFrame):
         yield b'["frame",' + _json_bytes(_encode(value.index)) + b',' + _json_bytes(_encode(value.columns)) + b',['
+        # Select by position even for duplicate labels. Bind the column
+        # axis once, then encode each Series (including its metadata) afresh.
+        column = value.iloc(axis=1)
         for i in range(value.shape[1]):
             yield b',' if i else b''
-            yield _json_bytes(_encode(value.iloc[:, i]))
+            yield _json_bytes(_encode(column[i]))
         yield b'],' + _json_bytes(_encode(value.attrs)) + b']'
     elif type(value) in (list, tuple):
         yield b'["list",[' if type(value) is list else b'["tuple",['
@@ -435,6 +446,12 @@ def _encoded_chunks(value):
         yield b']]'
     else:
         yield _json_bytes(_encode(value))
+
+
+def drift_identity(data, settings):
+    return "drift_" + engine.stable_json_fingerprint(dict(
+        data=engine.dataframe_fingerprint(data, length=64), settings=settings,
+        calculation_version="calibrated-rsm-walk-v1"), length=24)
 
 
 def gd_analysis_identity(data, settings, calculation_version):
@@ -558,7 +575,7 @@ def _validate_gd_entry(data, entry):
 
 
 def validate_analysis(analysis, *, _computed_fingerprint=None):
-    kinds = ("basic-rsm-jmle-v1", "mfrm-analysis-v2", "gd-analysis-v2", "mfrm-analysis-v3")
+    kinds = ("basic-rsm-jmle-v1", "mfrm-analysis-v2", "gd-analysis-v2", "mfrm-analysis-v3", "drift-analysis-v1")
     if not isinstance(analysis, dict) or analysis.get("kind") not in kinds:
         got_kind = analysis.get("kind") if isinstance(analysis, dict) else type(analysis).__name__
         prod_ver = _archive_producer_label(analysis=analysis if isinstance(analysis, dict) else None)
@@ -583,6 +600,25 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
                 or view.get("gd_swap", "0") not in ("0", "1")
                 or any(not isinstance(value, str) for value in view.values())):
             raise ProjectError("Invalid saved view settings")
+    if "jmle_contrasts" in analysis:
+        if analysis.get("result", {}).get("config", {}).get("method") != "JMLE":
+            raise ProjectError("Legacy JMLE contrasts require a JMLE fit")
+    if analysis["kind"] == "drift-analysis-v1":
+        entry = analysis.get("drift_analysis")
+        if (not isinstance(entry, dict) or not isinstance(entry.get("settings"), dict)
+                or not isinstance(entry.get("table"), pd.DataFrame)
+                or {"result", "gd_analysis", "interval_analyses", "anchor_sensitivity", "rater_dff",
+                    "computed_outputs", "bias_analyses", "joint_analysis"} & analysis.keys()
+                or analysis.get("analysis_id") != drift_identity(analysis["input_data"], entry["settings"])):
+            raise ProjectError("Standalone drift identity or workflow does not match")
+        table = entry["table"]
+        if (not {"Rater", "Occasion", "Severity", "Change", "PStricter", "Status"} <= set(table)
+                or table.empty or any(list(group.Occasion) != entry["settings"].get("occasions")
+                                      for _, group in table.groupby("Rater"))):
+            raise ProjectError("Invalid retained drift table")
+        return
+    if "drift_analysis" in analysis:
+        raise ProjectError("Drift requires a standalone analysis")
     if analysis["kind"] == "gd-analysis-v2":
         if "anchor_sensitivity" in analysis:
             raise ProjectError("Anchor sensitivity requires an MFRM calibration")
@@ -624,6 +660,16 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
     columns = [settings["person_col"], *settings["facet_cols"], settings["score_col"]]
     if len(set(columns)) != len(columns) or any(column not in data for column in columns):
         raise ProjectError("Project column settings do not match its input data")
+    if "facets_xtreme" in settings or "facets_xtreme" in cfg or "facets_scores" in result:
+        from . import facets_scoring
+        try:
+            adjustment = facets_scoring.validate(settings, settings.get("facets_xtreme"))
+        except ValueError as exc:
+            raise ProjectError(str(exc)) from exc
+        if (legacy or adjustment != cfg.get("facets_xtreme")
+                or not isinstance(result.get("facets_scores"), pd.DataFrame)
+                or list(result["facets_scores"]) != facets_scoring.COLUMNS):
+            raise ProjectError("Stored FACETS scoring settings disagree with the fitted result")
     if not legacy:
         for key in ("model", "method", "rating_min", "rating_max"):
             if settings.get(key) != cfg.get(key):
@@ -684,6 +730,9 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
             s_eng = settings.get("mml_engine")
             c_eng = cfg.get("mml_engine")
             if (settings.get("quad_points") != cfg.get("quad_points")
+                    or settings.get("adaptive_quadrature") is not cfg.get("adaptive_quadrature")
+                    or ("adaptive_quadrature" in cfg and (
+                        cfg["adaptive_quadrature"] is not True or c_eng != "direct"))
                     or s_eng not in ("EM", "Hybrid", "Direct")
                     or c_eng not in ("em", "hybrid", "direct")
                     or s_eng.lower() != c_eng):
@@ -829,19 +878,43 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
                 raise ProjectError("Bias table does not match its requested facet pair")
         elif not entry["result"].get("_skip_reason"):
             raise ProjectError("Bias results must contain cells or an explicit skip reason")
-    for entry in analysis.get("interval_analyses", []):
-        if entry.get("analysis_id") != analysis["analysis_id"] or cfg["method"] != "MML":
+    from . import contrast_intervals
+    for entry in contrast_intervals.entries(analysis):
+        if entry.get("analysis_id") != analysis["analysis_id"]:
             raise ProjectError("Intervals belong to a different calibration or method")
         request = entry.get("settings", {})
-        if set(request) != {"facet", "difference", "level"} or request["facet"] not in cfg["facet_names"]:
+        named = "contrasts" in request
+        if named and entry.get("status") != "derived":
+            if cfg["method"] != "MML" or contrast_intervals.derived(cfg):
+                raise ProjectError("Unexpected structural contrast record")
+            try:
+                contrast_intervals.validate_request(cfg, request)
+            except ValueError as exc:
+                raise ProjectError(str(exc)) from exc
+        if entry.get("status") == "derived":
+            if entry.get("record") is not None or entry.get("reason"):
+                raise ProjectError("Derived intervals must use the retained fit")
+            try:
+                contrast_intervals.validate_request(cfg, request)
+            except ValueError as exc:
+                raise ProjectError(str(exc)) from exc
+        elif (cfg["method"] != "MML" or (not named and set(request) != {"facet", "difference", "level"})
+                or request["facet"] not in cfg["facet_names"]):
             raise ProjectError("Incomplete specified interval settings")
-        if entry.get("status") == "computed":
+        elif entry.get("status") == "computed":
             from mfrmpy._core import structural_intervals
             record = entry.get("record")
             if not isinstance(record, dict) or record.get("record_hash") != structural_intervals._fingerprint(record):
                 raise ProjectError("Stored interval evidence changed")
             differences = [row for row in record["targets"] if row["Kind"] == "difference"]
-            expected = request["difference"]
+            expected = request.get("difference")
+            if named:
+                targets = [dict(Target=name, Kind="contrast", Facet=request["facet"], Weights=terms)
+                           for name, terms in request["contrasts"].items()]
+                if record["targets"] != targets:
+                    raise ProjectError("Stored intervals do not match the named contrasts")
+            elif any(row["Kind"] == "contrast" for row in record["targets"]):
+                raise ProjectError("Unexpected named contrast")
             if (record["level"] != request["level"]
                     or any(row["Facet"] != request["facet"] for row in record["targets"])
                     or ([(row["Level"], row["Reference"]) for row in differences]
@@ -849,6 +922,9 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
                 raise ProjectError("Stored intervals do not match the requested targets")
         elif entry.get("status") not in ("unavailable", "failed") or entry.get("record") is not None or not entry.get("reason"):
             raise ProjectError("Interval review must retain a record or an explicit failure reason")
+        if "precision_notices" in entry:
+            from . import interval_precision
+            interval_precision.validate_notices(cfg, entry)
     if entry := analysis.get('joint_analysis'):
         from mfrmpy._core import joint_interaction
         if entry.get('analysis_id') != analysis['analysis_id']:
@@ -1015,7 +1091,7 @@ def loads_project(data):
             got_fmt = document.get("format") if isinstance(document, dict) else type(document).__name__
             raise ProjectError(
                 f"Not an MFRM basic project (expected format={FORMAT!r}, got {got_fmt!r}). "
-                "Supply a .mfrm archive written by mfrmpy.save_project()."
+                "Supply a .mfrm archive written by analysis.save()."
             )
         if "package_version" in document and (
             not isinstance(document["package_version"], str) or not document["package_version"].strip()
@@ -1028,9 +1104,9 @@ def loads_project(data):
             cur_ver = current_package_version()
             hint = (
                 f"Upgrade mfrmpy (pip install -U mfrmpy) to read newer schema {raw_schema} archives, "
-                "or re-run mfrmpy.analyze() / mfrmpy.fit() from the original rating data."
+                "or re-run mfrmpy.fit() from the original rating data."
                 if type(raw_schema) is int and raw_schema > SCHEMA_VERSION
-                else "Re-save or refit from the original rating data with mfrmpy.analyze() / mfrmpy.fit()."
+                else "Re-save or refit from the original rating data with mfrmpy.fit()."
             )
             raise ProjectError(
                 f"Unsupported project schema version {raw_schema!r} "

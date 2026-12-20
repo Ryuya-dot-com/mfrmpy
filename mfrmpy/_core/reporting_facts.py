@@ -119,6 +119,8 @@ def recorded_method_details(result: dict) -> str:
     """Describe recorded settings, never filling unknown settings with defaults."""
     config = result.get("config", {})
     sentences = []
+    if "facets_xtreme" in config:
+        sentences.append(f"FACETS-style person scoring used Xtreme = {config['facets_xtreme']:g}.")
     settings = [("optimizer", "optimizer"), ("mml_engine", "MML engine"), ("maxit", "maximum iterations"),
                 ("reltol", "stopping tolerance")]
     recorded = [f"{label} = {config[key]}" for key, label in settings if config.get(key) is not None]
@@ -144,7 +146,8 @@ def recorded_method_details(result: dict) -> str:
         sentences.append(f"Likelihood weights used the recorded column {config['weight_col']}; counts of ratings remain unweighted.")
     if str(config.get("method", "")).upper() == "MML":
         if config.get("quad_points") is not None:
-            sentences.append(f"The recorded MML quadrature size was {config['quad_points']} nodes.")
+            rule = "person-specific adaptive" if config.get("adaptive_quadrature") else "common"
+            sentences.append(f"MML used {config['quad_points']} nodes on a {rule} quadrature grid.")
         if config.get("estimate_population_sd"):
             sentences.append("The person population SD was estimated; its recorded terminal value was "
                              f"{config.get('estimated_population_sd', 'not recorded')}.")
@@ -345,6 +348,11 @@ def publication_measure_table(
             "Posterior SD: conditional posterior spread given fitted parameters, not the sampling SE of EAP; "
             "normal bands are screening_only (SupportsFormalInference=FALSE)."
         ),
+        "Observed info (estimated-SD)": (
+            "Observed info (estimated-SD): SEs use the structural block of the inverse joint "
+            "observed information, including uncertainty in the estimated population SD. "
+            "Intervals are screening_only (SupportsFormalInference=FALSE)."
+        ),
         "Observed info (fixed-SD)": (
             "Observed info (fixed-SD): MML observed-information delta-method SE under fixed population SD; "
             "general-table normal bands are screening_only (SupportsFormalInference=FALSE; use Specified intervals for target-checked pointwise intervals)."
@@ -396,6 +404,7 @@ def publication_measure_table(
     if "stat.stat_003.covariance_rank_deficient" in reason_set:
         hold_detail += " Hold cause: rank-deficient or regularized MML covariance (stat.stat_003.covariance_rank_deficient)."
     for b_code in (
+        *output_qualification.JMLE_SEPARATION_HOLDS,
         output_qualification.CATEGORY_UNSUPPORTED_HOLD_REASON,
         output_qualification.UNOBSERVED_OWNER_ENDPOINT_HOLD_REASON,
         output_qualification.UNOBSERVED_BOUNDARY_CATEGORY_HOLD_REASON,

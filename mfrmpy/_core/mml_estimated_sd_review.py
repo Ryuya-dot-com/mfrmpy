@@ -21,7 +21,7 @@ import sys
 
 import numpy as np
 
-from . import engine, mml_joint
+from . import engine, mml_adaptive, mml_joint
 from . import mml_fixed_sd_review as fixed_review
 from .structural_intervals import POLICY
 
@@ -39,8 +39,8 @@ def prepare_estimated_sd_check(result):
     if isinstance(q, (bool, np.bool_)):
         raise ValueError('Quadrature order must be an integer')
     q = operator.index(q)
-    if not 3 <= q <= 121:
-        raise ValueError('The synchronous review supports fitted GH orders 3–121')
+    if not 3 <= q <= mml_joint.MAX_REVIEW_ORDER:
+        raise ValueError(f'The synchronous review supports fitted GH orders 3–{mml_joint.MAX_REVIEW_ORDER}')
     sigma = cfg.get('estimated_population_sd')
     if isinstance(sigma, (bool, np.bool_)) or not np.isfinite(sigma) or not .05 <= float(sigma) <= 10:
         raise ValueError('The estimated-SD review requires a fitted SD in [0.05, 10]')
@@ -71,15 +71,7 @@ def prepare_estimated_sd_check(result):
         raise ValueError('Structural coordinates are nonfinite or inconsistent')
     if not len(point):
         raise ValueError('The numerical review requires free structural coordinates')
-    # Bound arrays BEFORE constructing the grouped counts/design. Distinct
-    # observed facet combinations bound the number of grouped cells from above.
-    cells = len(data[cfg['facet_names']].drop_duplicates())
-    if (max(121, 2*q-1) * cells * cfg['n_cat'] * (len(point)+1) > 8_000_000
-            or cfg['n_person'] * cells * cfg['n_cat'] > 2_000_000
-            or len(data)*cfg['n_cat']*(len(point)+1) > 8_000_000
-            or cfg['n_person']*max(121, 2*q-1)*(len(point)+1) > 8_000_000
-            or (len(point)+2)**2 > 8_000_000):
-        raise ValueError('Information calculation exceeds the synchronous memory scope')
+    mml_joint.check_review_size(data, cfg, len(point)+1)
     # This constructor checks unit weights, simple centering, anchors, dummy
     # facets, regression and penalties. It evaluates no likelihood or optimizer.
     problem = mml_joint.GroupedMmlLikelihood(data, cfg, allow_all_centered=True)
@@ -96,9 +88,12 @@ def prepare_estimated_sd_check(result):
                 consistent = np.array_equal(np.asarray(left), right)
             if not consistent:
                 raise ValueError('Stored structural parameters disagree with returned coordinates')
+    sources = (sys.modules[__name__], engine, mml_joint)
+    if cfg.get("adaptive_quadrature"):
+        sources += (mml_adaptive,)
     implementation = dict(
         source_sha256={Path(module.__file__).name: hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
-                       for module in (sys.modules[__name__], engine, mml_joint)},
+                       for module in sources},
         python=sys.version, packages={name: importlib.metadata.version(name) for name in ('numpy', 'scipy', 'pandas')})
     inputs = dict(config=cfg, prep=prep, params=result['params'], coordinates=point,
                   reported_nll=float(result['opt'].fun),
@@ -135,16 +130,16 @@ def evaluate_estimated_sd_quadrature_check(prepared, *, comparison_points=None):
     order = [person_label_map[str(label)] for label in person_order]
     boundary = problem.structural_recession_audit()
     rows = []
-    orders = {primary, 31, 61, 121} if comparison_points is None else {primary, comparison_points}
-    if any(isinstance(q, (bool, np.bool_)) or operator.index(q) != q or not 3 <= q <= 241 for q in orders):
-        raise ValueError('Comparison GH order must be an integer in [3, 241]')
-    if max(orders) > max(121, 2*primary-1):
-        raise ValueError('Comparison order exceeds the prepared array budget')
-    for q in sorted(orders):
+    for q in mml_joint.review_orders(primary, comparison_points):
         quad = engine.make_mml_quadrature(cfg, q)
-        nll, gradient = engine.mfrm_loglik_mml_value_grad(
-            point, idx, cfg, sizes, quad, include_log_sigma=True)
-        evaluated = problem.evaluate(joint, quad['nodes']/sigma, quad['weights'], information=True)
+        if cfg.get("adaptive_quadrature"):
+            nll, gradient = mml_adaptive.value_gradient(
+                point, idx, cfg, sizes, quad, include_log_sigma=cfg["estimate_population_sd"], moving=False)
+            evaluated = mml_adaptive.information(prepared, quad, order)
+        else:
+            nll, gradient = engine.mfrm_loglik_mml_value_grad(
+                point, idx, cfg, sizes, quad, include_log_sigma=True)
+            evaluated = problem.evaluate(joint, quad['nodes']/sigma, quad['weights'], information=True)
         if (not np.isfinite(nll) or not np.isfinite(gradient).all()
                 or abs(nll-evaluated['nll']) > 1e-9
                 or np.max(np.abs(gradient-evaluated['gradient'])) > 1e-8):
@@ -166,7 +161,9 @@ def evaluate_estimated_sd_quadrature_check(prepared, *, comparison_points=None):
             raise ValueError('Nonfinite posterior scores')
         rows.append(dict(points=int(q), raw_nll=float(nll), gradient=np.asarray(gradient).tolist(),
                          gradient_supnorm=float(np.max(np.abs(gradient))),
-                         nodes=quad['nodes'].tolist(), weights=quad['weights'].tolist(),
+                         **(dict(standard_nodes=(quad["nodes"]/sigma).tolist(), mode=evaluated["mode"].tolist(),
+                                 scale=evaluated["scale"].tolist()) if cfg.get("adaptive_quadrature")
+                            else dict(nodes=quad["nodes"].tolist())), weights=quad["weights"].tolist(),
                          eap=eap.tolist(), posterior_sd=sd.tolist(),
                          information=hessian.tolist() if np.isfinite(hessian).all() else None,
                          information_review=review))

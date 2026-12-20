@@ -211,11 +211,11 @@ def fit_example(sample, rating_max):
     columns = [c for c in sample if c.startswith("Criterion")]
     scores = sample.melt(id_vars=["Unit", "Task", "Exposure", "ActiveWindow"], value_vars=columns,
                          var_name="Criterion", value_name="Score")
-    model = mfrmpy.analyze(scores, person="Unit", facets=["Task", "Exposure", "Criterion", "ActiveWindow"],
+    model = mfrmpy.fit(scores, outputs="standard", person="Unit", facets=["Task", "Exposure", "Criterion", "ActiveWindow"],
                            score="Score", rating_min=1, rating_max=rating_max, model="RSM", method="MML",
                            noncenter_facet="ActiveWindow", quad_points=61, reltol=1e-12,
                            interval_requests=[dict(facet="ActiveWindow", difference=["late", "early"])])
-    table = next(d for title, d, _ in mfrmpy.tables(model) if title == "Specified intervals: ActiveWindow")
+    table = next(d for title, d, _ in model.tables() if title == "Specified intervals: ActiveWindow")
     return table.iloc[-1][["Target", "Estimate", "Use", "Interval"]].to_dict()
 
 

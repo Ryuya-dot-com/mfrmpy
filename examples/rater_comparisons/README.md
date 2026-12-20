@@ -15,6 +15,8 @@
 
 区間はいずれも固定SDの多相ラッシュモデルに基づく95%の近似区間です。各表の `Estimate`、`Lower`、`Upper` とともに `Status`、`Reason` を読んでください。保留行の空欄は、推定値がゼロという意味ではありません。
 
+**開発版での再読込**　上記の区間は教材作成時の記録です。0.4.0 開発版で `school_shared` を開くと、保存時と区間計算の実装が異なるため、点推定 +0.593 と `point_only` が表示され、標準誤差・上下限は空欄になります。現行の結果を報告するときは `Status` と `Reason` を確認してください。CSV・HTML・Python の一致は、旧版と同じ区間を復元できたことまでは保証しません。
+
 ## 学校間の比較を元の採点までたどる
 
 対象は `(R3 − R1)のB校での厳しさの差 − (R3 − R1)のA校での厳しさの差` です。両校とも60人、共通の4課題、1〜5点の評定で、適合モデルでは各校の能力SDを1に固定しています。
@@ -61,7 +63,8 @@ Pythonで1表だけ確認するには、同じディレクトリから次を実�
 import mfrmpy
 
 analysis = mfrmpy.load_project("cases/school_shared.mfrm")
-tables = {title: frame for title, frame, _ in mfrmpy.tables(analysis, kind="rater_dff")}
+records = analysis.tables("rater_dff") if hasattr(analysis, "tables") else mfrmpy.tables(analysis, "rater_dff")
+tables = {title: frame for title, frame, _ in records}
 print(tables["Prespecified group DFF contrast"][["Estimate", "Lower", "Upper", "Status"]])
 print(tables["Group DFF shared works"][["Group", "SharedWorks", "WorkIDs"]])
 ```

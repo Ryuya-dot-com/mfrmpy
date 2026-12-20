@@ -200,7 +200,7 @@ def public_check():
         assert support["status"] == "observed"
         reference = next(targets_at(data, support, effect))
         assert reference["target"] == "R3" and reference["model"] == "recordings"
-        fit = mfrmpy.analyze(data, person="Recording", facets=["WorkYear", "RaterYear"], score="Score",
+        fit = mfrmpy.fit(data, outputs="standard", person="Recording", facets=["WorkYear", "RaterYear"], score="Score",
             model="RSM", method="MML", positive_facets=["WorkYear"], noncenter_facet="RaterYear",
             rating_min=1, rating_max=5, quad_points=len(NODES), reltol=1e-12,
             interval_requests=[dict(facet="RaterYear", difference=("B-R3", "A-R3"))])

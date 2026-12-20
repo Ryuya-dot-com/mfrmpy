@@ -1,0 +1,326 @@
+"""Requested intervals derived from retained JMLE and MML fits."""
+from collections.abc import Mapping
+import json
+from numbers import Real
+
+import numpy as np
+import pandas as pd
+from scipy import sparse
+from scipy.special import softmax
+from scipy.stats import norm
+
+from . import design_rank, engine, jmle_boundary as boundary, output_qualification, project
+from ._selection import names
+
+
+NOTE = ("The pointwise normal intervals are exploratory, conditional on the recorded constraints. "
+        "Fixed contrasts have no sampling interval. Coverage has not been established.")
+REASONS = {
+    "provided": "",
+    "fixed_by_design": "Constraints determine this value.",
+    "unidentified_contrast": "The assignments and constraints do not identify this contrast.",
+    "no_finite_contrast_mle": "Score separation prevents a finite estimate of this contrast.",
+    "contrast_invariant_covariance_unverified": "Separation leaves the contrast unchanged. Its covariance is unverified.",
+    "boundary_check_unavailable": "The separation check could not be completed.",
+    "audit_size_limit": "The reduced matrix exceeds the numerical audit size limit.",
+    "optimizer_unverified": "Successful JMLE termination was not established.",
+    "covariance_unavailable": "The joint information rank or curvature check did not pass.",
+    "stationarity_unverified": "Score check failed. Try refitting with a smaller reltol.",
+}
+
+
+def normalize(request, facets, method):
+    if not isinstance(request, dict):
+        raise ValueError("interval_requests must be a list of dictionaries.")
+    unknown = [k for k in request if k not in {"facet", "difference", "contrasts", "level"}]
+    if unknown:
+        raise ValueError(f"Unknown interval field {unknown[0]!r}. Valid fields are facet, difference, contrasts and level.")
+    facet, level = request.get("facet"), request.get("level", .95)
+    if not isinstance(facet, str) or facet not in facets:
+        problem = "Missing facet" if facet is None else f"Unknown facet {facet!r}"
+        raise ValueError(f"{problem}. Choose from {names(facets)}.")
+    if isinstance(level, bool) or not isinstance(level, Real) or not 0 < level < 1:
+        raise ValueError("Interval level must be between zero and one")
+    pair = request.get("difference")
+    if pair is not None:
+        if "contrasts" in request:
+            raise ValueError("Use separate interval requests for difference and contrasts.")
+        if (not isinstance(pair, (list, tuple)) or len(pair) != 2
+                or any(not isinstance(x, str) for x in pair) or pair[0] == pair[1]):
+            raise ValueError(f"difference requires two distinct {facet} labels as strings, in subtraction order.")
+        pair = list(pair)
+    if "contrasts" not in request:
+        if method == "JMLE" and pair is None:
+            raise ValueError("JMLE interval requests require difference or contrasts")
+        return dict(facet=facet, level=float(level), difference=pair)
+    contrasts = request["contrasts"]
+    if not isinstance(contrasts, Mapping) or not contrasts:
+        raise ValueError("Supply named severity contrasts")
+    clean = {}
+    for name, terms in contrasts.items():
+        if (not isinstance(name, str) or not name.strip() or not isinstance(terms, Mapping)
+                or not terms or any(not isinstance(k, str) for k in terms)
+                or any(isinstance(w, bool) or not isinstance(w, Real) or not np.isfinite(w) for w in terms.values())):
+            raise ValueError("Each named contrast requires finite weights on fitted level labels")
+        weights = np.array(list(terms.values()), dtype=float)
+        scale = np.max(np.abs(weights))
+        if not scale or abs(np.sum(weights / scale)) > 1e-10:
+            raise ValueError("Contrast weights must be nonzero and sum to zero")
+        clean[name] = dict(zip(terms, weights.tolist(), strict=True))
+    return dict(facet=facet, level=float(level), contrasts=clean)
+
+
+def derived(cfg):
+    return cfg["method"] == "JMLE" or cfg.get("estimate_population_sd", False)
+
+
+def level_error(cfg, request):
+    facet = request["facet"]
+    levels = cfg["facet_levels"][facet]
+    labels = request.get("difference") or (k for terms in request.get("contrasts", {}).values() for k in terms)
+    for label in labels:
+        if label not in levels:
+            return f"Unknown {facet} level {label!r}. Fitted levels are {names(levels)}."
+    return ""
+
+
+def validate_request(cfg, request):
+    method = cfg.get("method")
+    if (method not in {"JMLE", "MML"} or cfg.get("model") not in {"RSM", "PCM"}
+            or cfg.get("interaction_specs") or cfg.get("facet_regularization_enabled")
+            or (method == "JMLE" and not cfg.get("theta_spec"))):
+        raise ValueError("Requested contrasts require an unpenalized additive RSM or PCM fit")
+    if normalize(request, cfg["facet_names"], method) != request or not (derived(cfg) or "contrasts" in request):
+        raise ValueError("Invalid stored interval request")
+    if problem := level_error(cfg, request):
+        raise ValueError(problem)
+
+
+def entries(analysis):
+    """Include the earlier 0.3.1 candidate's request without mutating saved content."""
+    items = list(analysis.get("interval_analyses", []))
+    if "jmle_contrasts" in analysis:
+        items.append(dict(settings=analysis["jmle_contrasts"], analysis_id=analysis["analysis_id"],
+                          status="derived", record=None, reason=""))
+    return items
+
+
+def _information(result, data, loss, expansion, rank):
+    """Return an inverse square root restricted to the identified directions."""
+    cfg, params = result["config"], result["params"]
+    theta = cfg["theta_spec"]
+    n = theta["n_params"] if not theta["centered"] and not any(theta["groups"]) else 0
+    if (expansion.shape[1] - n)**2 > design_rank.MAX_DENSE_CELLS:
+        return None, "audit_size_limit"
+    k = cfg["n_cat"] - 1
+    steps = params["steps_mat"] if cfg["model"] == "PCM" else params["steps"]
+    cumulative = np.cumsum(np.atleast_2d(steps), axis=1)[:, :-1].ravel()
+    beta = np.concatenate([params["theta"], *(params["facets"][f] for f in cfg["facet_names"]), cumulative])
+    # The observed logit is the reference zero. Retain each alternative's
+    # probability, including dependence between all steps and locations.
+    logits = (loss @ beta).reshape(len(data), k)
+    p = softmax(np.column_stack((np.zeros(len(data)), logits)), axis=1)[:, 1:].ravel()
+    weights = data.Weight.to_numpy(float) if "Weight" in data else np.ones(len(data))
+    X = loss @ expansion
+    means = sparse.csr_matrix((p, np.arange(p.size), np.arange(0, p.size+1, k)),
+                              shape=(len(data), p.size)) @ X
+    score = means.T @ weights
+    info = X.T @ X.multiply((np.repeat(weights, k)*p)[:, None]) - means.T @ means.multiply(weights[:, None])
+    # Independent person intercepts have a diagonal block. Profile them out
+    # before forming a dense matrix. Endpoint-only free persons have no rows.
+    H = info[n:, n:].toarray()
+    g = score[n:]
+    decrement = 0.
+    if n:
+        active = np.unique(X[:, :n].indices)
+        variance = info.diagonal()[active]
+        if np.any(variance <= 0):
+            return None, "covariance_unavailable"
+        cross = info.tocsr()[active, n:]
+        H -= (cross.T @ cross.multiply(1 / variance[:, None])).toarray()
+        g = g - cross.T @ (score[active] / variance)
+        decrement = np.sum(score[active]**2 / variance)
+        rank -= len(active)
+    if not np.all(np.isfinite(H)) or not np.all(np.isfinite(g)):
+        return None, "covariance_unavailable"
+    try:
+        eigen, vectors = np.linalg.eigh((H + H.T) / 2)
+    except np.linalg.LinAlgError:
+        return None, "covariance_unavailable"
+    # Require the numerical curvature rank to match the independent design
+    # rank. A weakly measured direction must not be dropped as a flat alias.
+    tol = np.max(np.abs(eigen), initial=0.) * 1e-10
+    keep = eigen > tol
+    if np.any(eigen < -tol) or keep.sum() != rank:
+        return None, "covariance_unavailable"
+    root = vectors[:, keep] / np.sqrt(eigen[keep])
+    decrement += np.sum((g @ root)**2)
+    if not np.isfinite(decrement) or decrement > 1e-6:
+        return None, "stationarity_unverified"
+    return (n, root), "provided"
+
+
+def _jmle_rows(result, request):
+    cfg, prep = result["config"], result["prep"]
+    facet, level = request["facet"], request["level"]
+    data = boundary.calibration_rows(prep, cfg)
+    loss, equal = boundary.category_directions(data, prep, cfg)
+    specs = [cfg["theta_spec"], *(cfg["facet_specs"][f] for f in cfg["facet_names"])]
+    blocks = [design_rank.constraint_expansion(s, engine._constraint_free_labels_for_identifiability(s))
+              for s in specs]
+    step_count = loss.shape[1] - sum(b.shape[0] for b in blocks)
+    expansion = sparse.block_diag([*blocks, sparse.eye(step_count)], format="csr")
+    space = design_rank.RowSpace(sparse.vstack([loss, equal]), len(specs[0]["levels"]))
+    start = sum(b.shape[0] for b in blocks[:1 + cfg["facet_names"].index(facet)])
+    labels = cfg["facet_levels"][facet]
+    locations = result["params"]["facets"][facet]
+    previous = cfg.get("jmle_separation_reason")
+    inverse = None
+    if not space.available:
+        status = "audit_size_limit"
+    elif previous == boundary.UNVERIFIED:
+        status = "boundary_check_unavailable"
+    else:
+        gain = boundary.maximum_gain(loss, equal, -np.asarray(loss.sum(axis=0)).ravel())
+        if gain is None or (previous == boundary.SEPARATION and gain <= 1e-8):
+            status = "boundary_check_unavailable"
+        elif gain > 1e-8:
+            status = "contrast_invariant_covariance_unverified"
+        elif data.empty:
+            status = "unidentified_contrast"
+        elif not output_qualification.optimizer_termination_established(result):
+            status = "optimizer_unverified"
+        else:
+            inverse, status = _information(result, data, loss, expansion, space.rank - equal.shape[0])
+
+    rows = []
+    contrasts = request.get("contrasts")
+    if contrasts is None:
+        a, b = request["difference"]
+        contrasts = {f"{a} − {b}": {a: 1., b: -1.}}
+    sign = -cfg["facet_signs"][facet] if "contrasts" in request else 1.
+    for name, terms in contrasts.items():
+        weights = np.array([terms.get(label, 0.) for label in labels]) * sign
+        target = np.zeros(loss.shape[1])
+        target[start:start + len(labels)] = weights
+        free = target @ expansion
+        direction = target / np.max(np.abs(weights))
+        state = status
+        if not np.any(free):
+            state = "fixed_by_design"
+        elif space.contains(direction) is False:
+            state = "unidentified_contrast"
+        elif status == "contrast_invariant_covariance_unverified":
+            for orientation in (1, -1):
+                change = boundary.maximum_gain(loss, equal, orientation * direction)
+                if change is None:
+                    state = "boundary_check_unavailable"
+                    break
+                if change > 1e-8:
+                    state = "no_finite_contrast_mle"
+                    break
+        estimate = se = lower = upper = np.nan
+        if state in {"provided", "fixed_by_design"}:
+            estimate = float(weights @ locations)
+        if state == "provided":
+            n, root = inverse
+            se = float(np.linalg.norm(free[n:] @ root))
+            half = norm.isf((1 - level) / 2) * se
+            lower, upper = estimate - half, estimate + half
+            if not (se > 0 and np.isfinite([estimate, se, lower, upper]).all()):
+                state = "covariance_unavailable"
+                estimate = se = lower = upper = np.nan
+        rows.append(dict(Facet=facet, Target=name, Weights=json.dumps(terms, ensure_ascii=False),
+                         Estimate=estimate, SE=se, Lower=lower, Upper=upper, IntervalLevel=level,
+                         Status=state, Reason=REASONS[state], SupportsFormalInference=False,
+                         CIUse="screening_only" if state == "provided" else "withheld"))
+    return rows
+
+
+def _mml_rows(result, request, *, directions=None, hold_reason=""):
+    """Collect only explicit comparisons when checking their fine-grid variances."""
+    from . import mml_fixed_sd_review, numerical_qualification
+
+    cfg = result["config"]
+    facet, level = request["facet"], request["level"]
+    labels = cfg["facet_levels"][facet]
+    # Preserve the existing MML level and A-minus-B coefficient orientation.
+    # Named contrasts use severity weights, as in check_rater_contrast().
+    targets = []
+    if "contrasts" in request:
+        targets.extend((name, terms, -cfg["facet_signs"][facet]) for name, terms in request["contrasts"].items())
+    else:
+        if directions is None:
+            targets.extend((label, {label: 1.}, 1.) for label in labels)
+        if request["difference"]:
+            a, b = request["difference"]
+            targets.append((f"{a} − {b}", {a: 1., b: -1.}, 1.))
+    # Legacy fixed-SD named entries have no request-specific structural record.
+    # Never use the general covariance to release their intervals on display.
+    record = numerical_qualification.valid_record(result) if derived(cfg) else None
+    reason = (output_qualification.calibration_screening_block_reason(result)
+              or output_qualification.boundary_and_support_hold_reason(result))
+    covariance = None
+    if not reason and record and record["passed"]:
+        covariance = (engine._reviewed_sd_covariance(result) if cfg.get("estimate_population_sd")
+                      else np.asarray(record["covariance"]))
+    if not derived(cfg):
+        reason = hold_reason or "Repeat this interval request with diagnose() to check the saved estimates."
+    if covariance is None:
+        reason = reason or (record or {}).get("reason") or "Joint information is unavailable."
+    else:
+        indices, jac = mml_fixed_sd_review._targets(cfg, engine.build_param_sizes(cfg))
+        jac = jac[[i for i, row in enumerate(indices) if row["kind"] == "facet" and row["facet"] == facet]]
+    rows = []
+    for name, terms, sign in targets:
+        weights = np.array([terms.get(label, 0.) for label in labels]) * sign
+        estimate = se = lower = upper = np.nan
+        hold = reason
+        if not hold:
+            direction = weights @ jac
+            if directions is not None:
+                directions[name] = direction
+            variance = direction @ covariance @ direction
+            point = weights @ result["params"]["facets"][facet]
+            if variance > 0 and np.isfinite([point, variance]).all():
+                estimate, se = float(point), np.sqrt(variance)
+                half = norm.isf((1 - level) / 2) * se
+                lower, upper = estimate - half, estimate + half
+            else:
+                hold = "Nonfinite estimate or invalid contrast variance."
+        rows.append(dict(Facet=facet, Target=name, Weights=json.dumps(terms, ensure_ascii=False),
+                         Estimate=estimate, SE=se, Lower=lower, Upper=upper, IntervalLevel=level,
+                         Status="withheld" if hold else "provided", Reason=hold, SupportsFormalInference=False,
+                         CIUse="withheld" if hold else "screening_only"))
+    return rows
+
+
+def table(analysis, request, *, structural=None, hold_reason=""):
+    project.require_reportable_input(analysis)
+    result = analysis["result"]
+    cfg = result["config"]
+    if cfg["method"] == "JMLE":
+        rows = _jmle_rows(result, request)
+        basis = "JMLE joint information"
+    elif structural is not None:
+        rows = [dict(Facet=r.Facet, Target=r.Target, Weights=json.dumps(r.Weights, ensure_ascii=False),
+                     Estimate=r.Estimate, SE=r.SE, Lower=r.Lower, Upper=r.Upper, IntervalLevel=r.CI_Level,
+                     Status="provided" if r.CIEligible else "withheld", Reason=r.Reason,
+                     SupportsFormalInference=False, CIUse="screening_only" if r.CIEligible else "withheld")
+                for r in structural.itertuples()]
+        basis = "MML observed information (fixed-SD)"
+    else:
+        rows = _mml_rows(result, request, hold_reason=hold_reason)
+        basis = "MML observed information (estimated-SD)" if cfg.get("estimate_population_sd") else "MML observed information (fixed-SD)"
+    scale = "Severity" if "contrasts" in request else "Facet coefficient"
+    frame = pd.DataFrame(rows)
+    for column in ("Estimate", "SE", "Lower", "Upper"):
+        frame[column] = frame[column].astype(float)
+    frame["Scale"] = scale
+    frame["Basis"] = basis
+    frame["CoverageQualified"] = False
+    frame["CIEligible"] = frame.Status.eq("provided")
+    frame["Use"] = frame.Status.map({"provided": "Approximate", "fixed_by_design": "Fixed"}).fillna("Withheld")
+    frame["Interval"] = [f"[{r.Lower:.3f}, {r.Upper:.3f}]" if r.CIEligible else "" for r in frame.itertuples()]
+    caution = " With few ratings per person JMLE can exaggerate differences and intervals can miss the target frequently." if cfg["method"] == "JMLE" else ""
+    return frame, f"{scale} in logits. {basis}. {NOTE}{caution}"

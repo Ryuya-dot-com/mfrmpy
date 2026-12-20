@@ -69,8 +69,8 @@ def sparse_connected_ratings():
 
 
 def fit_jmle(data):
-    return mfrmpy.analyze(
-        data,
+    return mfrmpy.fit(
+        data, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -140,7 +140,7 @@ def test_recentring_preserves_linear_predictors(disconnected_fit):
 
 def test_withholding_survives_save_load_roundtrip(disconnected_fit, tmp_path):
     path = tmp_path / "disconnected.mfrm"
-    mfrmpy.save_project(path, disconnected_fit)
+    disconnected_fit.save(path)
     loaded = mfrmpy.load_project(path)
     params = loaded["result"]["params"]
     original = disconnected_fit["result"]["params"]
@@ -172,8 +172,8 @@ def test_connected_sparse_design_params_are_unchanged():
 def test_mml_disconnected_design_is_not_recentered():
     # MML identification runs through the Person population distribution,
     # not free Person effects, so the params-level withholding is JMLE-only.
-    analysis = mfrmpy.analyze(
-        disconnected_ratings(),
+    analysis = mfrmpy.fit(
+        disconnected_ratings(), outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",

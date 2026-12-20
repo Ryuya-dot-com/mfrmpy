@@ -25,6 +25,21 @@ def settings(model="RSM", method="JMLE"):
                 quad_points=61 if method == "MML" else 15, maxit=100)
 
 
+def test_fixed_sd_pair_and_named_requests_keep_the_original_output(tmp_path):
+    pair = dict(facet="Rater", difference=["R1", "R0"])
+    named = dict(facet="Rater", contrasts={"R1-R0": {"R1": 1, "R0": -1}})
+    fit = mfrmpy.fit(ratings(), outputs="standard", **settings(method="MML"), interval_requests=[pair])
+    combined = fit.diagnose(outputs=[], interval_requests=[named])
+    original, contrast = [f for _, f, _ in combined.tables("intervals")]
+    pd.testing.assert_frame_equal(original, fit.tables("intervals")[0][1])
+    assert contrast.Status.item() == "provided"
+    assert original.iloc[-1].SE == pytest.approx(contrast.SE.item(), abs=.0005)
+    assert original.iloc[-1].Interval == contrast.Interval.item()
+    manifest, first, second = combined.export(tmp_path, format="csv", kind="intervals")
+    assert first != second and len(pd.read_csv(manifest)) == 2
+    assert pd.read_csv(second).Target.item() == "R1-R0"
+
+
 def test_agreement_distinguishes_context_ids_containing_separator():
     ordinary = ratings()
     renamed = ordinary.assign(
@@ -34,8 +49,8 @@ def test_agreement_distinguishes_context_ids_containing_separator():
     # (P|X, Y) and (P, X|Y) have the same delimiter-joined label.
     outputs = []
     for data in (ordinary, renamed):
-        analysis = mfrmpy.analyze(data, **settings())
-        (_, summary, _), (_, pairs, _) = mfrmpy.tables(analysis, "agreement")
+        analysis = mfrmpy.fit(data, outputs="standard", **settings())
+        (_, summary, _), (_, pairs, _) = analysis.tables("agreement")
         summary = summary.loc[summary.Facet.eq("Rater")].reset_index(drop=True)
         assert summary.loc[0, "PairableUnits"] == 60
         assert summary.loc[0, "ComparedPairs"] == 180
@@ -62,11 +77,11 @@ data = mfrmpy.load_example()
 chk = mfrmpy.check_design(data, person='Person', facets=['Rater', 'Task', 'Criterion'],
                           score='Score', rating_min=data['Score'].min(), rating_max=data['Score'].max())
 assert chk['ok']
-analysis = mfrmpy.analyze(data, person='Person', facets=['Rater', 'Task', 'Criterion'],
+analysis = mfrmpy.fit(data, outputs="standard", person='Person', facets=['Rater', 'Task', 'Criterion'],
                          score='Score', rating_min=data['Score'].min(), rating_max=data['Score'].max())
-assert mfrmpy.tables(analysis)
-assert len(mfrmpy.tables(analysis, 'measures')) == 1
-assert not mfrmpy.summary(analysis).empty
+assert analysis.tables()
+assert len(analysis.tables('measures')) == 1
+assert not analysis.summary().empty
 """
     subprocess.run([sys.executable, "-I", "-c", script], cwd=tmp_path, check=True)
 
@@ -93,7 +108,7 @@ def test_unidentified_measure_rows_are_withheld_with_a_reason(key):
                                        ("RSM", "MML"), ("PCM", "MML")])
 def fitted(request):
     model, method = request.param
-    return mfrmpy.analyze(ratings(), **settings(model, method),
+    return mfrmpy.fit(ratings(), outputs="standard", **settings(model, method),
         bias_requests=[dict(facet_a="Rater", facet_b="Task", omit_extreme=False)],
         interval_requests=[dict(facet="Rater", difference=["R0", "R2"], level=.9)]
             if method == "MML" else None)
@@ -121,7 +136,7 @@ def test_anchor_sensitivity_retains_constraints_and_holds(tmp_path, monkeypatch)
 
     data = ratings()
     opts = settings(method="MML")
-    fit = mfrmpy.analyze(data, **opts)
+    fit = mfrmpy.fit(data, outputs="standard", **opts)
     fixed = [dict(Facet="Rater", Level=level, Anchor=value, Source=f"Reference {level}")
              for level, value in (("R0", -.6), ("R1", .2))]
     group = [dict(Facet="Rater", Level=level, Group="panel", GroupValue=-.2, Source="Panel calibration")
@@ -133,9 +148,9 @@ def test_anchor_sensitivity_retains_constraints_and_holds(tmp_path, monkeypatch)
         "Fix the contrast": dict(anchors=[fixed[0], dict(fixed[1], Level="R2")]),
     }
     args = dict(rater="Rater", difference=("R2", "R0"))
-    analysis = mfrmpy.with_anchor_sensitivity(fit, **args, scenarios=scenarios)
-    assert mfrmpy.tables(fit, "anchor_sensitivity") == []
-    before = mfrmpy.tables(analysis, "anchor_sensitivity")
+    analysis = fit.with_anchor_sensitivity(**args, scenarios=scenarios)
+    assert fit.tables("anchor_sensitivity") == []
+    before = analysis.tables("anchor_sensitivity")
     points = before[0][1].set_index("Scenario")
     assert points.AssignmentSupport.to_list() == ["observed"]*4 + ["fixed_by_anchors"]
     assert points.loc["Fix the contrast", "Reason"] and pd.isna(points.loc["Fix the contrast", "Estimate"])
@@ -154,35 +169,67 @@ def test_anchor_sensitivity_retains_constraints_and_holds(tmp_path, monkeypatch)
 
     # Keep the observed overlap, but confound the task with the target rater.
     confounded = data.loc[data.Task.eq(np.where(data.Rater.eq("R2"), "T1", "T0"))]
-    compare = mfrmpy.analyze(confounded, **opts)
+    compare = mfrmpy.fit(confounded, outputs="standard", **opts)
     forbid_refit(monkeypatch)
-    held = mfrmpy.with_anchor_sensitivity(compare, **args, scenarios={"Partial": dict(anchors=fixed[:1])})
-    status = mfrmpy.tables(held, "anchor_sensitivity")[0][1]
+    held = compare.with_anchor_sensitivity(**args, scenarios={"Partial": dict(anchors=fixed[:1])})
+    status = held.tables("anchor_sensitivity")[0][1]
     assert status.AssignmentSupport.eq("unsupported").all()
     assert status.Estimate.isna().all() and status.Reason.str.contains("unidentified").all()
 
     path = tmp_path / "anchor-sensitivity.mfrm"
-    mfrmpy.save_project(path, analysis)
+    analysis.save(path)
     restored = mfrmpy.load_project(path)
     for (title, frame, note), (saved_title, saved_frame, saved_note) in zip(
-        before, mfrmpy.tables(restored, "anchor_sensitivity"), strict=True
+        before, restored.tables("anchor_sensitivity"), strict=True
     ):
         assert (title, note) == (saved_title, saved_note)
         pd.testing.assert_frame_equal(frame, saved_frame)
-    manifest = mfrmpy.export_csv(restored, tmp_path / "csv")[0]
+    manifest = restored.export(tmp_path / "csv", format="csv")[0]
     entries = pd.read_csv(manifest).set_index("Title")
     assert entries.loc["Anchor sensitivity", "Rows"] == len(points)
     csv = pd.read_csv(manifest.parent / entries.loc["Anchor sensitivity constraints", "File"])
     assert csv.loc[csv.Kind.eq("group_mean"), "Source"].item() == mean.Source
     record = restored["anchor_sensitivity"]
-    changed = dict(restored, anchor_sensitivity=dict(record, analysis_id="another fit"))
+    changed = mfrmpy.Analysis(restored, anchor_sensitivity=dict(record, analysis_id="another fit"))
     changed["content_fingerprint"] = project.content_fingerprint(changed)
     with pytest.raises(mfrmpy.ProjectError, match="reference calibration"):
-        mfrmpy.tables(changed, "anchor_sensitivity")
+        changed.tables("anchor_sensitivity")
+
+
+def test_omit_whole_group_and_withhold_changes_for_fixed_contrast(monkeypatch):
+    fit = mfrmpy.fit(ratings(), outputs="standard", **settings(method="MML"))
+    group = [dict(Facet="Rater", Level=r, Group="panel", GroupValue=-.2, Source="Panel")
+             for r in ("R0", "R1")]
+    fixed = [dict(Facet="Rater", Level=r, Anchor=value, Source="Prior")
+             for r, value in (("R2", .2), ("R0", -.6))]
+    args = dict(rater="Rater", difference=("R2", "R0"))
+    result = fit.with_anchor_sensitivity(**args, scenarios={
+        "Mix": dict(anchors=fixed[:1], group_anchors=group, leave_one_out=True),
+        "Fixed": dict(anchors=fixed, leave_one_out=True),
+    })
+    points = result.tables("Anchor sensitivity")[0][1]
+    mix = points.loc[points.FullScenario.eq("Mix")]
+    assert mix.OmittedAnchor.tolist() == ["R2", "panel"]
+    assert mix.OmittedKind.tolist() == ["fixed", "group_mean"]
+    assert mix.ChangeFromFull.notna().all()
+    _, _, panel_only, fixed_only, *_ = result["anchor_sensitivity"]["scenarios"]
+    assert not panel_only["anchors"] and len(panel_only["group_anchors"]) == 2
+    assert fixed_only["anchors"] == fixed[:1] and not fixed_only["group_anchors"]
+    assert points.loc[points.Scenario.eq("Fixed"), "AssignmentSupport"].item() == "fixed_by_anchors"
+    assert points.loc[points.FullScenario.eq("Fixed"), "ChangeFromFull"].isna().all()
+    forbid_refit(monkeypatch)
+    for option, reason in ((True, "two distinct"), ("yes", "True or False")):
+        with pytest.raises(ValueError, match=reason):
+            fit.with_anchor_sensitivity(**args, scenarios={
+                "One": dict(group_anchors=group, leave_one_out=option)})
+    with pytest.raises(ValueError, match="distinct"):
+        fit.with_anchor_sensitivity(**args, scenarios={
+            "Full": dict(anchors=fixed, leave_one_out=True),
+            "Full · omit Rater R2": dict(anchors=fixed[1:])})
 
 
 def test_anchor_interval_bases_and_sd_persist(tmp_path, monkeypatch):
-    reference = mfrmpy.analyze(ratings(), **(settings(method="MML") | dict(quad_points=121, reltol=1e-11)))
+    reference = mfrmpy.fit(ratings(), outputs="standard", **(settings(method="MML") | dict(quad_points=121, reltol=1e-11)))
     fixed = [dict(Facet="Rater", Level=rater, Anchor=value, Source="Prior calibration")
              for rater, value in (("R0", -.2), ("R1", .1))]
     labels = ["R1", "R0"]  # Caller order can differ from fitted levels.
@@ -190,7 +237,7 @@ def test_anchor_interval_bases_and_sd_persist(tmp_path, monkeypatch):
     calibration = dict(kind="independent", covariance=covariance, work_ids=["cal1", "cal2"])
     independent = dict(anchors=fixed, calibration=calibration)
     scenarios = {
-        "Independent": independent,
+        "Independent": dict(independent, leave_one_out=True),
         "Zero covariance": dict(independent, calibration=dict(calibration, covariance=0*covariance)),
         "SD 1.5": dict(independent, population_prior_sd=1.5),
         "Unanchored SD 1.5": dict(population_prior_sd=1.5),
@@ -198,8 +245,8 @@ def test_anchor_interval_bases_and_sd_persist(tmp_path, monkeypatch):
         "Overlapping": dict(independent, calibration=dict(calibration, work_ids=["000", "cal2"])),
     }
     kwargs = dict(rater="Rater", difference=("R2", "R0"), intervals=True, important_difference=.5)
-    result = mfrmpy.with_anchor_sensitivity(reference, **kwargs, scenarios=scenarios)
-    title, frame, note = mfrmpy.tables(result, "Anchor sensitivity intervals")[0]
+    result = reference.with_anchor_sensitivity(**kwargs, scenarios=scenarios)
+    title, frame, note = result.tables("Anchor sensitivity intervals")[0]
     points = frame.set_index(["Scenario", "Basis"])
     base = ("Independent", "conditional")
     propagated = ("Independent", "calibration_propagated")
@@ -218,11 +265,14 @@ def test_anchor_interval_bases_and_sd_persist(tmp_path, monkeypatch):
     shared = points.loc[("Overlapping", "calibration_propagated")]
     assert shared.Status == "withheld" and pd.isna(shared.SE) and '000' in shared.OverlapWorkIDs
     assert "share work" in shared.Reason and points.loc[("Overlapping", "conditional"), "SE"] > 0
-    levels = mfrmpy.tables(result, "Anchor sensitivity levels")[0][1].set_index(["Scenario", "Basis", "Level"])
+    levels = result.tables("Anchor sensitivity levels")[0][1].set_index(["Scenario", "Basis", "Level"])
     assert levels.loc[("Known", "conditional", "R0"), "SE"] == 0
     assert levels.loc[("Known", "conditional", "R0"), "Status"] == "fixed"
     assert levels.loc[("Independent", "calibration_propagated", "R0"), "SE"]**2 == pytest.approx(.03)
     assert levels.loc[("Independent", "calibration_propagated", "R1"), "SE"]**2 == pytest.approx(.02)
+    for omitted, remaining in (("R0", "R1"), ("R1", "R0")):
+        key = (f"Independent · omit Rater {omitted}", "calibration_propagated", remaining)
+        assert levels.loc[key, "SE"]**2 == pytest.approx(covariance.at[remaining, remaining])
     assert frame.loc[frame.SE.notna(), "IncludesImportantDifference"].to_list() == [
         low <= .5 <= high for low, high in frame.loc[frame.SE.notna(), ["Lower", "Upper"]].itertuples(index=False)
     ]
@@ -230,16 +280,16 @@ def test_anchor_interval_bases_and_sd_persist(tmp_path, monkeypatch):
     forbid_refit(monkeypatch)
     bad = pd.DataFrame([[1., 2.], [2., 1.]], index=labels, columns=labels)
     with pytest.raises(ValueError, match="positive semidefinite"):
-        mfrmpy.with_anchor_sensitivity(reference, **kwargs, scenarios={
+        reference.with_anchor_sensitivity(**kwargs, scenarios={
             "Invalid": dict(independent, calibration=dict(calibration, covariance=bad))
         })
     path = tmp_path / "independent.mfrm"
-    mfrmpy.save_project(path, result)
+    result.save(path)
     restored = mfrmpy.load_project(path)
-    other, replayed, other_note = mfrmpy.tables(restored, title)[0]
+    other, replayed, other_note = restored.tables(title)[0]
     assert title == other and note == other_note
     pd.testing.assert_frame_equal(frame, replayed)
-    manifest = mfrmpy.export_csv(restored, tmp_path / "csv")[0]
+    manifest = restored.export(tmp_path / "csv", format="csv")[0]
     entries = pd.read_csv(manifest).set_index("Title")
     assert entries.loc[title, "Rows"] == len(frame)
 
@@ -255,11 +305,11 @@ def test_shared_anchor_calibration_links_events_and_reopens(tmp_path, monkeypatc
     # Excluded rows and duplicate index labels must not change the fitted event linkage.
     data = pd.concat([data, data.iloc[:1].assign(Score=np.nan)])
     options = settings(method="MML") | dict(quad_points=121, reltol=1e-11)
-    target = mfrmpy.analyze(data, **options)
+    target = mfrmpy.fit(data, outputs="standard", **options)
     source_data = data.copy()
     source_data["Conflict"] = list(reversed(data.Event.iloc[:-1])) + [None]
     source_data["Event"] = np.where(source_data.Rater == "R0", source_data.Event, "new-" + source_data.Event)
-    source = mfrmpy.analyze(source_data.iloc[::-1], **options)
+    source = mfrmpy.fit(source_data.iloc[::-1], outputs="standard", **options)
     result = source["result"]
     values = dict(zip(result["config"]["facet_levels"]["Rater"], result["params"]["facets"]["Rater"], strict=True))
     fixed = [dict(Facet="Rater", Level=k, Anchor=float(values[k]), Source="calibration") for k in ("R1", "R2")]
@@ -268,18 +318,18 @@ def test_shared_anchor_calibration_links_events_and_reopens(tmp_path, monkeypatc
     scenario = dict(anchors=fixed, calibration=calibration)
     for field, pattern in (("Duplicate", "uniquely"), ("Conflict", "different work")):
         with pytest.raises(ValueError, match=pattern):
-            mfrmpy.with_anchor_sensitivity(target, **kwargs, scenarios={
+            target.with_anchor_sensitivity(**kwargs, scenarios={
                 "shared": dict(scenario, calibration=dict(calibration, rating_id=field))})
     with pytest.raises(ValueError, match="native logit"):
-        mfrmpy.with_anchor_sensitivity(target, **kwargs, scenarios={
+        target.with_anchor_sensitivity(**kwargs, scenarios={
             "shared": dict(scenario, anchors=[dict(fixed[0], Anchor=100.)])})
 
-    other = mfrmpy.analyze(source_data.assign(Person="source-" + source_data.Person), **options)
-    coarse = mfrmpy.analyze(source_data, **(options | dict(quad_points=3)))
+    other = mfrmpy.fit(source_data.assign(Person="source-" + source_data.Person), outputs="standard", **options)
+    coarse = mfrmpy.fit(source_data, outputs="standard", **(options | dict(quad_points=3)))
     coarse_values = dict(zip(coarse["result"]["config"]["facet_levels"]["Rater"],
                              coarse["result"]["params"]["facets"]["Rater"], strict=True))
     covariance = pd.DataFrame(np.eye(2), index=["R1", "R2"], columns=["R1", "R2"])
-    analysis = mfrmpy.with_anchor_sensitivity(target, **kwargs, scenarios={
+    analysis = target.with_anchor_sensitivity(**kwargs, scenarios={
         "linked": scenario,
         "disjoint IDs": dict(scenario, calibration=dict(kind="shared", analysis=other)),
         "IDs only": dict(scenario, calibration=dict(kind="shared", work_ids=["000"])),
@@ -287,7 +337,7 @@ def test_shared_anchor_calibration_links_events_and_reopens(tmp_path, monkeypatc
         "Source numerical hold": dict(anchors=[dict(row, Anchor=float(coarse_values[row["Level"]])) for row in fixed],
                                       calibration=dict(kind="shared", analysis=coarse)),
     })
-    table = mfrmpy.tables(analysis, "Anchor sensitivity intervals")[0][1]
+    table = analysis.tables("Anchor sensitivity intervals")[0][1]
     rows = table.set_index(["Scenario", "Basis"])
     linked = rows.loc["linked", "shared_calibration"]
     assert linked.Status == "model_approximation" and not linked.CoverageQualified
@@ -305,10 +355,10 @@ def test_shared_anchor_calibration_links_events_and_reopens(tmp_path, monkeypatc
 
     forbid_refit(monkeypatch)
     path = tmp_path / "shared.mfrm"
-    mfrmpy.save_project(path, analysis)
+    analysis.save(path)
     replay = mfrmpy.load_project(path)
-    pd.testing.assert_frame_equal(mfrmpy.tables(replay, "Anchor sensitivity intervals")[0][1], table)
-    manifest = mfrmpy.export_csv(replay, tmp_path / "csv")[0]
+    pd.testing.assert_frame_equal(replay.tables("Anchor sensitivity intervals")[0][1], table)
+    manifest = replay.export(tmp_path / "csv", format="csv")[0]
     files = pd.read_csv(manifest).set_index("Title")
     exported = pd.read_csv(manifest.parent / files.loc["Anchor sensitivity intervals", "File"])
     assert exported.loc[exported.Scenario.eq("linked") & exported.Basis.eq("shared_calibration"), "SE"].item() == pytest.approx(linked.SE)
@@ -320,16 +370,16 @@ def test_shared_anchor_calibration_links_events_and_reopens(tmp_path, monkeypatc
 
 
 def test_model_routes_tables_and_zero_refit_roundtrip(fitted, tmp_path, monkeypatch):
-    before = mfrmpy.tables(fitted)
+    before = fitted.tables()
     forbid_refit(monkeypatch)
     path = tmp_path / "保存.mfrm"
-    mfrmpy.save_project(path, fitted)
+    fitted.save(path)
     restored = mfrmpy.load_project(path)
     assert restored["analysis_id"] == fitted["analysis_id"]
     assert restored["content_fingerprint"] == fitted["content_fingerprint"]
     pd.testing.assert_frame_equal(restored["input_data"], ratings())
     assert restored["input_data"].Person.iloc[0] == "000"
-    after = mfrmpy.tables(restored)
+    after = restored.tables()
     assert len(before) == len(after)
     for (title, frame, note), (other_title, other, other_note) in zip(before, after):
         assert (title, note) == (other_title, other_note)
@@ -344,7 +394,7 @@ def test_model_routes_tables_and_zero_refit_roundtrip(fitted, tmp_path, monkeypa
             assert "Reason" in frame.columns and frame.Reason.eq("").all()
             assert pd.to_numeric(frame.SE).gt(0).all()
             assert "finite-sample" in note
-            manifest, exported = mfrmpy.export_csv(restored, tmp_path / "csv", kind="intervals")
+            manifest, exported = restored.export(tmp_path / "csv", format="csv", kind="intervals")
             assert pd.read_csv(exported).Interval.notna().all()
             record = pd.read_csv(manifest).iloc[0]
             assert record.CIEligible and not record.CoverageQualified
@@ -356,19 +406,55 @@ def test_joint_interaction_and_its_qualified_table(tmp_path, monkeypatch, missin
     data = ratings()
     if missing_cell:
         data = data.loc[~(data.Rater.eq("R2") & data.Task.eq("T0"))].reset_index(drop=True)
-    analysis = mfrmpy.analyze(data, **settings(method="MML"),
+    analysis = mfrmpy.fit(data, outputs="standard", **settings(method="MML"),
         joint_settings=dict(facet_a="Rater", facet_b="Task", difference=(("R2", "T0"), ("R0", "T0"))))
     assert analysis["joint_analysis"]["status"] == "computed"
     forbid_refit(monkeypatch)
     path = tmp_path / "joint.mfrm"
-    mfrmpy.save_project(path, analysis)
-    entries = mfrmpy.tables(mfrmpy.load_project(path))
+    analysis.save(path)
+    entries = mfrmpy.load_project(path).tables()
     title, frame, note = next(entry for entry in entries if entry[0].startswith("Joint interaction:"))
     assert not frame.empty and note
     assert "CIEligible" in frame
     assert frame.loc[frame.Target.eq('["R2", "T0"]'), "Ratings"].item() == (0 if missing_cell else 30)
     assert frame.loc[frame.Kind.eq("difference"), "Ratings"].isna().all()
     assert "zero-count cell" in note
+
+    # An old source can still pass the archive content check. It cannot
+    # qualify the joint model's estimates under the current implementation.
+    from mfrmpy._core import joint_interaction
+    implementation = joint_interaction._implementation
+    monkeypatch.setattr(joint_interaction, "_implementation",
+                        lambda prepared: dict(implementation(prepared), joint_source="other"))
+    held = mfrmpy.load_project(path).tables("joint")
+    assert len(held) == 1 and held[0][1].Use.item() == "Withheld"
+    assert "numerical source or runtime changed" in held[0][1].Reason.item()
+
+
+@pytest.mark.figures
+def test_joint_panels_exclude_contrast_and_reuse_cell_intervals(tmp_path, monkeypatch):
+    pytest.importorskip("matplotlib")
+    fit = mfrmpy.fit(ratings(), outputs="standard", **settings(method="MML"),
+        joint_settings=dict(facet_a="Rater", facet_b="Task", difference=(("R2", "T0"), ("R0", "T0"))))
+    fit.save(tmp_path / "joint.mfrm")
+    forbid_refit(monkeypatch)
+    restored = mfrmpy.load_project(tmp_path / "joint.mfrm")
+    table = restored.tables("joint")[0][1]
+    assert table.Kind.eq("difference").sum() == 1
+    rows = table[table.Kind.eq("cell") & table.CIEligible.eq(True)]
+    assert len(rows) > 0
+    fig = restored.plot("joint", style="halfeye")
+    assert fig._suptitle is None and fig._supxlabel is None
+    assert len(fig.axes) == ratings().Task.nunique()
+    assert len({ax.get_xlim() for ax in fig.axes}) == 1
+    from matplotlib.collections import LineCollection, PolyCollection
+    bars = [c.get_segments()[0][:, 0] for ax in fig.axes for c in ax.collections if isinstance(c, LineCollection)]
+    shapes = [c for ax in fig.axes for c in ax.collections if isinstance(c, PolyCollection)]
+    assert len(bars) == len(shapes) == len(rows)
+    np.testing.assert_allclose(bars, rows[["Lower", "Upper"]])
+    assert all("−" not in t.get_text() for ax in fig.axes for t in ax.get_yticklabels())
+    with pytest.raises(ValueError):
+        restored.plot("joint", view="difference")
 
 
 @pytest.fixture(scope="module", params=[False, True], ids=["observed", "no_shared_works"])
@@ -389,8 +475,8 @@ def group_dff_fit(request):
                     rows.append((f"{school}{person}", f"T{task}", label, school, json.dumps([label, school]),
                                  rng.choice(np.arange(1, 6), p=p)))
     data = pd.DataFrame(rows, columns=["Person", "Task", "Rater", "School", "SchoolRater", "Score"])
-    analysis = mfrmpy.analyze(
-        data, person="Person", facets=["Task", "SchoolRater"], score="Score",
+    analysis = mfrmpy.fit(
+        data, outputs="standard", person="Person", facets=["Task", "SchoolRater"], score="Score",
         rating_min=1, rating_max=5, method="MML", noncenter_facet="SchoolRater", quad_points=61, reltol=1e-12,
         interval_requests=[dict(facet="SchoolRater")],
         bias_requests=[dict(facet_a="SchoolRater", facet_b="Task")],
@@ -400,14 +486,84 @@ def group_dff_fit(request):
     return analysis, args, request.param
 
 
+def test_dff_fixed_composite_and_excluded_rating(tmp_path, monkeypatch):
+    from mfrmpy._core import project
+
+    data = ratings().assign(School=lambda x: np.where(x.Person.lt("015"), "A", "B"))
+    data = mfrmpy.prepare_rater_dff_data(data, rater="Rater", group="School", cell_facet="Cell")
+    opts = dict(person="Person", score="Score", facets=["Task", "Cell"], rating_min=0, rating_max=2,
+                method="MML", quad_points=61, reltol=1e-11)
+    args = dict(rater="Rater", group="School", cell_facet="Cell", difference=("R1", "R0"),
+                group_difference=("B", "A"))
+    fixed = mfrmpy.fit(data, **opts, dummy_facets=["Cell"])
+    data.loc[0, "Cell"] = None  # The rater and school IDs still exist.
+    model = mfrmpy.fit(data, **opts, noncenter_facet="Cell")
+    forbid_refit(monkeypatch)
+    path = tmp_path / "fixed.mfrm"
+    fixed.with_rater_dff(**args).save(path)
+    saved = mfrmpy.load_project(path)
+    row = saved.tables("rater_dff")[0][1].iloc[0]
+    assert row.AssignmentSupport == "observed" and row.Status == "withheld"
+    assert row[["Estimate", "SE", "Lower", "Upper", "WaldP"]].isna().all()
+    assert "fixes the composite facet at zero" in row.Reason and row.Reason in saved.report(kind="rater_dff")
+    result = model.with_rater_dff(**args, planned_assignments=data)
+    audit = result["rater_dff"]["audit"]
+    assert (audit["included_rows"], audit["excluded_rows"]) == (179, 1)
+    assert len(audit["plan"]["missing"]) == 1
+    counts = result.tables("Group DFF category use")[0][1]
+    assert counts.Ratings.sum() == counts.drop_duplicates("Group").GroupRatings.sum() == 179
+    # A legacy request counted the excluded row. Keep the fit readable but suppress conflicting tables.
+    audit["included_rows"] += 1
+    result["content_fingerprint"] = project.content_fingerprint(result)
+    (table,) = result.tables("rater_dff")
+    assert table[1].AssignmentSupport.item() == "unverified" and table[1].Estimate.isna().all()
+    with pytest.raises(ValueError, match="Resupply"):
+        result.with_rater_dff(**args)
+
+
+def test_dff_zero_counts_threshold_and_planned_only_rater(tmp_path, monkeypatch):
+    data = ratings().assign(School=lambda x: np.where(x.Person.lt("015"), "A", "B"))
+    data = data.loc[(data.School == "A") | (data.Rater == "R0") |
+                    ((data.Rater == "R1") & (data.Person == "015"))]
+    data = mfrmpy.prepare_rater_dff_data(data, rater="Rater", group="School", cell_facet="Cell")
+    args = dict(rater="Rater", group="School", cell_facet="Cell", difference=("R1", "R0"),
+                group_difference=("B", "A"))
+    fit = mfrmpy.fit(data, person="Person", score="Score", facets=["Task", "Cell"], rating_min=0,
+                     rating_max=2, method="MML", noncenter_facet="Cell", quad_points=61)
+    forbid_refit(monkeypatch)
+    for invalid in (0, -1, True, 2.5):
+        with pytest.raises(ValueError, match="min_ratings"):
+            fit.with_rater_dff(**args, min_ratings=invalid)
+    first = fit.with_rater_dff(**args)
+    path = tmp_path / "counts.mfrm"
+    fit.with_rater_dff(**args, min_ratings=3).save(path)
+    result = mfrmpy.load_project(path)
+    pd.testing.assert_frame_equal(first.tables("rater_dff")[0][1], result.tables("rater_dff")[0][1])
+    frame = result.tables("Group DFF category use")[0][1]
+    assert len(frame) == 2 * 3 * 3 and frame.Ratings.sum() == len(data)
+    group = frame.loc[frame.Group.eq("B")].drop_duplicates("Rater").set_index("Rater")
+    assert group.RaterRatings.tolist() == [30, 2, 0]
+    assert group.RaterWorks.tolist() == [15, 1, 0] and group.SharedWorks.tolist() == [1, 1, 0]
+    assert group.CountStatus.tolist() == ["met", "below_min_obs", "no_ratings"]
+    assert group.MeetsBothGroups.tolist() == [True, False, False] and frame.MinRatings.eq(3).all()
+    assert frame.loc[frame.Rater.eq("R2") & frame.Group.eq("B"), "Ratings"].eq(0).all()
+    roster = pd.concat([data, data.iloc[[0]].assign(Rater="R3")], ignore_index=True)
+    request = dict(args, difference=("R3", "R0"))
+    planned = fit.with_rater_dff(**request, planned_assignments=roster)
+    changed = planned.with_rater_dff(**request, min_ratings=2)
+    info = changed.tables("Group DFF category use")[0][1]
+    assert info.Rater.eq("R3").sum() == 6 and info.loc[info.Rater.eq("R3"), "CountStatus"].eq("no_ratings").all()
+    assert changed.tables("rater_dff")[0][1].Status.item() == "withheld"
+
+
 def test_group_dff_saved_request_tables_and_csv(group_dff_fit, monkeypatch, tmp_path):
     from mfrmpy._core import project
 
     fit, args, held = group_dff_fit
     forbid_refit(monkeypatch)
-    analysis = mfrmpy.with_rater_dff(fit, **args)
+    analysis = fit.with_rater_dff(**args)
     assert "rater_dff" not in fit
-    before, overlap, categories = [frame for _, frame, _ in mfrmpy.tables(analysis, "rater_dff")]
+    before, overlap, categories = [frame for _, frame, _ in analysis.tables("rater_dff")]
     assert overlap.SharedWorks.tolist() == ([0, 30] if held else [30, 30])
     bounds = fit["input_data"].groupby("Person").Score.agg(["min", "max"])
     endpoints = bounds.index[bounds["min"].eq(bounds["max"]) & bounds["min"].isin([1, 5])]
@@ -418,8 +574,18 @@ def test_group_dff_saved_request_tables_and_csv(group_dff_fit, monkeypatch, tmp_
     # Count the same integer category codes across platform-dependent NumPy integer widths.
     observed = (fit["input_data"].astype({"Score": "int64"}).groupby(["School", "Rater", "Score"])
                 .size().rename_axis(["Group", "Rater", "Score"]))
-    pd.testing.assert_series_equal(categories.set_index(["Group", "Rater", "Score"]).Ratings.sort_index(),
-                                   observed, check_names=False)
+    frequencies = categories.set_index(["Group", "Rater", "Score"]).Ratings.sort_index()
+    pd.testing.assert_series_equal(frequencies, observed.reindex(frequencies.index, fill_value=0), check_names=False)
+    assert frequencies.sum() == len(fit["input_data"])
+    for row in categories.drop_duplicates(["Group", "Rater"]).itertuples():
+        group = fit["input_data"].loc[fit["input_data"].School == row.Group]
+        works = {r: set(part.Person) for r, part in group.groupby("Rater")}
+        others = set().union(*(ids for r, ids in works.items() if r != row.Rater))
+        assert (row.GroupRatings, row.GroupWorks) == (len(group), group.Person.nunique())
+        assert row.PairSharedWorks == len(works.get("R1", set()) & works.get("R0", set()))
+        assert row.RaterRatings == group.Rater.eq(row.Rater).sum()
+        assert row.RaterWorks == len(works[row.Rater])
+        assert row.SharedWorks == len(works[row.Rater] & others)
     assert (before.RaterFacet.item(), before.GroupFacet.item(), before.WorkColumn.item()) == ("Rater", "School", "Person")
     assert not before.SupportsFormalInference.item() and not before.CoverageQualified.item()
     if held:
@@ -428,25 +594,25 @@ def test_group_dff_saved_request_tables_and_csv(group_dff_fit, monkeypatch, tmp_
         assert before[["Estimate", "SE", "WaldP"]].isna().all().all()
     else:
         assert before.Status.item() == "model_approximation" and before.SE.item() > 0
-        inverted = mfrmpy.with_rater_dff(analysis, **(args | dict(group_difference=("A", "B"))))
-        after = mfrmpy.tables(inverted, "rater_dff")[0][1].iloc[0]
+        inverted = analysis.with_rater_dff(**(args | dict(group_difference=("A", "B"))))
+        after = inverted.tables("rater_dff")[0][1].iloc[0]
         np.testing.assert_allclose([after.Estimate, after.SE, after.Lower, after.Upper, after.WaldP],
             [-before.Estimate.item(), before.SE.item(), -before.Upper.item(), -before.Lower.item(), before.WaldP.item()])
-        old = dict(fit, interval_analyses=[])
+        old = mfrmpy.Analysis(fit, interval_analyses=[])
         old["content_fingerprint"] = project.content_fingerprint(old)
-        point = mfrmpy.tables(mfrmpy.with_rater_dff(old, **args), "rater_dff")[0][1].iloc[0]
+        point = old.with_rater_dff(**args).tables("rater_dff")[0][1].iloc[0]
         assert point.Status == "point_only" and pd.isna(point.SE)
         assert "No retained information" in point.Reason
-        mislabelled = dict(fit, input_data=fit["input_data"].assign(School=fit["input_data"].School.map({"A": "B", "B": "A"})))
+        mislabelled = mfrmpy.Analysis(fit, input_data=fit["input_data"].assign(School=fit["input_data"].School.map({"A": "B", "B": "A"})))
         mislabelled["content_fingerprint"] = project.content_fingerprint(mislabelled)
-        invalid = mfrmpy.tables(mfrmpy.with_rater_dff(mislabelled, **args), "rater_dff")[0][1].iloc[0]
+        invalid = mislabelled.with_rater_dff(**args).tables("rater_dff")[0][1].iloc[0]
         assert invalid.Status == "withheld" and "Composite levels disagree" in invalid.Reason
     path = tmp_path / "group-dff.mfrm"
-    mfrmpy.save_project(path, analysis)
+    analysis.save(path)
     loaded = mfrmpy.load_project(path)
-    for expected, actual in zip((before, overlap, categories), mfrmpy.tables(loaded, "rater_dff"), strict=True):
+    for expected, actual in zip((before, overlap, categories), loaded.tables("rater_dff"), strict=True):
         pd.testing.assert_frame_equal(expected, actual[1])
-    manifest = mfrmpy.export_csv(loaded, tmp_path / "csv")[0]
+    manifest = loaded.export(tmp_path / "csv", format="csv")[0]
     records = pd.read_csv(manifest).set_index("Title")
     assert bool(records.loc["Prespecified group DFF contrast", "CIEligible"]) == (not held)
     assert not records.loc["Group DFF category use", "CIEligible"]
@@ -457,13 +623,64 @@ def test_group_dff_saved_request_tables_and_csv(group_dff_fit, monkeypatch, tmp_
     assert exported.Status.item() == before.Status.item() and exported.Reason.item() == before.Reason.item()
     if not held:
         assert abs(exported.SE.item() - before.SE.item()) < 1e-12
-    text = mfrmpy.report_text(loaded, kind="rater_dff")
+    text = loaded.report(kind="rater_dff")
     assert "Status: " + before.Status.item() in text
     assert "Reason: " + before.Reason.item() in text
     assert "CoverageQualified: False" in text and "SupportsFormalInference: False" in text
-    assert mfrmpy.export_bundle(loaded, tmp_path / "dff.zip", kind="rater_dff", plots=[]).is_file()
-    _, bias, note = mfrmpy.tables(loaded, "bias")[0]
+    assert loaded.export(tmp_path / "dff.zip", format="zip", kind="rater_dff", plots=[]).is_file()
+    _, bias, note = loaded.tables("bias")[0]
     assert not bias.SupportsFormalInference.any() and "screening" in note.lower()
+
+
+@pytest.mark.figures
+def test_dff_signed_reference_and_interval_selection(group_dff_fit, tmp_path, monkeypatch):
+    from mfrmpy._core import project
+
+    fit, args, held = group_dff_fit
+    if not held:
+        fit = fit.diagnose(outputs=[], interval_requests=[dict(facet="SchoolRater", level=.90)])
+    forbid_refit(monkeypatch)
+    for options in (dict(important_difference=False), dict(important_difference=np.nan),
+                    dict(interval_level=1), dict(interval_level="90%")):
+        with pytest.raises(ValueError):
+            fit.with_rater_dff(**args, **options)
+    result = fit.with_rater_dff(**args, important_difference=-.5, interval_level=.90)
+    result.save(tmp_path / "chosen.mfrm")
+    result = mfrmpy.load_project(tmp_path / "chosen.mfrm")
+    row = result.tables("rater_dff")[0][1].iloc[0]
+    assert row.ImportantDifference == -.5 and row.RequestedIntervalLevel == .90
+    figure = result.plot("rater_dff", view="difference", style="halfeye")
+    ax = figure.axes[0]
+    assert "rater_severity" not in result.summary().set_index("Field").Value.AvailablePlots
+    with pytest.raises(ValueError, match="facet="):
+        result.plot("rater_severity")
+    assert result.plot("rater_severity", facet="SchoolRater").axes
+    if held:
+        assert row.Status == "withheld" and pd.isna(row.IncludesZero) and pd.isna(row.IncludesImportantDifference)
+        assert not ax.lines and not ax.collections
+    else:
+        assert row.CI_Level == .90 and "90% model-based interval" in ax.get_title()
+        assert row.IncludesZero == (row.Lower <= 0 <= row.Upper)
+        assert row.IncludesImportantDifference == (row.Lower <= -.5 <= row.Upper)
+        np.testing.assert_allclose([line.get_xdata()[0] for line in ax.lines if line.get_linestyle() == "--"], [-.5])
+        mesh = next(c for c in ax.collections if "PolyCollection" in type(c).__name__)
+        x = mesh.get_paths()[0].vertices[:, 0]
+        np.testing.assert_allclose([min(x), max(x)], [row.Estimate-3.5*row.SE, row.Estimate+3.5*row.SE])
+        for options, reason in (({}, "Multiple"), ({"interval_level": .80}, "80%")):
+            other = fit.with_rater_dff(**args, important_difference=-.5, **options).tables("rater_dff")[0][1].iloc[0]
+            assert other.Status == "point_only" and reason in other.Reason and pd.isna(other.IncludesImportantDifference)
+        reversed_args = args | dict(group_difference=("A", "B"))
+        reverse = fit.with_rater_dff(**reversed_args, important_difference=.5, interval_level=.90)
+        opposite = reverse.tables("rater_dff")[0][1].iloc[0]
+        assert opposite.Estimate == pytest.approx(-row.Estimate)
+        assert opposite.IncludesImportantDifference == row.IncludesImportantDifference
+    csv = result.export(tmp_path / "dff", format="csv", kind="Prespecified group DFF contrast")[1]
+    assert pd.read_csv(csv).ImportantDifference.item() == -.5
+    assert "IncludesImportantDifference" in result.report("html", plots=[dict(kind="rater_dff", view="difference")])
+    broken = mfrmpy.Analysis(result, rater_dff=dict(result["rater_dff"], interval_level=5))
+    broken["content_fingerprint"] = project.content_fingerprint(broken)
+    with pytest.raises(mfrmpy.ProjectError, match="interval_level"):
+        broken.tables("rater_dff")
 
 
 @pytest.mark.figures
@@ -475,15 +692,39 @@ def test_group_dff_figures_and_html_from_archive(group_dff_fit, monkeypatch, tmp
     if held:
         planned = pd.concat([planned, pd.DataFrame([dict(Person="B0", School="B", Rater="R1", Task="T0")])],
                             ignore_index=True)
-    analysis = mfrmpy.with_rater_dff(fit, **args, planned_assignments=planned)
+    analysis = fit.with_rater_dff(**args, planned_assignments=planned)
+    updated = analysis.with_rater_dff(**args, important_difference=.5)
+    assert updated["rater_dff"]["audit"]["plan"] == analysis["rater_dff"]["audit"]["plan"]
+    assert "important_difference" not in analysis["rater_dff"]
     path = tmp_path / "plot.mfrm"
-    mfrmpy.save_project(path, analysis)
+    analysis.save(path)
     forbid_refit(monkeypatch)
     restored = mfrmpy.load_project(path)
-    _, contrast, note = mfrmpy.tables(restored, "rater_dff")[0]
+    _, contrast, note = restored.tables("rater_dff")[0]
     row = contrast.iloc[0]
-    figure = mfrmpy.plot(restored, "rater_dff")
+    figure = restored.plot("rater_dff")
     assert len(figure.axes) == 2
+    support = restored.plot("rater_dff", view="support", level="R1")
+    pages = [restored.plot("rater_dff", view="support", top_n=1, index=i) for i in range(2)]
+    assert [ax.get_text() for page in pages for ax in page.axes[0].get_yticklabels()] == [
+        "R0  ·  A", "R0  ·  B", "R1  ·  A", "R1  ·  B"]
+    assert pages[0].axes[1].images[0].get_clim() == pages[1].axes[1].images[0].get_clim()
+    assert "Page 2 of 2" in pages[1].axes[0].get_title(loc="left")
+    for index in (-1, True, 2, 1.5):
+        with pytest.raises(ValueError, match="index"):
+            restored.plot("rater_dff", view="support", top_n=1, index=index)
+    cells = support.axes[1].images[0].get_array()
+    panel = support.axes[2]
+    assert [bar.get_width() for bar in panel.patches] == ([0, 30] if held else [30, 30])
+    assert panel.collections[0].get_offsets()[:, 0].tolist() == ([1, 30] if held else [30, 30])
+    for options in (dict(view="support", style="halfeye"), dict(view="levels"), dict(level="R1")):
+        with pytest.raises(ValueError):
+            restored.plot("rater_dff", **options)
+    selection = [dict(kind="rater_dff", view="support", level="R1")]
+    chosen = restored.report("html", plots=selection)
+    assert chosen.count("<svg") == 1 and "Orange marks" in chosen
+    expected = data.loc[data.Rater == "R1"].groupby("School").size()
+    np.testing.assert_array_equal(cells.sum(axis=1), expected.to_numpy())
     if held:
         assert "Observed assignments" in figure.axes[0].texts[0].get_text()
         assert not figure.axes[0].containers
@@ -492,26 +733,79 @@ def test_group_dff_figures_and_html_from_archive(group_dff_fit, monkeypatch, tmp
         assert "95% model-based interval" in figure.axes[0].get_title()
     assert "An interval spanning zero" in note
     assert any(" ".join(text.split()) == note for text in figure._mfrm_caption["notes"])
-    report = mfrmpy.report_html(restored)
+    report = restored.report("html")
     assert "Prespecified group DFF contrast" in report and "Group DFF shared works" in report
     assert "Group DFF category use" in report and "EndpointWorks" in report
     assert any("at an endpoint" in label.get_text() for label in figure.axes[1].texts)
     assert row.Status in report and row.Reason in report and note in report
-    dff = {title: frame for title, frame, _ in mfrmpy.tables(restored, "rater_dff")}
+    dff = {title: frame for title, frame, _ in restored.tables("rater_dff")}
     assert "Group DFF assignment coverage" in report
     assert dff["Group DFF assignment coverage"].PlannedSupport.all()
+    coverage = dff["Group DFF assignment coverage"].set_index("Group")
+    assert coverage.RestoringCells.sum() == int(held)
+    assert not coverage.InsufficientCells.any() and not coverage.UncheckedCells.any()
+    restoration = restored.plot("rater_dff", view="restoration")
+    message = restoration.axes[0].texts[0].get_text()
+    assert message == ("Yes" if held else "No planned ratings are missing.")
+    with pytest.raises(ValueError, match="planned_assignments"):
+        fit.with_rater_dff(**args).plot("rater_dff", view="restoration")
+    with pytest.raises(ValueError, match="top_n"):
+        restored.plot("rater_dff", view="restoration", top_n=0)
+    with pytest.raises(ValueError, match="missing planned"):
+        restored.plot("rater_dff", view="restoration", level="R7")
+    with pytest.raises(ValueError, match="distribution style"):
+        restored.plot("rater_dff", view="restoration", style="halfeye")
     gaps = dff["Group DFF assignment discrepancies"]
     if held:
         assert gaps.RestoresContrastOnItsOwn.item()
         assert "RestoresContrastOnItsOwn" in report
     else:
         assert gaps.empty
-    manifest = mfrmpy.export_csv(restored, tmp_path / "planned-csv")[0]
+    manifest = restored.export(tmp_path / "planned-csv", format="csv")[0]
     entries = pd.read_csv(manifest).set_index("Title")
     assert entries.loc["Group DFF assignment discrepancies", "Rows"] == len(gaps)
     assert entries.loc["Prespecified group DFF contrast", "Note"] == note
     contrast_csv = manifest.parent / entries.loc["Prespecified group DFF contrast", "File"]
     assert pd.read_csv(contrast_csv).Note.item() == note
+
+
+def test_group_dff_missing_assignment_outcomes(group_dff_fit, monkeypatch):
+    pytest.importorskip("matplotlib")
+    from mfrmpy._core import project, rater_contrast
+
+    fit, args, held = group_dff_fit
+    forbid_refit(monkeypatch)
+    data = fit["input_data"]
+    extra = pd.DataFrame([dict(Person=work, School="B", Rater="R1", Task="T0")
+                          for work in ("B-new", "B0")])
+    plan = pd.concat([data[extra.columns], extra], ignore_index=True)
+    result = fit.with_rater_dff(**args, planned_assignments=plan)
+    coverage = result.tables("Group DFF assignment coverage")[0][1].set_index("Group")
+    cols = ["RestoringCells", "InsufficientCells", "UncheckedCells"]
+    assert coverage.loc["B", cols].tolist() == ([1, 1, 0] if held else [0, 0, 1])
+    assert coverage[cols].sum(axis=1).eq(coverage.MissingCells).all()
+    opts = dict(kind="rater_dff", view="restoration", level="R1")
+    ax = result.plot(**opts).axes[0]
+    if held:
+        assert [text.get_text() for text in ax.texts] == ["Yes", "No"]
+        first = result.plot(**opts, top_n=1).axes[0]
+        assert first.texts[0].get_text() == "Yes" and "B0" in first.get_yticklabels()[0].get_text()
+        assert "1 of 2 rows shown" in first.get_xlabel()
+        second = result.plot(**opts, top_n=1, index=1).axes[0]
+        assert second.texts[0].get_text() == "No" and "B-new" in second.get_yticklabels()[0].get_text()
+        with pytest.raises(ValueError, match="index"):
+            result.plot(**opts, top_n=1, index=2)
+        assert "Structural support" in result.report("html", plots=[opts])
+        monkeypatch.setattr(rater_contrast, "_restoring_rows", lambda *a: [None, None])
+        unknown = fit.with_rater_dff(**args, planned_assignments=plan)
+        assert [t.get_text() for t in unknown.plot(**opts).axes[0].texts] == ["?", "?"]
+        assert unknown.tables("Group DFF assignment coverage")[0][1].UncheckedCells.sum() == 2
+    else:
+        assert "already support" in ax.texts[0].get_text()
+    result["rater_dff"]["audit"]["plan"]["missing"][0]["restores_contrast"] = "yes"
+    result["content_fingerprint"] = project.content_fingerprint(result)
+    with pytest.raises(mfrmpy.ProjectError, match="restoration result"):
+        result.tables("rater_dff")
 
 
 @pytest.mark.parametrize("model", ["RSM", "PCM"])
@@ -531,9 +825,9 @@ def test_category_design_probabilities_and_severity_contrasts(model, tmp_path, m
     data = pd.DataFrame(rows, columns=["Person", "Rater", "Task", "Score"])
     args = settings(model, "MML") | dict(rating_min=2, rating_max=4, noncenter_facet="Task",
                                          positive_facets=["Rater"])
-    fit = mfrmpy.analyze(data, **args, joint_settings=dict(facet_a="Rater", facet_b="Task"))
+    fit = mfrmpy.fit(data, outputs="standard", **args, joint_settings=dict(facet_a="Rater", facet_b="Task"))
     path = tmp_path / "category-design.mfrm"
-    mfrmpy.save_project(path, fit)
+    fit.save(path)
     forbid_refit(monkeypatch)
     fit = mfrmpy.load_project(path)
     result = fit["result"]
@@ -549,7 +843,7 @@ def test_category_design_probabilities_and_severity_contrasts(model, tmp_path, m
         for r in range(2):
             for t in range(2):
                 profile = dict(Rater=f"R{r}", Task=f"T{t}")
-                out = mfrmpy.category_design(fit, levels=profile, theta=theta, joint=joint)
+                out = fit.category_design(levels=profile, theta=theta, joint=joint)
                 assert not out["withheld_reason"]
                 assert out["population"] == {"mean": 0., "sd": 1.}
                 assert out["origins"] == dict(Person="normal_population", Rater="sum_to_zero", Task="free")
@@ -605,9 +899,9 @@ def test_category_design_probabilities_and_severity_contrasts(model, tmp_path, m
 def test_category_design_anchor_origins_and_input_checks():
     anchor = [dict(Facet="Rater", Level="R0", Anchor=.7)]
     group = [dict(Facet="Task", Level=t, Group="tasks", GroupValue=-.2) for t in ["T0", "T1"]]
-    fit = mfrmpy.analyze(ratings(), **settings(), anchors=anchor, group_anchors=group)
+    fit = mfrmpy.fit(ratings(), outputs="standard", **settings(), anchors=anchor, group_anchors=group)
     profile = dict(Rater="R0", Task="T1")
-    out = mfrmpy.category_design(fit, levels=profile)
+    out = fit.category_design(levels=profile)
     assert out["population"] is None and out["origins"]["Person"] == "free"
     assert out["origins"]["Rater"] == "absolute_anchor" and out["origins"]["Task"] == "absolute_group_anchor"
     assert out["anchors"] == anchor and out["group_anchors"] == group
@@ -615,9 +909,9 @@ def test_category_design_anchor_origins_and_input_checks():
     for args in (dict(levels={"Task": "T0"}), dict(levels=dict(profile, Task="missing")),
                  dict(levels=profile, theta=np.nan), dict(levels=profile, joint=True)):
         with pytest.raises(ValueError):
-            mfrmpy.category_design(fit, **args)
+            fit.category_design(**args)
     sparse = ratings().assign(Task=lambda d: d.Rater)
-    held = mfrmpy.category_design(mfrmpy.analyze(sparse, **settings()), levels=dict(Rater="R0", Task="R0"))
+    held = mfrmpy.fit(sparse, outputs="standard", **settings()).category_design(levels=dict(Rater="R0", Task="R0"))
     assert held["withheld_reason"] and held["categories"].Probability.isna().all()
     assert held["terms"].Estimate.isna().all() and not held["A"].empty
 
@@ -634,17 +928,17 @@ def test_gd_planning_and_unavailable_design(two_facets, tmp_path, monkeypatch):
         data = data[data.Task.eq("T0")].drop(columns="Task")
     gd_settings = dict(object_facet="Person", random_facets=facets,
                        selected_plan={f: 4 for f in facets}, target_population="Synthetic population")
-    analysis = mfrmpy.analyze(data, workflow="gd", gd_settings=gd_settings)
-    missing = mfrmpy.analyze(data.iloc[1:], workflow="gd", gd_settings=gd_settings)
+    analysis = mfrmpy.fit(data, workflow="gd", gd_settings=gd_settings)
+    missing = mfrmpy.fit(data.iloc[1:], workflow="gd", gd_settings=gd_settings)
     assert analysis["gd_analysis"]["result"]["available"]
     assert missing["gd_analysis"]["result"]["reason_code"] == "missing_cells"
     forbid_refit(monkeypatch)
     for index, value in enumerate((analysis, missing)):
         path = tmp_path / f"gd-{index}.mfrm"
-        mfrmpy.save_project(path, value)
+        value.save(path)
         restored = mfrmpy.load_project(path)
         assert restored["content_fingerprint"] == value["content_fingerprint"]
-        assert mfrmpy.tables(restored)
+        assert restored.tables()
 
 
 def gd_normal_ratings(shape=(12, 6, 5)):
@@ -667,9 +961,9 @@ def test_gd_normal_intervals_outputs_and_roundtrip(shape, tmp_path, monkeypatch)
     settings = dict(object_facet="Person", random_facets=facets,
                     selected_plan={f: 13 for f in facets},
                     coefficient_intervals=dict(method="normal_delta", assumption="normal", confidence=.90))
-    analysis = mfrmpy.analyze(data, workflow="gd", gd_settings=settings)
+    analysis = mfrmpy.fit(data, workflow="gd", gd_settings=settings)
     result = analysis["gd_analysis"]["result"]
-    transformed = mfrmpy.analyze(data.assign(Score=3*data.Score+17).sample(frac=1, random_state=9),
+    transformed = mfrmpy.fit(data.assign(Score=3*data.Score+17).sample(frac=1, random_state=9),
                                 workflow="gd", gd_settings=settings)["gd_analysis"]["result"]
     for name in ("G", "Phi"):
         row = result["coefficient_intervals"]["observed"]
@@ -684,16 +978,16 @@ def test_gd_normal_intervals_outputs_and_roundtrip(shape, tmp_path, monkeypatch)
         assert plan[field] == grid_row[field]
     forbid_refit(monkeypatch)
     path = tmp_path / "normal-intervals.mfrm"
-    mfrmpy.save_project(path, analysis)
+    analysis.save(path)
     restored = mfrmpy.load_project(path)
     pd.testing.assert_frame_equal(restored["gd_analysis"]["result"]["d_study"], result["d_study"])
-    observed = mfrmpy.tables(restored, "gd_observed")[0]
+    observed = restored.tables("gd_observed")[0]
     assert "normal random effects" in observed[2]
     assert "G_lower" in observed[1]
-    paths = mfrmpy.export_csv(restored, tmp_path / "csv")
+    paths = restored.export(tmp_path / "csv", format="csv")
     assert any("G_lower" in p.read_text() for p in paths[1:])
-    assert "normal_delta" in mfrmpy.report_html(restored)
-    fig = mfrmpy.plot(restored, "gd")
+    assert "normal_delta" in restored.report("html")
+    fig = restored.plot("gd")
     assert "pointwise" in " ".join(fig._mfrm_caption["notes"])
     import matplotlib.pyplot as plt
     plt.close(fig)
@@ -704,7 +998,7 @@ def test_gd_covariance_matches_gaussian_quadratic_forms(shape):
     from functools import reduce
     from mfrmpy._core import gd_intervals
     data = gd_normal_ratings(shape)
-    analysis = mfrmpy.analyze(data, workflow="gd", gd_settings=dict(
+    analysis = mfrmpy.fit(data, workflow="gd", gd_settings=dict(
         object_facet="Person", random_facets=list(data.columns[1:-1])))
     result = analysis["gd_analysis"]["result"]
     components = result["variance_components"]
@@ -738,7 +1032,7 @@ def test_gd_interval_boundaries_and_explicit_assumptions():
     data = gd_normal_ratings((12, 6))
     settings = dict(object_facet="Person", random_facets=["Rater"],
                     coefficient_intervals=dict(method="normal_delta", assumption="normal"))
-    missing = mfrmpy.analyze(data.iloc[1:], workflow="gd", gd_settings=settings)
+    missing = mfrmpy.fit(data.iloc[1:], workflow="gd", gd_settings=settings)
     assert missing["gd_analysis"]["result"]["coefficient_intervals"]["status"] == "design_unavailable"
     result = generalizability.compute_generalizability_from_data(data, object_facet="Person", random_facets=["Rater"])
     vc = result["variance_components"].copy()
@@ -760,18 +1054,18 @@ def test_gd_intervals_remain_conditional_on_fixed_composite(tmp_path, monkeypatc
     data = gd_normal_ratings()
     request = dict(method="normal_delta", assumption="normal")
     settings = dict(object_facet="Person", random_facets=["Rater"], coefficient_intervals=request)
-    conditional = mfrmpy.analyze(data, workflow="gd", gd_settings=dict(settings,
+    conditional = mfrmpy.fit(data, workflow="gd", gd_settings=dict(settings,
         fixed_condition=dict(facet="Task", mode="mean", level=None)))
     averaged = data.groupby(["Person", "Rater"], as_index=False).Score.mean()
-    direct = mfrmpy.analyze(averaged, workflow="gd", gd_settings=settings)
+    direct = mfrmpy.fit(averaged, workflow="gd", gd_settings=settings)
     left = conditional["gd_analysis"]["result"]["coefficient_intervals"]["observed"]
     right = direct["gd_analysis"]["result"]["coefficient_intervals"]["observed"]
     assert left == right
     forbid_refit(monkeypatch)
     path = tmp_path / "fixed-composite.mfrm"
-    mfrmpy.save_project(path, conditional)
+    conditional.save(path)
     restored = mfrmpy.load_project(path)
-    assert "Fixed-facet conditioning remains conditional" in mfrmpy.tables(restored, "gd_observed")[0][2]
+    assert "Fixed-facet conditioning remains conditional" in restored.tables("gd_observed")[0][2]
 
 
 def multivariate_ratings(shape=(12, 6, 5)):
@@ -802,7 +1096,7 @@ def test_multivariate_gd_matches_scores_and_direct_composite(shape):
     cfg = multivariate_settings(data)
     cfg["selected_plan"] = {f: 13 for f in cfg["random_facets"]}
     assert mfrmpy.check_design(data, workflow="gd", gd_settings=cfg)["ok"]
-    a = mfrmpy.analyze(data, workflow="gd", gd_settings=cfg)
+    a = mfrmpy.fit(data, workflow="gd", gd_settings=cfg)
     result = a["gd_analysis"]["result"]
     multi = result["multivariate"]
     composite = sum(data[s]*w for s, w in cfg["composite_weights"].items())
@@ -818,7 +1112,7 @@ def test_multivariate_gd_matches_scores_and_direct_composite(shape):
             np.testing.assert_allclose(selected[key], planned[key], atol=1e-12)
     assert len(multi["observed"]) == 4
     doubled = dict(cfg, composite_weights={k: 2*v for k,v in cfg["composite_weights"].items()})
-    b = mfrmpy.analyze(data, workflow="gd", gd_settings=doubled)["gd_analysis"]["result"]
+    b = mfrmpy.fit(data, workflow="gd", gd_settings=doubled)["gd_analysis"]["result"]
     np.testing.assert_allclose(b["variance_components"].RawVariance, 4*result["variance_components"].RawVariance)
     assert b["observed_coefficients"]["G"] == result["observed_coefficients"]["G"]
     np.testing.assert_allclose(b["selected_plan"]["AbsoluteSEM"], 2*result["selected_plan"]["AbsoluteSEM"])
@@ -830,7 +1124,7 @@ def test_multivariate_covariance_full_projection_and_units(shape):
     import itertools
     data = multivariate_ratings(shape)
     cfg = multivariate_settings(data)
-    a = mfrmpy.analyze(data, workflow="gd", gd_settings=cfg)["gd_analysis"]["result"]
+    a = mfrmpy.fit(data, workflow="gd", gd_settings=cfg)["gd_analysis"]["result"]
     matrices = a["multivariate"]["covariance_components"]
     subsets = [s for k in range(1, len(shape)+1) for s in itertools.combinations(range(len(shape)),k)]
     kernels = [reduce(np.kron, [np.eye(n) if i in s else np.ones((n,n)) for i,n in enumerate(shape)]) for s in subsets]
@@ -843,7 +1137,7 @@ def test_multivariate_covariance_full_projection_and_units(shape):
     np.testing.assert_allclose(np.array(list(matrices.values())), independent, atol=2e-12, rtol=2e-12)
     changed = data.assign(Content=100*data.Content+17, Language=.01*data.Language-5).sample(frac=1, random_state=7)
     cfg2 = dict(cfg, score_cols=list(reversed(cfg["score_cols"])), composite_weights={"Style": .3, "Language": 50., "Content": .002})
-    b = mfrmpy.analyze(changed, workflow="gd", gd_settings=cfg2)["gd_analysis"]["result"]
+    b = mfrmpy.fit(changed, workflow="gd", gd_settings=cfg2)["gd_analysis"]["result"]
     np.testing.assert_allclose(b["variance_components"].RawVariance, a["variance_components"].RawVariance, atol=1e-11, rtol=1e-11)
 
 
@@ -851,11 +1145,11 @@ def test_multivariate_covariance_full_projection_and_units(shape):
 def test_multivariate_outputs_roundtrip_and_boundary_components(tmp_path, monkeypatch):
     data = multivariate_ratings()
     cfg = multivariate_settings(data)
-    a = mfrmpy.analyze(data, workflow="gd", gd_settings=cfg)
+    a = mfrmpy.fit(data, workflow="gd", gd_settings=cfg)
     # Perfect opposite scores cancel in the composite, but signed covariance must survive.
     inverse = data.assign(Language=-data.Content, Style=0.)
     cancel_cfg = dict(cfg, composite_weights={"Content": 1., "Language": 1., "Style": 0.})
-    canceled = mfrmpy.analyze(inverse, workflow="gd", gd_settings=cancel_cfg)
+    canceled = mfrmpy.fit(inverse, workflow="gd", gd_settings=cancel_cfg)
     result = canceled["gd_analysis"]["result"]
     assert result["multivariate"]["covariance_components"]["Residual"].loc["Content", "Language"] < 0
     assert np.isnan(result["observed_coefficients"]["G"])
@@ -866,27 +1160,27 @@ def test_multivariate_outputs_roundtrip_and_boundary_components(tmp_path, monkey
     monkeypatch.setattr(multivariate_gd, "study", lambda *a, **k: pytest.fail("must not recompute"))
     for label, original in (("regular", a), ("cancellation", canceled)):
         path = tmp_path / (label+".mfrm")
-        mfrmpy.save_project(path, original)
+        original.save(path)
         restored = mfrmpy.load_project(path)
         assert restored["content_fingerprint"] == original["content_fingerprint"]
-        assert len(mfrmpy.tables(restored, "gd")) == 7
-        covariance = mfrmpy.tables(restored, "gd_covariance")[0][1]
+        assert len(restored.tables("gd")) == 7
+        covariance = restored.tables("gd_covariance")[0][1]
         assert len(covariance) == 63
-        assert "ComponentPSD" in mfrmpy.tables(restored, "gd_observed")[0][1]
-        paths = mfrmpy.export_csv(restored, tmp_path / label)
+        assert "ComponentPSD" in restored.tables("gd_observed")[0][1]
+        paths = restored.export(tmp_path / label, format="csv")
         assert any("Covariance" in p.read_text() for p in paths[1:])
-        assert "covariance_components" in mfrmpy.report_html(restored)
+        assert "covariance_components" in restored.report("html")
     import matplotlib.pyplot as plt
     for level in (None, "Content"):
-        fig = mfrmpy.plot(a, "gd", level=level, presentation="explained")
+        fig = a.plot("gd", level=level, presentation="explained")
         assert ("Composite" if level is None else "Content") in fig._suptitle.get_text()
         if level is None:
             assert "Content=0.2" in fig._supxlabel.get_text()
             assert "not normalized" in fig._supxlabel.get_text()
         plt.close(fig)
     with pytest.raises(ValueError):
-        mfrmpy.plot(a, "gd", level="not-a-score")
-    fig = mfrmpy.plot(canceled, "gd")
+        a.plot("gd", level="not-a-score")
+    fig = canceled.plot("gd")
     assert any("zero total variance" in text.get_text() for text in fig.axes[0].texts)
     plt.close(fig)
 
@@ -900,27 +1194,27 @@ def test_multivariate_input_support_and_fixed_composite(tmp_path):
     for weights in ({}, {"Content": 1.}, {"Content": 0., "Language": 0., "Style": 0.},
                     *[dict(cfg["composite_weights"], Content=v) for v in (-1., np.nan, True)]):
         with pytest.raises(ValueError):
-            mfrmpy.analyze(data, workflow="gd", gd_settings=dict(cfg, composite_weights=weights))
+            mfrmpy.fit(data, workflow="gd", gd_settings=dict(cfg, composite_weights=weights))
     for change in (dict(score_col="Content"), dict(score_cols=["Content", "Content"]),
                    dict(coefficient_intervals=dict(method="normal_delta", assumption="normal"))):
         with pytest.raises(ValueError):
-            mfrmpy.analyze(data, workflow="gd", gd_settings=dict(cfg, **change))
+            mfrmpy.fit(data, workflow="gd", gd_settings=dict(cfg, **change))
     bad = data.copy(); bad.loc[0, "Style"] = np.nan
     for frame, reason in ((bad, "invalid_scores"), (data.iloc[:0], "missing_data"), (data.iloc[1:], "missing_cells"),
                           (pd.concat([data,data.iloc[:1]]), "duplicate_cells")):
         assert mfrmpy.check_design(frame, workflow="gd", gd_settings=cfg)["reason_code"] == reason
-        unavailable = mfrmpy.analyze(frame, workflow="gd", gd_settings=cfg)
+        unavailable = mfrmpy.fit(frame, workflow="gd", gd_settings=cfg)
         assert unavailable["gd_analysis"]["result"]["reason_code"] == reason
         path = tmp_path / (reason+".mfrm")
-        mfrmpy.save_project(path, unavailable)
-        assert mfrmpy.tables(mfrmpy.load_project(path), "gd_metadata")
+        unavailable.save(path)
+        assert mfrmpy.load_project(path).tables("gd_metadata")
     fixed_cfg = dict(cfg, random_facets=["Rater"], fixed_condition=dict(facet="Task", mode="mean", level=None))
-    conditional = mfrmpy.analyze(data, workflow="gd", gd_settings=fixed_cfg)
+    conditional = mfrmpy.fit(data, workflow="gd", gd_settings=fixed_cfg)
     averaged = data.groupby(["Person", "Rater"], as_index=False)[cfg["score_cols"]].mean()
-    direct = mfrmpy.analyze(averaged, workflow="gd", gd_settings=dict(cfg, random_facets=["Rater"]))
+    direct = mfrmpy.fit(averaged, workflow="gd", gd_settings=dict(cfg, random_facets=["Rater"]))
     np.testing.assert_allclose(conditional["gd_analysis"]["result"]["variance_components"].RawVariance,
                                direct["gd_analysis"]["result"]["variance_components"].RawVariance)
-    path = tmp_path / "fixed.mfrm"; mfrmpy.save_project(path, conditional)
+    path = tmp_path / "fixed.mfrm"; conditional.save(path)
     assert mfrmpy.load_project(path)["gd_analysis"]["settings"]["fixed_condition"]["mode"] == "mean"
 
 
@@ -930,9 +1224,9 @@ def test_multivariate_numeric_range_and_archive_identity():
     data = multivariate_ratings((5,4))
     cfg = multivariate_settings(data)
     huge = dict(cfg, composite_weights={s: 1e308 for s in cfg["score_cols"]})
-    unavailable = mfrmpy.analyze(data, workflow="gd", gd_settings=huge)
+    unavailable = mfrmpy.fit(data, workflow="gd", gd_settings=huge)
     assert unavailable["gd_analysis"]["result"]["reason_code"] == "invalid_components"
-    a = mfrmpy.analyze(data, workflow="gd", gd_settings=cfg)
+    a = mfrmpy.fit(data, workflow="gd", gd_settings=cfg)
     for change in ("weight", "labels", "missing"):
         altered = deepcopy(a)
         multi = altered["gd_analysis"]["result"]["multivariate"]
@@ -955,7 +1249,7 @@ def test_unsupported_or_invalid_requests_are_rejected_before_estimation(changed,
         pytest.fail("Invalid request reached estimation")
     monkeypatch.setattr(engine, "mfrm_estimate", forbidden)
     with pytest.raises(ValueError):
-        mfrmpy.analyze(ratings(), **(settings() | changed))
+        mfrmpy.fit(ratings(), outputs="standard", **(settings() | changed))
 
 
 def test_corrupt_project_is_not_accepted(tmp_path):
@@ -970,7 +1264,7 @@ def test_arrow_backend_fit_and_project_roundtrip(tmp_path, monkeypatch):
 
     data = ratings()
     data.loc[0, "Score"] = np.nan
-    expected = mfrmpy.analyze(data, **settings())
+    expected = mfrmpy.fit(data, outputs="standard", **settings())
     arrow = data.convert_dtypes(dtype_backend="pyarrow")
     # Metadata in the original table also survives, including a valid NaN
     # distinct from a null, and timezone-aware integer nanosecond ticks.
@@ -983,18 +1277,18 @@ def test_arrow_backend_fit_and_project_roundtrip(tmp_path, monkeypatch):
         arrow[name] = pd.array(array, dtype=pd.ArrowDtype(array.type))
     arrow.index = pd.Index(range(count), dtype="uint64[pyarrow]", name="row")
     assert mfrmpy.check_design(arrow, person="Person", facets=["Rater", "Task"], score="Score")["ok"]
-    analysis = mfrmpy.analyze(arrow, **settings())
+    analysis = mfrmpy.fit(arrow, outputs="standard", **settings())
     forbid_refit(monkeypatch)
     path = tmp_path / "arrow.mfrm"
-    mfrmpy.save_project(path, analysis)
+    analysis.save(path)
     restored = mfrmpy.load_project(path)
     pd.testing.assert_frame_equal(restored["input_data"], arrow)
     values = restored["input_data"]["Quality"].array.__arrow_array__()
     assert values[0].is_valid and np.isnan(values[0].as_py())
     assert not values[1].is_valid
     assert restored["content_fingerprint"] == analysis["content_fingerprint"]
-    pd.testing.assert_frame_equal(mfrmpy.tables(restored, "measures")[0][1],
-                                  mfrmpy.tables(expected, "measures")[0][1])
+    pd.testing.assert_frame_equal(restored.tables("measures")[0][1],
+                                  expected.tables("measures")[0][1])
 
 
 @pytest.mark.parametrize("storage", ["python", "pyarrow"])
@@ -1012,10 +1306,10 @@ def test_project_retains_string_storage_missing_values_and_fingerprints(storage,
     data = ratings().astype({name: dtype for name in ("Person", "Rater", "Task")})
     data["Label"] = pd.Series(["001", None, "nan"] * (len(data) // 3), dtype=dtype)
     data.columns = data.columns.astype(dtype)
-    analysis = mfrmpy.analyze(data, **settings())
+    analysis = mfrmpy.fit(data, outputs="standard", **settings())
     forbid_refit(monkeypatch)
     path = tmp_path / "typed-strings.mfrm"
-    mfrmpy.save_project(path, analysis)
+    analysis.save(path)
     restored = mfrmpy.load_project(path)
     assert restored["content_fingerprint"] == analysis["content_fingerprint"]
     assert restored["analysis_id"] == analysis["analysis_id"]
@@ -1023,7 +1317,7 @@ def test_project_retains_string_storage_missing_values_and_fingerprints(storage,
     assert restored["input_data"].Label.dtype.storage == storage
     assert restored["input_data"].Label.iloc[0] == "001"
     assert restored["input_data"].Label.iloc[2] == "nan"
-    assert mfrmpy.tables(restored)
+    assert restored.tables()
 
 
 @pytest.mark.skipif(importlib.util.find_spec("matplotlib") is None, reason="Optional figures extra")
@@ -1032,13 +1326,13 @@ def test_optional_figures_and_report_reuse_retained_results(fitted, monkeypatch)
     forbid_refit(monkeypatch)
     for kind in ("wright", "pathway", "category"):
         level = "T0" if fitted["fit_settings"]["model"] == "PCM" else None
-        figure = mfrmpy.plot(fitted, kind, level=level)
+        figure = fitted.plot(kind, level=level)
         assert figure.axes
         import io
         buffer = io.BytesIO()
         figure.savefig(buffer, format="png", dpi=72)
         assert buffer.getvalue().startswith(b"\x89PNG")
-    report = mfrmpy.report_html(fitted)
+    report = fitted.report("html")
     assert "<html" in report.lower() and "<svg" in report.lower()
 
 
@@ -1057,7 +1351,7 @@ def varied_ratings():
 
 
 def test_screening_only_se_intervals_and_four_series_reliability(fitted, tmp_path, monkeypatch):
-    entries = {title: (frame, note) for title, frame, note in mfrmpy.tables(fitted)}
+    entries = {title: (frame, note) for title, frame, note in fitted.tables()}
     measures, m_note = entries["Measures and Fit"]
     assert {"ModelSE", "RealSE", "Lower", "Upper", "Basis", "SEUse", "CIUse", "SupportsFormalInference", "FitStatus", "FitReason"}.issubset(measures.columns)
     assert measures["SEUse"].eq("screening_only").all()
@@ -1075,8 +1369,8 @@ def test_screening_only_se_intervals_and_four_series_reliability(fitted, tmp_pat
     # On varied data, all 4 series (Model/Real × Sample/Population) are finite and ordered.
     model_name = fitted["fit_settings"]["model"]
     method_name = fitted["fit_settings"]["method"]
-    varied_fit = mfrmpy.analyze(varied_ratings(), **settings(model_name, method_name))
-    rel, r_note = dict((t, (f, n)) for t, f, n in mfrmpy.tables(varied_fit))["Separation and Reliability by Facet"]
+    varied_fit = mfrmpy.fit(varied_ratings(), outputs="standard", **settings(model_name, method_name))
+    rel, r_note = dict((t, (f, n)) for t, f, n in varied_fit.tables())["Separation and Reliability by Facet"]
     assert set(zip(rel["SEMode"], rel["DistributionBasis"])) == {
         ("model", "sample"), ("model", "population"),
         ("fit_adjusted", "sample"), ("fit_adjusted", "population"),
@@ -1095,20 +1389,20 @@ def test_screening_only_se_intervals_and_four_series_reliability(fitted, tmp_pat
         assert float(sub.loc[("fit_adjusted", "sample"), "Reliability"]) <= float(sub.loc[("model", "sample"), "Reliability"]) + 1e-6
 
     forbid_refit(monkeypatch)
-    written = mfrmpy.export_csv(varied_fit, tmp_path / "csv_out")
+    written = varied_fit.export(tmp_path / "csv_out", format="csv")
     assert written[0].name == "00_manifest.csv"
     manifest = pd.read_csv(written[0])
     assert manifest["SupportsFormalInference"].eq(False).all()
-    assert len(written) == 1 + len(mfrmpy.tables(varied_fit))
+    assert len(written) == 1 + len(varied_fit.tables())
 
 
 def test_audit_size_limit_rank_deficiency_and_non_convergence_are_separated(tmp_path, monkeypatch):
     from copy import deepcopy
-    from mfrmpy._core import basic_analysis, engine, output_qualification, project
+    from mfrmpy._core import basic_analysis, output_qualification, project
 
     # 1) Connected JMLE where dense SVD hit audit_size_limit: unverified dense rank,
     #    yet screening_only conditional SEs remain visible with SupportsFormalInference=False.
-    base = mfrmpy.analyze(ratings(), **settings("RSM", "JMLE"))
+    base = mfrmpy.fit(ratings(), outputs="standard", **settings("RSM", "JMLE"))
     size_limited = deepcopy(base)
     size_limited["result"]["identifiability"]["status"] = "audit_size_limit"
     size_limited["qualification_at_save"] = basic_analysis.qualification_snapshot(size_limited["result"])
@@ -1120,12 +1414,12 @@ def test_audit_size_limit_rank_deficiency_and_non_convergence_are_separated(tmp_
         for p in range(8)
         for r in ((0, 1) if p < 4 else (2, 3))
     ])
-    rank_def = mfrmpy.analyze(disc_data, **settings("RSM", "JMLE"))
+    rank_def = mfrmpy.fit(disc_data, outputs="standard", **settings("RSM", "JMLE"))
 
     # 3) Non-converged (maxit=1): SEs/intervals withheld and reason is non-convergence,
     #    even when audit_size_limit or fixed-SD MML is also active.
-    non_conv_jmle = mfrmpy.analyze(ratings(), **(settings("RSM", "JMLE") | {"maxit": 1}))
-    non_conv_mml = mfrmpy.analyze(ratings(), **(settings("RSM", "MML") | {"maxit": 1}))
+    non_conv_jmle = mfrmpy.fit(ratings(), outputs="standard", **(settings("RSM", "JMLE") | {"maxit": 1}))
+    non_conv_mml = mfrmpy.fit(ratings(), outputs="standard", **(settings("RSM", "MML") | {"maxit": 1}))
 
     st_limit = output_qualification.run_qualification_state(size_limited["result"])
     st_rank = output_qualification.run_qualification_state(rank_def["result"])
@@ -1145,7 +1439,7 @@ def test_audit_size_limit_rank_deficiency_and_non_convergence_are_separated(tmp_
     assert st_nc_j["screening_block_reason"] == st_nc_m["screening_block_reason"] == "stat.estimation.optimizer_termination_unverified"
 
     forbid_refit(monkeypatch)
-    m_limit = dict((t, f) for t, f, _ in mfrmpy.tables(size_limited))["Measures and Fit"]
+    m_limit = dict((t, f) for t, f, _ in size_limited.tables())["Measures and Fit"]
     assert m_limit["Basis"].eq("Conditional (audit size limit)").all()
     assert m_limit["SEUse"].eq("screening_only").all()
     assert m_limit["SupportsFormalInference"].eq(False).all()
@@ -1157,7 +1451,7 @@ def test_audit_size_limit_rank_deficiency_and_non_convergence_are_separated(tmp_
         ("non_conv_jmle", non_conv_jmle, "stat.estimation.optimizer_termination_unverified"),
         ("non_conv_mml", non_conv_mml, "stat.estimation.optimizer_termination_unverified"),
     ):
-        tbls = dict((t, f) for t, f, _ in mfrmpy.tables(blocked))
+        tbls = dict((t, f) for t, f, _ in blocked.tables())
         mf = tbls["Measures and Fit"]
         rel = tbls["Separation and Reliability by Facet"]
         assert mf["SEUse"].eq("withheld").all(), label
@@ -1176,9 +1470,9 @@ def test_boundary_exclusion_counts_low_df_fit_guards_and_legacy_reload(tmp_path,
     data = varied_ratings()
     data.loc[data["Person"].eq("P00"), "Score"] = 0
     data.loc[data["Person"].eq("P15"), "Score"] = 2
-    analysis = mfrmpy.analyze(data, **settings("RSM", "JMLE"))
+    analysis = mfrmpy.fit(data, outputs="standard", **settings("RSM", "JMLE"))
 
-    tbls = {t: f for t, f, _ in mfrmpy.tables(analysis)}
+    tbls = {t: f for t, f, _ in analysis.tables()}
     mf = tbls["Measures and Fit"].set_index(["Facet", "Level"])
     for extreme_p in ("P00", "P15"):
         assert mf.loc[("Person", extreme_p), "Basis"] == "No finite JMLE"
@@ -1208,7 +1502,7 @@ def test_boundary_exclusion_counts_low_df_fit_guards_and_legacy_reload(tmp_path,
     assert pd.to_numeric(person_rel["Reliability"], errors="coerce").between(0.0, 1.0).all()
 
     # Simulate an older 0.1.0 saved MML archive with withheld status and a pre-guard df < 1 ZSTD = 9.0.
-    mml_legacy = deepcopy(mfrmpy.analyze(ratings(), **settings("RSM", "MML")))
+    mml_legacy = deepcopy(mfrmpy.fit(ratings(), outputs="standard", **settings("RSM", "MML")))
     mml_legacy["qualification_at_save"] = {
         "schema": "mfrm_output_qualification_v1",
         "optimizer_terminated": True,
@@ -1229,7 +1523,7 @@ def test_boundary_exclusion_counts_low_df_fit_guards_and_legacy_reload(tmp_path,
     assert not archive_path.read_bytes().startswith(project.GZIP_MAGIC)
 
     gz_path = tmp_path / "compressed_020_mml.mfrm"
-    mfrmpy.save_project(gz_path, mml_legacy)
+    mml_legacy.save(gz_path)
     assert gz_path.read_bytes().startswith(project.GZIP_MAGIC)
     assert len(gz_path.read_bytes()) * 3 < len(archive_path.read_bytes())
 
@@ -1241,7 +1535,7 @@ def test_boundary_exclusion_counts_low_df_fit_guards_and_legacy_reload(tmp_path,
     assert float(restored["diagnostics"]["measures"].loc[0, "InfitZSTD"]) == 9.0
     assert restored["qualification_at_save"]["calibration_hold_reason"] == "stat.mml_fixed_sd.numerical_qualification_pending"
 
-    re_tables = {t: f for t, f, _ in mfrmpy.tables(restored)}
+    re_tables = {t: f for t, f, _ in restored.tables()}
     re_mf = re_tables["Measures and Fit"]
     assert re_mf.loc[0, "InfitZSTD"] == ""
     assert float(re_mf.loc[0, "SavedInfitZSTD"]) == 9.0
@@ -1251,7 +1545,7 @@ def test_boundary_exclusion_counts_low_df_fit_guards_and_legacy_reload(tmp_path,
     assert re_mf["SupportsFormalInference"].eq(False).all()
     assert "SavedReasonCode" in re_mf.columns
 
-    csv_files = mfrmpy.export_csv(restored, tmp_path / "legacy_csv")
+    csv_files = restored.export(tmp_path / "legacy_csv", format="csv")
     manifest = pd.read_csv(csv_files[0])
     assert manifest["SavedHoldReason"].eq("stat.mml_fixed_sd.numerical_qualification_pending").all()
     measures_csv = pd.read_csv(next(p for p in csv_files if "Measures_and_Fit" in p.name))
@@ -1259,10 +1553,10 @@ def test_boundary_exclusion_counts_low_df_fit_guards_and_legacy_reload(tmp_path,
     assert float(measures_csv.loc[0, "SavedInfitZSTD"]) == 9.0
 
     if importlib.util.find_spec("matplotlib") is not None:
-        html_doc = mfrmpy.report_html(restored)
+        html_doc = restored.report("html")
         assert "Saved qualification at archive creation (retained)" in html_doc
         assert "SupportsFormalInference=FALSE" in html_doc
-        fig = mfrmpy.plot(restored, "pathway", statistic="InfitZSTD")
+        fig = restored.plot("pathway", statistic="InfitZSTD")
         assert fig.axes
 
 
@@ -1274,8 +1568,8 @@ def test_diagnostic_plots_coordinates_exclusions_and_qualification(monkeypatch):
     from mfrmpy._core.desktop_outputs import analysis_figure
 
     data = varied_ratings()
-    an = mfrmpy.analyze(
-        data,
+    an = mfrmpy.fit(
+        data, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -1286,8 +1580,8 @@ def test_diagnostic_plots_coordinates_exclusions_and_qualification(monkeypatch):
         compute_pca=True,
         bias_requests=[{"facet_a": "Rater", "facet_b": "Task", "omit_extreme": False}],
     )
-    pcm_an = mfrmpy.analyze(
-        data,
+    pcm_an = mfrmpy.fit(
+        data, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -1303,16 +1597,16 @@ def test_diagnostic_plots_coordinates_exclusions_and_qualification(monkeypatch):
 
     # 1. Expected score & Information curves match independent closed-form Rasch math
     steps = np.asarray(an["result"]["params"]["steps"], dtype=float)
-    fig_exp = mfrmpy.plot(an, "expected")
+    fig_exp = an.plot("expected")
     eta = fig_exp.axes[0].lines[-1].get_xdata()
     weights = np.exp(np.outer(eta, np.arange(len(steps) + 1)) - np.r_[0.0, np.cumsum(steps)])
     probs = weights / weights.sum(axis=1, keepdims=True)
     ks = np.arange(len(steps) + 1, dtype=float)
     expected_score = probs @ ks
     np.testing.assert_allclose(fig_exp.axes[0].lines[-1].get_ydata(), expected_score, rtol=1e-12)
-    assert mfrmpy.plot(an, "tcc").axes
+    assert an.plot("tcc").axes
 
-    fig_info = mfrmpy.plot(an, "information", presentation="manuscript")
+    fig_info = an.plot("information", presentation="manuscript")
     info_expected = np.maximum((probs * (ks - expected_score[:, None]) ** 2).sum(axis=1), 1e-12)
     sem_expected = 1.0 / np.sqrt(info_expected)
     np.testing.assert_allclose(fig_info.axes[0].lines[0].get_ydata(), info_expected, rtol=1e-12, atol=1e-14)
@@ -1321,8 +1615,8 @@ def test_diagnostic_plots_coordinates_exclusions_and_qualification(monkeypatch):
     assert "SupportsFormalInference=FALSE" in " ".join(fig_info._mfrm_caption["notes"])
 
     # PCM multi-level overlay when level=None vs single-level when level="T0"
-    assert len(mfrmpy.plot(pcm_an, "step").axes[0].lines) >= 3  # zero ref + 2 Task ladders
-    assert len(mfrmpy.plot(pcm_an, "thresholds", level="T0").axes[0].lines) == 2
+    assert len(pcm_an.plot("step").axes[0].lines) >= 3  # zero ref + 2 Task ladders
+    assert len(pcm_an.plot("thresholds", level="T0").axes[0].lines) == 2
 
     # Disordered steps highlight crossing without mutating archive
     disordered = deepcopy(an)
@@ -1331,7 +1625,7 @@ def test_diagnostic_plots_coordinates_exclusions_and_qualification(monkeypatch):
     assert "disordered" in fig_dis._mfrm_caption["title"].lower()
 
     # 2. Facet / rater_severity: screening intervals on converged, point-only on rank-deficient, withheld on non-converged
-    fig_rater = mfrmpy.plot(an, "rater_severity")
+    fig_rater = an.plot("rater_severity")
     assert any(type(c).__name__ == "ErrorbarContainer" for c in fig_rater.axes[0].containers)
     assert "SupportsFormalInference=FALSE" in " ".join(fig_rater._mfrm_caption["notes"])
 
@@ -1346,10 +1640,16 @@ def test_diagnostic_plots_coordinates_exclusions_and_qualification(monkeypatch):
     assert any("Withheld:" in t.get_text() for t in fig_nc.axes[0].texts)
 
     # 3. Pathway & Bubble support Outfit / OutfitZSTD and enforce df < 1 ZSTD guard
+    default = an.plot("pathway", facet="Rater")
+    assert default.axes[0].get_xlabel() == "Infit MnSq"
+    points, rows = default._mfrm_hover_points[0]
+    np.testing.assert_allclose(points.get_offsets()[:, 0], rows.Infit)
+    explicit = an.plot("fit_pathway", facet="Rater", statistic="InfitMnSq")
+    np.testing.assert_allclose(points.get_offsets(), explicit._mfrm_hover_points[0][0].get_offsets())
     for stat in ("Infit", "Outfit", "InfitZSTD", "OutfitZSTD"):
-        assert mfrmpy.plot(an, "pathway", statistic=stat).axes
-        assert mfrmpy.plot(an, "bubble", statistic=stat).axes
-    assert mfrmpy.plot(an, "fit_pathway", statistic="Outfit").axes
+        assert an.plot("pathway", statistic=stat).axes
+        assert an.plot("bubble", statistic=stat).axes
+    assert an.plot("fit_pathway", statistic="Outfit").axes
 
     low_df = deepcopy(pcm_an)
     low_df["diagnostics"]["measures"].loc[
@@ -1359,15 +1659,15 @@ def test_diagnostic_plots_coordinates_exclusions_and_qualification(monkeypatch):
     assert any("degrees of freedom < 1" in " ".join(t.get_text().split()) for t in fig_bub_low.axes[0].texts)
 
     # 4. Fair average coordinates match report_tables
-    fig_fair = mfrmpy.plot(an, "fair_average", facet="Rater")
+    fig_fair = an.plot("fair_average", facet="Rater")
     r_tbl = an["report_tables"]["Rater"]
     pts = fig_fair._mfrm_hover_points[0][0].get_offsets()
     np.testing.assert_allclose(pts[:, 0], r_tbl["ObservedAverage"].to_numpy(dtype=float))
     np.testing.assert_allclose(pts[:, 1], r_tbl["FairM"].to_numpy(dtype=float))
 
     # 5. Unexpected, Residual Q-Q (excluding extreme persons), PCA loadings, Bias ranked, and HTML report
-    assert mfrmpy.plot(an, "unexpected").axes
-    fig_qq = mfrmpy.plot(an, "residual_qq")
+    assert an.plot("unexpected").axes
+    fig_qq = an.plot("residual_qq")
     qq_df = fig_qq._mfrm_hover_points[0][1]
     ext_persons = set(
         an["result"]["facets"]["person"]
@@ -1376,13 +1676,46 @@ def test_diagnostic_plots_coordinates_exclusions_and_qualification(monkeypatch):
     )
     assert not (set(qq_df["Person"].astype(str)) & ext_persons)
 
-    fig_load = mfrmpy.plot(an, "pca_loadings")
+    # The circle uses the fitted matrix diagonal, including any PD correction.
+    pca = an["diagnostics"]["pca"]
+    circle = an.plot("pca_loadings", top_n=3)
+    ax = circle.axes[0]
+    assert ax.get_xlabel().startswith("Dim 1") and ax.get_ylabel().startswith("Dim 2")
+    assert circle._suptitle is None and circle._supxlabel is None
+    xy = pca["loadings"][["PC1", "PC2"]].div(np.sqrt(np.diag(pca["cor_matrix"])), axis=0)
+    expected = xy.loc[xy.pow(2).sum(axis=1).nlargest(3).index]
+    labels = {t.get_text(): t.xy for t in ax.texts if t.get_text()}
+    assert set(labels) == set(expected.index)
+    for key, point in labels.items():
+        np.testing.assert_allclose(point, expected.loc[key])
+    assert an.plot("pca_loadings", view="circle").axes[0].patches[0].radius == 1
+    legacy = deepcopy(an)
+    legacy["diagnostics"]["pca"]["loadings"] = pca["loadings"][["PC1"]]
+    assert "PC1" in analysis_figure(legacy, "pca_loadings").axes[0].get_xlabel()
+    unavailable = analysis_figure(legacy, "pca_loadings", view="circle")
+    assert "unavailable" in unavailable.axes[0].texts[0].get_text()
+    with pytest.raises(ValueError):
+        an.plot("pca_loadings", view="panels")
+    with pytest.raises(ValueError):
+        an.plot("pca_loadings", top_n=0)
+    fig_load = an.plot("pca_loadings", view="pc1")
     assert len(fig_load.axes[0].get_yticklabels()) == len(an["diagnostics"]["pca"]["loadings"])
-    assert mfrmpy.plot(an, "residual_pca").axes
+    assert an.plot("residual_pca").axes
 
-    fig_br = mfrmpy.plot(an, "bias_ranked", index=0)
+    panels = an.plot("bias")
+    assert len(panels.axes) == data.Task.nunique()
+    assert len({a.get_xlim() for a in panels.axes}) == 1
+    raw = an.tables("bias")[0][1]
+    for ax in panels.axes:
+        task = ax.get_title().split(" · ")[1]
+        rows = raw.loc[(raw["Level B"] == task) & raw.Calculation.eq("Interior solution")]
+        got = [line.get_xdata()[0] for line in ax.lines if line.get_marker() == "o"]
+        np.testing.assert_allclose(sorted(got), sorted(rows.BiasSize), atol=1e-3)
+    with pytest.raises(ValueError):
+        an.plot("bias", style="halfeye")
+    fig_br = an.plot("bias_ranked", index=0)
     assert fig_br.axes
-    report = mfrmpy.report_html(an)
+    report = an.report("html")
     assert "S.E." not in report and "LR Prob." not in report
 
 
@@ -1391,7 +1724,7 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
     import warnings
 
     def table_map(analysis):
-        return {title: (frame, note) for title, frame, note in mfrmpy.tables(analysis)}
+        return {title: (frame, note) for title, frame, note in analysis.tables()}
 
     # 1) Endpoint constant rater (all-1 on 1..4): JMLE & opposite-endpoint MML withhold unbounded rater without RuntimeWarning.
     ep_rows = [
@@ -1404,8 +1737,8 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
         for p in range(12) for r in ("R1", "R2", "R_all1") for t in ("T1", "T2")
     ]
     ep_df = pd.DataFrame(ep_rows)
-    ep_jmle = mfrmpy.analyze(
-        ep_df,
+    ep_jmle = mfrmpy.fit(
+        ep_df, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -1427,8 +1760,8 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
     assert int(ep_r_rel["EstimateAvailable"]) == 2 and int(ep_r_rel["ExcludedLevels"]) == 1
 
     # Case B: Fixed-SD MML with noncenter_facet="Person" (centered Rater & Task) has a genuinely finite MLE for single endpoint rater.
-    ep_mml_case_b = mfrmpy.analyze(
-        ep_df,
+    ep_mml_case_b = mfrmpy.fit(
+        ep_df, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -1456,8 +1789,8 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
     ]
     with warnings.catch_warnings(record=True) as caught_warns:
         warnings.simplefilter("always")
-        opp_mml = mfrmpy.analyze(
-            pd.DataFrame(opp_rows),
+        opp_mml = mfrmpy.fit(
+            pd.DataFrame(opp_rows), outputs="standard",
             person_col="Person",
             facet_cols=["Rater", "Task"],
             score_col="Score",
@@ -1499,8 +1832,8 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
         for p in range(12) for r in ("R1", "R2", "R_all1") for t in ("T1", "T2")
     ]
     int_df = pd.DataFrame(int_rows)
-    int_rsm = mfrmpy.analyze(
-        int_df,
+    int_rsm = mfrmpy.fit(
+        int_df, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -1525,8 +1858,8 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
     assert "R_all1" in gd_meta["zero_variance_levels"]
     assert "Zero-variance level(s) detected" in gd_meta["scope"]
 
-    int_pcm = mfrmpy.analyze(
-        int_df,
+    int_pcm = mfrmpy.fit(
+        int_df, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -1548,8 +1881,8 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
     # 3) Unobserved internal category (score 1 absent on 0..3) & unobserved boundary category (score 3 absent on 0..3).
     gap_df = int_df.copy()
     gap_df["Score"] = gap_df["Score"].replace({1: 2})
-    gap_an = mfrmpy.analyze(
-        gap_df,
+    gap_an = mfrmpy.fit(
+        gap_df, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -1568,8 +1901,8 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
 
     b_gap_df = int_df.copy()
     b_gap_df["Score"] = b_gap_df["Score"].replace({3: 2})
-    b_gap_an = mfrmpy.analyze(
-        b_gap_df,
+    b_gap_an = mfrmpy.fit(
+        b_gap_df, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -1579,7 +1912,7 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
         method="JMLE",
     )
     b_gap_path = tmp_path / "boundary_gap.mfrm"
-    mfrmpy.save_project(b_gap_path, b_gap_an)
+    b_gap_an.save(b_gap_path)
     forbid_refit(monkeypatch)
     b_gap_re = mfrmpy.load_project(b_gap_path)
     monkeypatch.undo()
@@ -1587,7 +1920,7 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
     assert b_re_mf["SEUse"].ne("screening_only").all()
     assert (b_re_mf["StatusReason"] == "stat.category.unobserved_boundary_category").any()
     if importlib.util.find_spec("matplotlib") is not None:
-        fig_step_held = mfrmpy.plot(b_gap_re, "step")
+        fig_step_held = b_gap_re.plot("step")
         assert any("Withheld:" in t.get_text() for t in fig_step_held.axes[0].texts)
 
     # 4) Disconnected MML cohorts (Cohort A vs Cohort B sharing no persons, raters, or tasks) + JMLE SavedReliability hygiene.
@@ -1600,8 +1933,8 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
                         dict(Person=f"P{p_off + p:02d}", Rater=r, Task=t, Score=(p + r_i + t_i + cohort) % 3)
                     )
     disc_df = pd.DataFrame(disc_rows)
-    disc_mml = mfrmpy.analyze(
-        disc_df,
+    disc_mml = mfrmpy.fit(
+        disc_df, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -1624,8 +1957,8 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
     assert disc_tbls["Joint interaction: Rater × Task"][0]["Use"].eq("Withheld").all()
     assert disc_tbls["Bias: Rater × Task"][0]["Use"].eq("Unavailable").all()
 
-    disc_jmle = mfrmpy.analyze(
-        disc_df,
+    disc_jmle = mfrmpy.fit(
+        disc_df, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -1646,8 +1979,8 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
         ],
         ignore_index=True,
     )
-    one_obs_an = mfrmpy.analyze(
-        one_obs_df,
+    one_obs_an = mfrmpy.fit(
+        one_obs_df, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -1701,8 +2034,8 @@ def test_api_consolidation_check_design_summary_table_kinds_and_aliases(monkeypa
     monkeypatch.undo()
 
     # 2) Column role aliases + numpy.integer / numpy.bool_ scalars match canonical calls identically
-    canonical = mfrmpy.analyze(
-        df,
+    canonical = mfrmpy.fit(
+        df, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -1712,8 +2045,8 @@ def test_api_consolidation_check_design_summary_table_kinds_and_aliases(monkeypa
         quad_points=15,
         maxit=80,
     )
-    aliased = mfrmpy.analyze(
-        df,
+    aliased = mfrmpy.fit(
+        df, outputs="standard",
         person="Person",
         facets=["Rater", "Task"],
         score="Score",
@@ -1728,12 +2061,12 @@ def test_api_consolidation_check_design_summary_table_kinds_and_aliases(monkeypa
     assert aliased["fit_settings"] == canonical["fit_settings"]
 
     with pytest.raises(ValueError, match="person or person_col"):
-        mfrmpy.analyze(df, person="Person", person_col="Person", facets=["Rater"], score="Score", rating_min=0, rating_max=2)
+        mfrmpy.fit(df, outputs="standard", person="Person", person_col="Person", facets=["Rater"], score="Score", rating_min=0, rating_max=2)
     with pytest.raises(ValueError):
-        mfrmpy.analyze(df, person="Person", facets=["Rater", "Task"], score="Score", rating_min=True, rating_max=2)
+        mfrmpy.fit(df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score", rating_min=True, rating_max=2)
 
     # 3) tables(analysis, kind=...) filtering + summary(analysis) without refitting
-    gd_an = mfrmpy.analyze(
+    gd_an = mfrmpy.fit(
         df,
         workflow="gd",
         gd_settings={
@@ -1744,38 +2077,38 @@ def test_api_consolidation_check_design_summary_table_kinds_and_aliases(monkeypa
         },
     )
     forbid_refit(monkeypatch)
-    assert [t for t, _, _ in mfrmpy.tables(aliased, "measures")] == ["Measures and Fit"]
-    assert [t for t, _, _ in mfrmpy.tables(aliased, "estimates")] == ["Measures and Fit"]
-    assert [t for t, _, _ in mfrmpy.tables(aliased, "reliability")] == ["Separation and Reliability by Facet"]
-    assert len(mfrmpy.tables(aliased, "agreement")) == 2
-    assert len(mfrmpy.tables(aliased, "agreement_summary")) == 1
-    assert len(mfrmpy.tables(aliased, "pairwise_agreement")) == 1
-    assert [t for t, _, _ in mfrmpy.tables(aliased, ("design", "categories"))] == [
+    assert [t for t, _, _ in aliased.tables("measures")] == ["Measures and Fit"]
+    assert [t for t, _, _ in aliased.tables("estimates")] == ["Measures and Fit"]
+    assert [t for t, _, _ in aliased.tables("reliability")] == ["Separation and Reliability by Facet"]
+    assert len(aliased.tables("agreement")) == 2
+    assert len(aliased.tables("agreement_summary")) == 1
+    assert len(aliased.tables("pairwise_agreement")) == 1
+    assert [t for t, _, _ in aliased.tables(("design", "categories"))] == [
         "Analysis Design and Retained Ratings",
         "Observed Category Use",
     ]
-    assert len(mfrmpy.tables(gd_an, "gd")) == 5
-    assert [t for t, _, _ in mfrmpy.tables(gd_an, "gd_variance")] == ["G/D: variance_components"]
+    assert len(gd_an.tables("gd")) == 5
+    assert [t for t, _, _ in gd_an.tables("gd_variance")] == ["G/D: variance_components"]
     with pytest.raises(ValueError, match="Unknown table kind"):
-        mfrmpy.tables(aliased, "nonexistent_kind")
+        aliased.tables("nonexistent_kind")
 
-    s_mfrm = mfrmpy.summary(aliased).set_index("Field")["Value"].to_dict()
+    s_mfrm = aliased.summary().set_index("Field")["Value"].to_dict()
     assert s_mfrm["Workflow"] == "mfrm"
     assert s_mfrm["Model"] == "RSM" and s_mfrm["Method"] == "MML"
     assert "measures" in s_mfrm["AvailableTables"]
     assert "rater_severity" in s_mfrm["AvailablePlots"]
 
-    s_gd = mfrmpy.summary(gd_an).set_index("Field")["Value"].to_dict()
+    s_gd = gd_an.summary().set_index("Field")["Value"].to_dict()
     assert s_gd["Workflow"] == "gd" and s_gd["Available"] == "True"
     assert s_gd["AvailableTables"] == "gd" and s_gd["AvailablePlots"] == "gd"
 
     # 4) report_html accepts facet/statistic aliases matching plot()
     if importlib.util.find_spec("matplotlib") is not None:
-        h1 = mfrmpy.report_html(aliased, pathway_facet="Rater", pathway_statistic="Outfit")
-        h2 = mfrmpy.report_html(aliased, facet="Rater", statistic="Outfit")
+        h1 = aliased.report("html", pathway_facet="Rater", pathway_statistic="Outfit")
+        h2 = aliased.report("html", facet="Rater", statistic="Outfit")
         assert h1 == h2
         with pytest.raises(ValueError, match="facet or pathway_facet"):
-            mfrmpy.report_html(aliased, facet="Rater", pathway_facet="Task")
+            aliased.report("html", facet="Rater", pathway_facet="Task")
 
 
 def test_cross_engine_parity_with_mfrmr_030_and_tam_4325():
@@ -1808,8 +2141,8 @@ def test_cross_engine_parity_with_mfrmr_030_and_tam_4325():
         elif m >= 3.0:
             df.loc[df.index[df["Person"] == p][0], "Score"] = 2
 
-    jmle = mfrmpy.analyze(
-        df, person="Person", facets=["Rater", "Task"], score="Score",
+    jmle = mfrmpy.fit(
+        df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score",
         rating_min=0, rating_max=3, model="RSM", method="JMLE", maxit=800, reltol=1e-11,
         gd_settings={"object_facet": "Person", "random_facets": ["Rater", "Task"], "selected_plan": {"Rater": 4, "Task": 3}},
     )
@@ -1829,8 +2162,8 @@ def test_cross_engine_parity_with_mfrmr_030_and_tam_4325():
     assert float(gd_sel["RelativeSEM"]) == pytest.approx(0.244675091464, abs=1e-11)
     assert float(gd_sel["AbsoluteSEM"]) == pytest.approx(0.311804782231, abs=1e-11)
 
-    mml = mfrmpy.analyze(
-        df, person="Person", facets=["Rater", "Task"], score="Score",
+    mml = mfrmpy.fit(
+        df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score",
         rating_min=0, rating_max=3, model="RSM", method="MML", quad_points=81, maxit=1000, reltol=1e-12,
         interval_requests=[{"facet": "Rater"}],
     )
@@ -1844,7 +2177,7 @@ def test_cross_engine_parity_with_mfrmr_030_and_tam_4325():
     assert float(r1_m["Infit"]) == pytest.approx(0.92304306, abs=2e-5)
     assert float(r1_m["InfitZSTD"]) == pytest.approx(-0.52573641, abs=5e-5)
 
-    rel_tbl = mfrmpy.tables(mml, "reliability")[0][1]
+    rel_tbl = mml.tables("reliability")[0][1]
     r_rel = rel_tbl.loc[(rel_tbl["Facet"] == "Rater") & (rel_tbl["SEMode"] == "model") & (rel_tbl["DistributionBasis"] == "sample")].iloc[0]
     p_rel = rel_tbl.loc[(rel_tbl["Facet"] == "Person") & (rel_tbl["SEMode"] == "model") & (rel_tbl["DistributionBasis"] == "population")].iloc[0]
     assert float(r_rel["Reliability"]) == pytest.approx(0.94417929, abs=5e-4)  # public table rounded to 3 dp: 0.944
@@ -1887,8 +2220,8 @@ def test_plan_a_quad31_default_step_thresholds_scale_orientation_and_bias_screen
 
     # A1: Default MML quad_points=31 passes Specified intervals & Joint interaction without explicit quad_points;
     #     explicit quad_points=15 surfaces Reason in the public Specified intervals DataFrame.
-    mml_default = mfrmpy.analyze(
-        df, person="Person", facets=["Rater", "Task"], score="Score",
+    mml_default = mfrmpy.fit(
+        df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score",
         rating_min=0, rating_max=3, model="RSM", method="MML",
         interval_requests=[{"facet": "Rater", "difference": ["R1", "R4"]}],
         joint_settings={"facet_a": "Rater", "facet_b": "Task"},
@@ -1896,36 +2229,36 @@ def test_plan_a_quad31_default_step_thresholds_scale_orientation_and_bias_screen
     )
     assert mml_default["fit_settings"]["quad_points"] == 31
     assert mml_default["result"]["config"]["quad_points"] == 31
-    iv_def = mfrmpy.tables(mml_default, "intervals")[0][1]
+    iv_def = mml_default.tables("intervals")[0][1]
     assert iv_def["Use"].eq("Approximate").all()
     assert iv_def["SupportsFormalInference"].eq(False).all()
     assert iv_def["Reason"].eq("").all()
 
-    mml_q15 = mfrmpy.analyze(
-        df, person="Person", facets=["Rater", "Task"], score="Score",
+    mml_q15 = mfrmpy.fit(
+        df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score",
         rating_min=0, rating_max=3, model="RSM", method="MML", quad_points=15,
         interval_requests=[{"facet": "Rater"}],
     )
-    iv_q15 = mfrmpy.tables(mml_q15, "intervals")[0][1]
+    iv_q15 = mml_q15.tables("intervals")[0][1]
     assert iv_q15["Use"].eq("Withheld").all()
     assert iv_q15["SupportsFormalInference"].eq(False).all()
     assert iv_q15["Reason"].str.contains("quadrature_score_shift|full_covariance_change").all()
 
     with pytest.raises(ValueError, match="only to MML"):
-        mfrmpy.analyze(df, person="Person", facets=["Rater", "Task"], score="Score", rating_min=0, rating_max=3, method="JMLE", quad_points=31)
+        mfrmpy.fit(df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score", rating_min=0, rating_max=3, method="JMLE", quad_points=31)
 
     # A2: Step Thresholds table (RSM & PCM × JMLE & MML + disordered steps + category hold)
     # GH31 passes the structural check here but posterior SDs are unstable.
-    held_steps = mfrmpy.tables(mml_default, "steps")[0][1]
+    held_steps = mml_default.tables("steps")[0][1]
     assert held_steps.SEUse.eq("withheld").all()
     assert held_steps.Estimate.notna().all()
-    mml_checked = mfrmpy.analyze(
-        df, person="Person", facets=["Rater", "Task"], score="Score",
+    mml_checked = mfrmpy.fit(
+        df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score",
         rating_min=0, rating_max=3, method="MML", quad_points=61, reltol=1e-12,
         bias_requests=[{"facet_a": "Rater", "facet_b": "Task"}],
     )
-    st_mml = mfrmpy.tables(mml_checked, "steps")[0][1]
-    assert mfrmpy.tables(mml_default, "thresholds")[0][0] == "Step Thresholds"
+    st_mml = mml_checked.tables("steps")[0][1]
+    assert mml_default.tables("thresholds")[0][0] == "Step Thresholds"
     assert list(st_mml["Step"]) == ["Step_1", "Step_2", "Step_3"]
     assert list(st_mml["Transition"]) == ["0->1", "1->2", "2->3"]
     assert st_mml["StepFacet"].eq("Common").all()
@@ -1934,11 +2267,11 @@ def test_plan_a_quad31_default_step_thresholds_scale_orientation_and_bias_screen
     assert pd.to_numeric(st_mml["SE"]).gt(0).all()  # includes final sum-to-zero step SE!
     assert st_mml["Disordered"].eq(False).all()
 
-    pcm_jmle = mfrmpy.analyze(
-        df, person="Person", facets=["Rater", "Task"], score="Score",
+    pcm_jmle = mfrmpy.fit(
+        df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score",
         rating_min=0, rating_max=3, model="PCM", step_facet="Task", method="JMLE",
     )
-    st_pcm = mfrmpy.tables(pcm_jmle, "steps")[0][1]
+    st_pcm = pcm_jmle.tables("steps")[0][1]
     assert set(st_pcm["StepFacet"]) == {"T1", "T2", "T3"}
     assert len(st_pcm) == 9
     assert st_pcm["SEUse"].eq("screening_only").all()
@@ -1948,16 +2281,16 @@ def test_plan_a_quad31_default_step_thresholds_scale_orientation_and_bias_screen
     dis_df = df.copy()
     dis_df.loc[dis_df["Score"] == 1, "Score"] = 2
     dis_df.loc[dis_df.index[:3], "Score"] = 1
-    dis_an = mfrmpy.analyze(dis_df, person="Person", facets=["Rater", "Task"], score="Score", rating_min=0, rating_max=3)
-    st_dis = mfrmpy.tables(dis_an, "steps")[0][1].set_index("Step")
+    dis_an = mfrmpy.fit(dis_df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score", rating_min=0, rating_max=3)
+    st_dis = dis_an.tables("steps")[0][1].set_index("Step")
     assert bool(st_dis.loc["Step_2", "Disordered"]) is True
     assert float(st_dis.loc["Step_2", "Spacing"]) < 0.0
 
     # Unobserved internal category withholds step estimates and SEs
     gap_df = df.copy()
     gap_df.loc[gap_df["Score"] == 1, "Score"] = 2
-    gap_an = mfrmpy.analyze(gap_df, person="Person", facets=["Rater", "Task"], score="Score", rating_min=0, rating_max=3)
-    st_gap = mfrmpy.tables(gap_an, "steps")[0][1]
+    gap_an = mfrmpy.fit(gap_df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score", rating_min=0, rating_max=3)
+    st_gap = gap_an.tables("steps")[0][1]
     assert st_gap["Estimate"].eq("").all()
     assert st_gap["SE"].eq("").all()
     assert st_gap["SEUse"].eq("withheld").all()
@@ -1976,15 +2309,15 @@ def test_plan_a_quad31_default_step_thresholds_scale_orientation_and_bias_screen
     with pytest.raises(ValueError, match="noncenter_facet"):
         mfrmpy.check_design(df, person="Person", facets=["Rater", "Task"], score="Score", noncenter_facet="Unknown")
 
-    mml_cases = mfrmpy.analyze(
-        df, person="Person", facets=["Rater", "Task"], score="Score",
+    mml_cases = mfrmpy.fit(
+        df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score",
         rating_min=0, rating_max=3, model="RSM", method="MML",
         noncenter_facet="Task", positive_facets=["Rater"],
         quad_points=81, maxit=1000, reltol=1e-12,
         interval_requests=[{"facet": "Rater", "difference": ["R1", "R4"]}],
     )
-    mml_cases_neg = mfrmpy.analyze(
-        df, person="Person", facets=["Rater", "Task"], score="Score",
+    mml_cases_neg = mfrmpy.fit(
+        df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score",
         rating_min=0, rating_max=3, model="RSM", method="MML",
         noncenter_facet="Task",
         quad_points=81, maxit=1000, reltol=1e-12,
@@ -2003,14 +2336,14 @@ def test_plan_a_quad31_default_step_thresholds_scale_orientation_and_bias_screen
     r_mean = float(q_cases.loc[q_cases["Facet"] == "Rater", "Estimate"].mean())
     t_mean = float(q_cases.loc[q_cases["Facet"] == "Task", "Estimate"].mean())
     assert abs(r_mean) < 1e-10 and t_mean == pytest.approx(-0.152704, abs=1e-3)
-    sum_cases = mfrmpy.summary(mml_cases).set_index("Field")["Value"].to_dict()
+    sum_cases = mml_cases.summary().set_index("Field")["Value"].to_dict()
     assert sum_cases["NoncenterFacet"] == "Task"
     assert sum_cases["PositiveFacets"] == "Rater"
     assert "steps" in sum_cases["AvailableTables"]
 
     # A4: Conditional Bias screening table + withholding under calibration block + .mfrm zero-refit reload
-    assert mfrmpy.tables(mml_default, "bias")[0][1]["Use"].isin(["withheld", "Unavailable"]).all()
-    bias_tbl = mfrmpy.tables(mml_checked, "bias")[0][1]
+    assert mml_default.tables("bias")[0][1]["Use"].isin(["withheld", "Unavailable"]).all()
+    bias_tbl = mml_checked.tables("bias")[0][1]
     assert bias_tbl["Use"].eq("screening_only").all()
     assert bias_tbl["SupportsFormalInference"].eq(False).all()
     raw_b = mml_checked["bias_analyses"][0]["result"]["table"]
@@ -2020,23 +2353,23 @@ def test_plan_a_quad31_default_step_thresholds_scale_orientation_and_bias_screen
     np.testing.assert_allclose(pd.to_numeric(bias_tbl["LR_ChiSq"]), raw_b["LR ChiSq"].round(3))
     np.testing.assert_allclose(pd.to_numeric(bias_tbl["LR_Prob"]), raw_b["LR Prob."].round(4))
 
-    nonconv_bias = mfrmpy.analyze(
-        df, person="Person", facets=["Rater", "Task"], score="Score",
+    nonconv_bias = mfrmpy.fit(
+        df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score",
         rating_min=0, rating_max=3, maxit=1, bias_requests=[{"facet_a": "Rater", "facet_b": "Task"}],
     )
-    b_held = mfrmpy.tables(nonconv_bias, "bias")[0][1]
+    b_held = nonconv_bias.tables("bias")[0][1]
     assert b_held["Use"].eq("withheld").all()
     assert b_held[["SE", "Z", "LR_ChiSq", "LR_Prob"]].eq("").all().all()
     assert b_held["StatusReason"].eq("stat.estimation.optimizer_termination_unverified").all()
 
     nc_path = tmp_path / "cases_pos.mfrm"
-    mfrmpy.save_project(nc_path, mml_cases)
+    mml_cases.save(nc_path)
     forbid_refit(monkeypatch)
     nc_re = mfrmpy.load_project(nc_path)
     assert nc_re["fit_settings"]["noncenter_facet"] == "Task"
     assert nc_re["fit_settings"]["positive_facets"] == ["Rater"]
-    pd.testing.assert_frame_equal(mfrmpy.tables(nc_re, "steps")[0][1], mfrmpy.tables(mml_cases, "steps")[0][1])
-    pd.testing.assert_frame_equal(mfrmpy.tables(nc_re, "intervals")[0][1], mfrmpy.tables(mml_cases, "intervals")[0][1])
+    pd.testing.assert_frame_equal(nc_re.tables("steps")[0][1], mml_cases.tables("steps")[0][1])
+    pd.testing.assert_frame_equal(nc_re.tables("intervals")[0][1], mml_cases.tables("intervals")[0][1])
 
 
 def test_public_score_preparation_and_preflight():
@@ -2045,7 +2378,7 @@ def test_public_score_preparation_and_preflight():
     data.loc[data.Score.eq(1), "Score"] -= 1e-10
     data = data.rename(columns={"Rater": "score_k"})
     cols = dict(person="Person", facets=["score_k", "Task"], score="Score", rating_min=0, rating_max=2)
-    fit = mfrmpy.analyze(data, **cols)
+    fit = mfrmpy.fit(data, outputs="standard", **cols)
     prepared = fit["result"]["prep"]["data"]
     assert prepared.score_k.astype(str).tolist() == data.score_k.tolist()
     np.testing.assert_array_equal(prepared.Score, original)
@@ -2055,7 +2388,7 @@ def test_public_score_preparation_and_preflight():
         bad.iloc[0, bad.columns.get_loc("Score")] = invalid
         assert not mfrmpy.check_design(bad, **cols)["ok"]
         with pytest.raises(ValueError, match="row"):
-            mfrmpy.analyze(bad, **cols)
+            mfrmpy.fit(bad, outputs="standard", **cols)
 
 
 def test_anchor_labels_and_unknown_rank():
@@ -2064,12 +2397,12 @@ def test_anchor_labels_and_unknown_rank():
     cols = dict(person="Person", facets=["Rater", "Task"], score="Score", rating_min=0, rating_max=2)
     anchor = [dict(Facet="Rater", Level="R1", Anchor=-0.6)]
     assert mfrmpy.check_design(data, **cols, anchors=anchor)["ok"]
-    fit = mfrmpy.analyze(data, **cols, anchors=anchor)
+    fit = mfrmpy.fit(data, outputs="standard", **cols, anchors=anchor)
     assert "R1" in fit["result"]["prep"]["levels"]["Rater"]
     data.loc[2, "Rater"] = "R1"
     assert not mfrmpy.check_design(data, **cols, anchors=anchor)["ok"]
     with pytest.raises(ValueError, match="R1"):
-        mfrmpy.analyze(data, **cols, anchors=anchor)
+        mfrmpy.fit(data, outputs="standard", **cols, anchors=anchor)
     large = pd.DataFrame([(p,r,r,(p+r)%3) for p in range(1600) for r in range(2)], columns=["Person","Rater","Task","Score"])
     pre = mfrmpy.check_design(large, **cols)
     assert not pre["ok"] and pre["nullity"] == 1
@@ -2333,10 +2666,10 @@ def test_prepare_rater_dff_data_preserves_labels_and_missing_ids():
 def test_zero_object_variance_by_coefficient(scores, expected):
     data = pd.DataFrame(dict(Person=["A","A","B","B"], Rater=["X","Y","X","Y"], Score=scores))
     cfg = dict(object_facet="Person", random_facets=["Rater"])
-    fit = mfrmpy.analyze(data, workflow="gd", gd_settings=cfg)
+    fit = mfrmpy.fit(data, workflow="gd", gd_settings=cfg)
     result = fit["gd_analysis"]["result"]
     assert result["available"]
-    for _, frame, _ in mfrmpy.tables(fit, ("gd_observed", "gd_selected")):
+    for _, frame, _ in fit.tables(("gd_observed", "gd_selected")):
         np.testing.assert_allclose(frame[["G", "Phi"]].iloc[0], expected, equal_nan=True)
     for coeff in (result["observed_coefficients"], result["selected_plan"]):
         np.testing.assert_allclose([coeff["G"],coeff["Phi"]], expected, equal_nan=True)
@@ -2346,7 +2679,7 @@ def test_zero_object_variance_by_coefficient(scores, expected):
 def test_fit_saved_before_selected_diagnostics(model, method, tmp_path, monkeypatch):
     from mfrmpy._core import engine, project, desktop_analysis
     kwargs = settings(model, method)
-    full = mfrmpy.analyze(ratings(), **kwargs)
+    full = mfrmpy.fit(ratings(), outputs="standard", **kwargs)
     original = engine.mfrm_diagnostics
     def fail(*args, **kwargs):
         raise AssertionError("Unrequested computation")
@@ -2354,30 +2687,30 @@ def test_fit_saved_before_selected_diagnostics(model, method, tmp_path, monkeypa
     fit = mfrmpy.fit(ratings(), **kwargs)
     assert fit["computed_outputs"] == [] and "scorefile" not in fit
     path = tmp_path / "fit.mfrm"
-    mfrmpy.save_project(path, fit)
+    fit.save(path)
     restored = mfrmpy.load_project(path)
     monkeypatch.setattr(engine, "mfrm_estimate", fail)
     with pytest.raises(AssertionError, match="Unrequested"):
-        mfrmpy.diagnose(restored, outputs="measures")
+        restored.diagnose(outputs="measures")
     project.validate_analysis(restored)
     monkeypatch.setattr(engine, "mfrm_diagnostics", original)
-    measures = mfrmpy.diagnose(restored, outputs="measures")
+    measures = restored.diagnose(outputs="measures")
     assert restored["computed_outputs"] == []
     assert measures["computed_outputs"] == ["measures"]
     assert measures["analysis_id"] == full["analysis_id"]
-    pd.testing.assert_frame_equal(mfrmpy.tables(measures, "measures")[0][1], mfrmpy.tables(full, "measures")[0][1])
-    completed = mfrmpy.diagnose(measures, outputs=["agreement", "scorefile"])
-    for expected, actual in zip(mfrmpy.tables(full), mfrmpy.tables(completed), strict=True):
+    pd.testing.assert_frame_equal(measures.tables("measures")[0][1], full.tables("measures")[0][1])
+    completed = measures.diagnose(outputs=["agreement", "scorefile"])
+    for expected, actual in zip(full.tables(), completed.tables(), strict=True):
         assert expected[0] == actual[0] and expected[2] == actual[2]
         pd.testing.assert_frame_equal(expected[1], actual[1])
     pd.testing.assert_frame_equal(full["scorefile"], completed["scorefile"])
-    mfrmpy.save_project(path, completed)
+    completed.save(path)
     completed = mfrmpy.load_project(path)
     monkeypatch.setattr(engine, "mfrm_diagnostics", fail)
-    assert mfrmpy.diagnose(completed) is completed
+    assert completed.diagnose() is completed
     monkeypatch.setattr(desktop_analysis, "_step_thresholds_table", fail)
     monkeypatch.setattr(desktop_analysis, "_agreement_and_alpha_tables", fail)
-    assert len(mfrmpy.tables(completed, "measures")) == 1
+    assert len(completed.tables("measures")) == 1
 
 
 def test_selected_outputs_reuse_observations_and_probabilities(monkeypatch):
@@ -2387,12 +2720,12 @@ def test_selected_outputs_reuse_observations_and_probabilities(monkeypatch):
     probs = Mock(wraps=engine.compute_prob_matrix)
     monkeypatch.setattr(engine, "compute_obs_table", obs)
     monkeypatch.setattr(engine, "compute_prob_matrix", probs)
-    analysis = mfrmpy.analyze(ratings(), **settings())
+    analysis = mfrmpy.fit(ratings(), outputs="standard", **settings())
     assert obs.call_count == probs.call_count == 1
     assert not analysis.get("computed_outputs")
     validation = Mock(wraps=project.validate_analysis)
     monkeypatch.setattr(project, "validate_analysis", validation)
-    assert len(mfrmpy.tables(analysis, "measures")) == 1
+    assert len(analysis.tables("measures")) == 1
     assert validation.call_count == 1
 
 
@@ -2480,28 +2813,28 @@ def test_partial_outputs_summary_exports_and_pca(tmp_path, monkeypatch):
         def fail(*args, **kwargs):
             raise AssertionError("Summary must not construct step tables")
         patch.setattr(desktop_analysis, "_step_thresholds_table", fail)
-        summary = mfrmpy.summary(fit).set_index("Field")["Value"]
+        summary = fit.summary().set_index("Field")["Value"]
         assert summary["ComputedOutputs"] == "none"
         assert "measures" in summary["PendingOutputs"]
         assert "rater_severity" not in summary["AvailablePlots"]
     with pytest.raises(ValueError, match="diagnose"):
-        mfrmpy.plot(fit, "pathway")
-    report = mfrmpy.report_html(fit)
+        fit.plot("pathway")
+    report = fit.report("html")
     assert "Computed outputs: none" in report
     assert "Measures and Fit" not in report
-    outputs = mfrmpy.diagnose(fit, outputs="agreement")
-    assert mfrmpy.tables(outputs, "measures") == []
-    assert mfrmpy.tables(outputs, "agreement")
-    outputs = mfrmpy.diagnose(outputs, outputs="pca")
+    outputs = fit.diagnose(outputs="agreement")
+    assert outputs.tables("measures") == []
+    assert outputs.tables("agreement")
+    outputs = outputs.diagnose(outputs="pca")
     assert outputs["computed_outputs"] == ["agreement", "pca"]
-    assert mfrmpy.tables(outputs, "Residual PCA: First-Contrast Loadings")
-    manifest = mfrmpy.export_csv(outputs, tmp_path / "csv")[0]
+    assert outputs.tables("Residual PCA: First-Contrast Loadings")
+    manifest = outputs.export(tmp_path / "csv", format="csv")[0]
     assert "Measures and Fit" not in pd.read_csv(manifest).Title.tolist()
-    mfrmpy.save_project(tmp_path / "partial.mfrm", outputs)
+    outputs.save(tmp_path / "partial.mfrm")
     monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("refit"))
     restored = mfrmpy.load_project(tmp_path / "partial.mfrm")
     assert restored["computed_outputs"] == ["agreement", "pca"]
-    assert "agreement, pca" in mfrmpy.report_html(restored)
+    assert "agreement, pca" in restored.report("html")
 
 
 def test_partial_anchor_links_only_estimable_levels(tmp_path):
@@ -2509,11 +2842,11 @@ def test_partial_anchor_links_only_estimable_levels(tmp_path):
     data = ratings()
     data = data.loc[(data.Person.astype(int) % 3 == 0) == data.Rater.eq("R2")]
     anchor = dict(Facet="Rater", Level="R0", Anchor=-0.6)
-    fit = mfrmpy.analyze(data, **cols, method="MML", anchors=[anchor])
+    fit = mfrmpy.fit(data, outputs="standard", **cols, method="MML", anchors=[anchor])
     path = tmp_path / "partial.mfrm"
-    mfrmpy.save_project(path, fit)
+    fit.save(path)
     for record in [fit, mfrmpy.load_project(path)]:
-        table = mfrmpy.tables(record, "measures")[0][1].set_index(["Facet", "Level"])
+        table = record.tables("measures")[0][1].set_index(["Facet", "Level"])
         assert table.loc[("Rater", "R2"), "SEUse"] == "withheld"
         # Assignment support does not supply a numerical covariance review for
         # the anchored population-mean model. Keep its point, withhold its SE.
@@ -2522,8 +2855,8 @@ def test_partial_anchor_links_only_estimable_levels(tmp_path):
     # A mean across both cohorts supplies a single equation for two independent shifts.
     group = [dict(Facet="Rater", Level=level, Group="reference", GroupValue=0)
              for level in ("R0", "R2")]
-    record = mfrmpy.analyze(data, **cols, method="MML", group_anchors=group)
-    table = mfrmpy.tables(record, "measures")[0][1]
+    record = mfrmpy.fit(data, outputs="standard", **cols, method="MML", group_anchors=group)
+    table = record.tables("measures")[0][1]
     assert table.loc[table.Facet.eq("Rater"), "SEUse"].eq("withheld").all()
 
 
@@ -2531,21 +2864,21 @@ def test_empty_csv_selection_preserves_last_export_and_allows_retry(tmp_path, mo
     monkeypatch.chdir(tmp_path)
     analysis = mfrmpy.fit(ratings(), **settings())
     dest = Path("results_csv")
-    assert mfrmpy.export_csv(analysis, dest, kind="bias") == []
+    assert analysis.export(dest, format="csv", kind="bias") == []
     assert not dest.exists()
-    paths = mfrmpy.export_csv(analysis, dest, kind="steps")
+    paths = analysis.export(dest, format="csv", kind="steps")
     assert paths == [dest / "00_manifest.csv", dest / pd.read_csv(paths[0]).File.item()]
     original = {path: path.read_bytes() for path in paths}
-    assert mfrmpy.export_csv(analysis, dest, kind="bias") == []
+    assert analysis.export(dest, format="csv", kind="bias") == []
     assert {path: path.read_bytes() for path in paths} == original
-    assert all(path.exists() for path in mfrmpy.export_csv(analysis, dest, kind="steps"))
+    assert all(path.exists() for path in analysis.export(dest, format="csv", kind="steps"))
     # A directory last written by an older empty export can be reused.
     legacy = tmp_path / "legacy"
     legacy.mkdir()
     (legacy / "00_manifest.csv").write_bytes(b"\r\n")
     user_file = legacy / "notes.csv"
     user_file.write_bytes(b"notes")
-    manifest, table = mfrmpy.export_csv(analysis, legacy, kind="steps")
+    manifest, table = analysis.export(legacy, format="csv", kind="steps")
     assert (legacy / pd.read_csv(manifest).File.item()) == table
     assert user_file.read_bytes() == b"notes"
 
@@ -2553,9 +2886,9 @@ def test_empty_csv_selection_preserves_last_export_and_allows_retry(tmp_path, mo
 def test_export_switches_complete_sets_and_preserves_user_files(tmp_path, monkeypatch):
     from mfrmpy._core import project
     opts = dict(facet_a="Rater", facet_b="Task", omit_extreme=False)
-    a = mfrmpy.analyze(ratings(), **settings(), bias_requests=[opts])
-    b = mfrmpy.analyze(ratings(), **settings())
-    old = mfrmpy.export_csv(a, tmp_path)
+    a = mfrmpy.fit(ratings(), outputs="standard", **settings(), bias_requests=[opts])
+    b = mfrmpy.fit(ratings(), outputs="standard", **settings())
+    old = a.export(tmp_path, format="csv")
     manifest = old[0].read_bytes()
     mine = tmp_path / "user.csv"
     mine.write_text("my work")
@@ -2569,9 +2902,9 @@ def test_export_switches_complete_sets_and_preserves_user_files(tmp_path, monkey
     with monkeypatch.context() as patch:
         patch.setattr(project, "write_bytes_atomic", fail_manifest)
         with pytest.raises(OSError, match="interrupted"):
-            mfrmpy.export_csv(b, tmp_path)
+            b.export(tmp_path, format="csv")
     assert old[0].read_bytes() == manifest and all(p.exists() for p in old)
-    latest = mfrmpy.export_csv(b, tmp_path)
+    latest = b.export(tmp_path, format="csv")
     current = pd.read_csv(latest[0])
     assert all((tmp_path / name).is_file() for name in current.File)
     assert current.ContentFingerprint.eq(b["content_fingerprint"]).all()
@@ -2581,20 +2914,20 @@ def test_export_switches_complete_sets_and_preserves_user_files(tmp_path, monkey
 @pytest.mark.figures
 def test_rater_profile_respects_positive_direction_and_facet_role():
     pytest.importorskip("matplotlib")
-    an = mfrmpy.analyze(ratings(), **settings(), positive_facets=["Rater"])
-    fig = mfrmpy.plot(an, "rater_severity")
+    an = mfrmpy.fit(ratings(), outputs="standard", **settings(), positive_facets=["Rater"])
+    fig = an.plot("rater_severity")
     assert "leniency" in fig._mfrm_caption["title"]
     assert "raise" in fig.axes[0].get_xlabel()
-    assert "Rater" not in mfrmpy.plot(an, "rater_severity", facet="Task")._mfrm_caption["title"]
+    assert "Rater" not in an.plot("rater_severity", facet="Task")._mfrm_caption["title"]
 
 
 @pytest.mark.figures
 def test_default_plot_keeps_caption_outside_and_accepts_a_custom_title(monkeypatch, tmp_path):
     from mfrmpy._core import desktop_outputs, project
 
-    an = mfrmpy.analyze(ratings(), **settings())
-    bare = mfrmpy.plot(an, "wright")
-    explained = mfrmpy.plot(an, "wright", presentation="explained")
+    an = mfrmpy.fit(ratings(), outputs="standard", **settings())
+    bare = an.plot("wright")
+    explained = an.plot("wright", presentation="explained")
     assert not bare.texts
     assert bare._mfrm_caption == explained._mfrm_caption
     assert explained._suptitle.get_text() == bare._mfrm_caption["title"] == "Wright map"
@@ -2603,14 +2936,14 @@ def test_default_plot_keeps_caption_outside_and_accepts_a_custom_title(monkeypat
     assert custom in bare.texts and custom.get_visible()
 
     monkeypatch.setattr(desktop_outputs, "figure_choices", lambda _: [("Map of the fitted data", {"kind": "wright"})])
-    assert "<em>Wright map</em>" in mfrmpy.report_html(an)
+    assert "<em>Wright map</em>" in an.report("html")
     an["view_settings"] = dict(figure="wright", facet="", statistic="Infit", presentation="explained")
     an["content_fingerprint"] = project.content_fingerprint(an)
     path = tmp_path / "explained.mfrm"
-    mfrmpy.save_project(path, an)
+    an.save(path)
     an = mfrmpy.load_project(path)
-    assert "<em>Wright map</em>" not in mfrmpy.report_html(an)
-    assert "<em>Wright map</em>" in mfrmpy.report_html(an, presentation="manuscript")
+    assert "<em>Wright map</em>" not in an.report("html")
+    assert "<em>Wright map</em>" in an.report("html", presentation="manuscript")
     monkeypatch.setattr(desktop_outputs, "figure_choices", lambda _: [("Wright map", {"kind": "wright"})])
-    html = mfrmpy.report_html(an, presentation="manuscript")
+    html = an.report("html", presentation="manuscript")
     assert "<h2>Wright map</h2>" in html and "<em>Wright map</em>" not in html

@@ -1,0 +1,305 @@
+"""Contrasts with the same assignment can have different likelihood boundaries."""
+import numpy as np
+import pandas as pd
+import pytest
+
+import mfrmpy as m
+from mfrmpy._core import engine, jmle_boundary, project
+
+
+PAIRS = {"between": {"C": 1, "B": -1}, "within": {"A": 1, "B": -1},
+         "panels": {"A": -.5, "B": -.5, "C": .5, "D": .5}}
+NUMERIC = ["Estimate", "SE", "Lower", "Upper"]
+
+
+def fit(works, raters, scores, *, model="RSM", reltol=1e-11, **kwargs):
+    data = pd.DataFrame(dict(Work=list(works), Rater=list(raters), Score=scores))
+    return m.fit(data, person="Work", facets=["Rater"], score="Score", rating_min=0,
+                 rating_max=max(scores), step_facet="Rater" if model=="PCM" else None,
+                 model=model, reltol=reltol, **kwargs)
+
+
+def panels(n, **kwargs):
+    return fit("aabbccddeeff"[:n], "ABABCDCDBCBC"[:n], ([1, 0, 0, 1]*3)[:n], **kwargs)
+
+
+def request(a, contrasts=PAIRS, level=.95):
+    return a.diagnose(outputs=[], interval_requests=[dict(facet="Rater", contrasts=contrasts, level=level)])
+
+
+def table(a):
+    return a.tables(kind="intervals")[0][1].set_index("Target")
+
+
+def test_pair_and_named_requests_use_their_recorded_scales():
+    pair = dict(facet="Rater", difference=["B", "A"])
+    named = dict(facet="Rater", contrasts={"B-A": {"B": 1, "A": -1}})
+    a = fit("aabbcc", "AB"*3, [1,0,1,0,0,1], positive_facets=["Rater"],
+            interval_requests=[pair])
+    b = a.diagnose(outputs=[], interval_requests=[pair, named, named])
+    assert len(a.tables("intervals")) == 1
+    first, second = [frame.iloc[0] for _, frame, _ in b.tables("intervals")]
+    assert (first.Scale, second.Scale) == ("Facet coefficient", "Severity")
+    np.testing.assert_allclose([first.Estimate, second.Estimate], [-np.log(4), np.log(4)], atol=1e-5)
+    assert first.SE == pytest.approx(second.SE)
+    for n, status in [(8, "unidentified_contrast"), (10, "no_finite_contrast_mle"), (12, "provided")]:
+        a = panels(n, interval_requests=[dict(facet="Rater", difference=["C", "B"])])
+        assert table(a).Status.item() == status
+
+
+def test_saved_early_candidate_request_is_read_without_modifying_the_archive(tmp_path):
+    a = request(panels(12))
+    a["jmle_contrasts"] = a.pop("interval_analyses")[0]["settings"]
+    a["content_fingerprint"] = project.content_fingerprint(a)
+    path = tmp_path / "early.mfrm"
+    a.save(path)
+    saved = m.load_project(path)
+    upgraded = request(saved)
+    pd.testing.assert_frame_equal(table(saved), table(upgraded))
+    assert "jmle_contrasts" in saved and "jmle_contrasts" not in upgraded
+    assert len(upgraded["interval_analyses"]) == 1
+
+
+def test_separation_and_flat_alias_are_contrast_specific():
+    separated = table(request(panels(10)))
+    assert separated.Status.tolist() == ["no_finite_contrast_mle", "contrast_invariant_covariance_unverified",
+                                         "no_finite_contrast_mle"]
+    assert separated[NUMERIC].isna().all().all()
+    split = table(request(panels(8)))
+    assert split.Status.tolist() == ["unidentified_contrast", "provided", "unidentified_contrast"]
+    assert split.loc["within", "SE"] == pytest.approx(2.)
+    assert split.loc["between", NUMERIC].isna().all()
+    linked = table(request(panels(12)))
+    # Each edge has two opposite pairs and information 1/4 on the edge
+    # difference. Panel means apply edge weights 1/2, 1, 1/2.
+    np.testing.assert_allclose(linked.Estimate, 0, atol=1e-8)
+    np.testing.assert_allclose(linked.SE, [2, 2, np.sqrt(6)])
+    assert linked.CIUse.eq("screening_only").all() and not linked.SupportsFormalInference.any()
+
+
+@pytest.mark.parametrize("model", ["RSM", "PCM"])
+def test_polytomous_shared_work_and_free_steps(model):
+    terms = {"B - A": {"A": -1, "B": 1}}
+    a = fit("aabbcc", "AB"*3, [2,0,0,2,1,1], model=model)
+    # All three categories are equiprobable. Each score has variance
+    # 2/3 and slope +/-1/2 on B-A, orthogonal to ability and centered steps.
+    assert table(request(a, terms)).SE.item() == pytest.approx(1.)
+    for bridge in ([0,2], [2,0]):
+        b = fit("aabbccddeeffgg", "ABABABCDCDCDBC", [2,0,0,2,1,1]*2 + bridge, model=model)
+        assert table(request(b)).loc["between", "Status"] == "no_finite_contrast_mle"
+
+
+@pytest.mark.parametrize("options", [{}, {"positive_facets": ["Rater"]}, {"noncenter_facet": "Rater"}])
+def test_signed_severity_and_full_information(options):
+    a = fit("aabbcc", "AB"*3, [1,0,1,0,0,1], **options)
+    t = table(request(a, {"B-A": {"B":1, "A":-1}, "A-B": {"B":-1, "A":1}}, level=.90))
+    # Profiling out the three abilities gives P(A=1)=2/3 and P(B=1)=1/3.
+    np.testing.assert_allclose(t.Estimate, [2*np.log(2), -2*np.log(2)], atol=1e-5)
+    np.testing.assert_allclose(t.SE, np.sqrt(3), atol=1e-5)
+    assert t.Lower.iloc[0] == pytest.approx(-t.Upper.iloc[1])
+    assert t.Upper.iloc[0] - t.Estimate.iloc[0] == pytest.approx(1.644853627*np.sqrt(3), abs=1e-5)
+
+
+def test_fixed_benchmarks_and_panel_constraints():
+    anchors = [dict(Facet="Person", Level=w, Anchor=0.) for w in "abcdefgh"]
+    a = fit("abcdefgh", "AAAABBBB", [0,0,0,1,0,0,1,1], anchors=anchors, noncenter_facet="Rater")
+    row = table(request(a, {"A-B": {"A":1, "B":-1}})).iloc[0]
+    assert row.Estimate == pytest.approx(np.log(3), abs=1e-5)
+    assert row.SE == pytest.approx(np.sqrt(4/3 + 1), abs=1e-5)
+    anchors = [dict(Facet="Rater", Level=x, Anchor=v) for x,v in zip("AD", [-.1,.1])]
+    assert table(request(panels(10, anchors=anchors[:1]))).loc["between","Status"] == "no_finite_contrast_mle"
+    constrained = table(request(panels(10, anchors=anchors), {**PAIRS, "fixed": {"D":1, "A":-1}}))
+    assert constrained.loc["between","Status"] == "provided"
+    assert constrained.loc["fixed","Status"] == "fixed_by_design"
+    assert constrained.loc["fixed","Estimate"] == pytest.approx(.2)
+    assert np.isnan(constrained.loc["fixed","SE"])
+    means = [dict(Facet="Rater", Level=x, Group=g, GroupValue=v)
+             for x,g,v in zip("ABCD", "LLRR", [-.1,-.1,.1,.1])]
+    t = table(request(panels(8, group_anchors=means)))
+    assert t.loc["panels","Status"] == "fixed_by_design"
+    assert t.loc["panels","Estimate"] == pytest.approx(.2)
+    assert t.loc["between","SE"] == pytest.approx(np.sqrt(2.))
+
+
+def test_bad_requests_and_unverified_results_are_not_released(monkeypatch):
+    a = panels(12)
+    for terms in ({}, {"unknown":{"A":1,"X":-1}}, {"bad":{"A":1,"B":2}}, {"zero":{"B":0}},
+                  {"bad":{"A":np.nan}}, {"bad":{"A":True,"B":-1}}):
+        with pytest.raises(ValueError):
+            request(a, terms)
+    with pytest.raises(ValueError, match="level"):
+        request(a, level=1.)
+    with pytest.raises(ValueError, match="difference"):
+        a.diagnose(outputs=[], interval_requests=[dict(facet="Rater", difference=["A", "B"], contrasts=PAIRS)])
+    for options, expected in [({"maxit": 1}, "optimizer_unverified"), ({"reltol": .3}, "stationarity_unverified")]:
+        unfinished = fit("aabbcc", "AB"*3, [1,0,1,0,0,1], **options)
+        held = table(request(unfinished, {"B-A": {"B":1, "A":-1}}))
+        assert held.Status.item() == expected and held[NUMERIC].isna().all().all()
+    monkeypatch.setattr(jmle_boundary, "maximum_gain", lambda *args: None)
+    held = table(request(a))
+    assert held.Status.eq("boundary_check_unavailable").all() and held[NUMERIC].isna().all().all()
+
+
+def test_extreme_free_work_does_not_link_two_panels():
+    a = fit("aabbccddee", "ABABCDCDBC", [1,0,0,1]*2 + [1,1])
+    result = table(request(a))
+    assert result.loc["between", "Status"] == "unidentified_contrast"
+    assert result.loc["within", "SE"] == pytest.approx(2., abs=1e-5)
+
+
+@pytest.mark.figures
+def test_saved_contrasts_are_rechecked_without_refitting(tmp_path, monkeypatch):
+    source = panels(8)
+    a = request(source)
+    assert not source.get("interval_analyses") and a["analysis_id"] == source["analysis_id"]
+    path = tmp_path / "calibration.mfrm"
+    a.save(path)
+    monkeypatch.setattr(engine, "mfrm_estimate", lambda *args, **kw: pytest.fail("unexpected refit"))
+    b = m.load_project(path)
+    pd.testing.assert_frame_equal(table(a), table(b))
+    assert "unidentified_contrast" in b.report("html")
+    assert "unidentified_contrast" in b.report(kind="intervals")
+    csv = pd.read_csv(b.export(tmp_path/"tables", format="csv", kind="intervals")[1])
+    assert csv.Status.tolist() == table(a).Status.tolist()
+    assert csv.loc[csv.Status!="provided", NUMERIC].isna().all().all()
+    ax = b.plot(kind="interval").axes[0]
+    assert len(ax.containers) == 1 and len(ax.texts) == 2
+    assert b["content_fingerprint"] == project.content_fingerprint(b)
+    b["interval_analyses"][0]["settings"]["level"] = 1
+    b["content_fingerprint"] = project.content_fingerprint(b)
+    with pytest.raises(m.ProjectError, match="level"):
+        table(b)
+
+
+def _bridge(edge=(1, 1)):
+    return pd.DataFrame(dict(Work=list("aabbccddee"), Rater=list("ABABCDCDBC"),
+                             Score=[1, 0, 0, 1] * 2 + list(edge)))
+
+
+BRIDGE = dict(person="Work", facets=["Rater"], score="Score", rating_min=0, rating_max=1)
+
+
+@pytest.mark.parametrize("endpoint", [0, 1])
+@pytest.mark.parametrize("method", ["JMLE", "FACETS"])
+def test_only_extreme_work_links_panels(endpoint, method, tmp_path):
+    data = _bridge((endpoint, endpoint))
+    pre = m.check_design(data, **BRIDGE)
+    assert not pre["ok"] and pre["status"] == "jmle_calibration_rank_deficient"
+    assert pre["connectivity_ok"] and pre["category_support_ok"] and pre["nullity"] == 0
+    assert pre["included_rows"] == 10 and pre["excluded_rows"] == 0
+    assert pre["jmle_calibration"] == {"omitted_persons": 1, "ratings": 8, "nullity": 1}
+    fit = m.fit(data, **BRIDGE, method=method, reltol=1e-11, outputs="standard",
+                interval_requests=[dict(facet="Rater", contrasts=PAIRS)])
+    fit.save(tmp_path / "bridge.mfrm")
+    a = m.load_project(tmp_path / "bridge.mfrm")
+    assert a["result"]["identifiability"]["calibration_rank"] == pre["jmle_calibration"]
+    assert a.summary().set_index("Field").at["IdentifiabilityState", "Value"] == "eta_rank_deficient"
+    assert "General uncertainty withheld" in str(a)
+    measured = a.tables("measures")[0][1]
+    raters = measured.loc[measured.Facet.eq("Rater")]
+    assert len(raters) == 4 and raters.StatusReason.eq("stat.jmle.eta_rank_deficient").all()
+    assert raters[["ModelSE", "RealSE", "SE / SD", "Lower", "Upper"]].eq("").all().all()
+    assert a.tables("reliability")[0][1].Use.eq("withheld").all()
+    target = table(a)
+    assert target.loc["between", "Status"] == "unidentified_contrast"
+    assert target.loc["within", "SE"] == pytest.approx(2., abs=1e-5)
+    if method == "FACETS":
+        assert a.tables("facets")[0][1].Status.eq("Withheld").all()
+
+
+def test_calibration_rank_uses_declared_bounds_and_constraints():
+    data = _bridge()
+    assert m.check_design(data, person="Work", facets=["Rater"], score="Score")["jmle_calibration"] is None
+    wider = m.check_design(data, **(BRIDGE | dict(rating_max=2)))
+    assert wider["jmle_calibration"] == {"omitted_persons": 0, "ratings": 10, "nullity": 0}
+    assert wider["status"] == "unsupported_categories"
+    anchor = [dict(Facet="Person", Level="e", Anchor=0.)]
+    fixed = m.check_design(data, **BRIDGE, anchors=anchor)
+    assert fixed["ok"] and fixed["jmle_calibration"]["omitted_persons"] == 0
+    assert table(request(m.fit(data, **BRIDGE, anchors=anchor, reltol=1e-11))).loc["between", "CIEligible"]
+    # The group means set the two origins independently, with no help from e.
+    constraints = [dict(Facet="Rater", Level=r, Group=g, GroupValue=0.) for r, g in zip("ABCD", "LLRR")]
+    groups = m.check_design(data, **BRIDGE, group_anchors=constraints)
+    assert groups["ok"] and groups["jmle_calibration"]["nullity"] == 0
+    assert groups["jmle_calibration"]["omitted_persons"] == 1
+    mml = m.fit(data, **BRIDGE, method="MML", reltol=1e-11)
+    assert "calibration_rank" not in mml["result"]["identifiability"]
+    assert mml["qualification_at_save"]["identifiability_state"] == "not_applicable_mml"
+
+
+def test_interaction_and_pcm_calibration_losing_a_link():
+    data = _bridge()
+    repeated = pd.concat([data.assign(Task=t) for t in ("T1", "T2")], ignore_index=True)
+    pre = m.check_design(repeated, person="Work", design="Rater + Task + Rater:Task", score="Score", rating_min=0, rating_max=1)
+    assert pre["nullity"] == 0 and pre["jmle_calibration"]["nullity"] == 1
+    extra = _bridge((0, 0)).iloc[:8].copy()
+    extra.Work += "x"
+    extra.Score = 1
+    polytomous = pd.concat([data.assign(Score=2 * data.Score), extra], ignore_index=True)
+    pcm = dict(BRIDGE, rating_max=2, step_facet="Rater")
+    pre = m.check_design(polytomous, **pcm)
+    assert pre["category_support_ok"] and pre["jmle_calibration"]["nullity"] == 1
+    a = m.fit(polytomous, **pcm, model="PCM", reltol=1e-11)
+    assert a["qualification_at_save"]["screening_block_reason"] == "stat.jmle.eta_rank_deficient"
+    # Each rater has counts (1, 2, 1), hence variance 1/2. Four common
+    # works contribute 4*(1/2)/2 = 1 unit of information for A minus B.
+    assert table(request(a)).loc["within", "SE"] == pytest.approx(1., abs=1e-5)
+
+
+@pytest.mark.figures
+def test_legacy_calibration_rechecked_once_per_output(tmp_path, monkeypatch):
+    a = m.fit(_bridge(), **BRIDGE, reltol=1e-11, outputs="standard",
+              interval_requests=[dict(facet="Rater", contrasts=PAIRS)])
+    del a["result"]["identifiability"]["calibration_rank"]
+    a["content_fingerprint"] = project.content_fingerprint(a)
+    a.save(tmp_path / "legacy.mfrm")
+    b = m.load_project(tmp_path / "legacy.mfrm")
+    original = jmle_boundary.calibration_rank
+    calls = []
+
+    def counted(*args):
+        calls.append(True)
+        return original(*args)
+
+    monkeypatch.setattr(jmle_boundary, "calibration_rank", counted)
+    monkeypatch.setattr(engine, "mfrm_estimate", lambda **_: pytest.fail("unexpected refit"))
+    assert b.tables("measures")[0][1].SEUse.eq("withheld").all()
+    assert len(calls) == 1
+    assert "stat.jmle.eta_rank_deficient" in b.report()
+    for kind in ("rater_severity", "wright", "facet", "fair_average", "pathway", "bubble"):
+        ax = b.plot(kind).axes[0]
+        assert not ax.collections and not ax.lines and not ax.patches
+        assert any("Common-scale comparison withheld" in t.get_text() for t in ax.texts)
+    assert any(ax.collections for ax in b.plot("interval").axes)
+    assert project.content_fingerprint(b) == b["content_fingerprint"] == a["content_fingerprint"]
+
+
+def test_all_binary_assignments_on_three_rater_cycle():
+    # Raters AB, BC, CA share one work on each edge. A mixed pair carries
+    # one difference. Two different edges suffice for full location rank.
+    from itertools import product
+
+    for scores in product((0, 1), repeat=6):
+        if len(set(scores)) == 1:
+            continue  # The input check already rejects a constant score.
+        rows = pd.DataFrame(dict(Work=list("xxyyzz"), Rater=list("ABBCCA"), Score=scores))
+        check = m.check_design(rows, **BRIDGE)
+        edges = sum(a != b for a, b in zip(scores[::2], scores[1::2]))
+        assert check["nullity"] == 0
+        assert check["jmle_calibration"] == dict(omitted_persons=3 - edges, ratings=2 * edges,
+                                                nullity=max(2 - edges, 0))
+        assert check["ok"] == (edges >= 2)
+
+
+def test_unverified_calibration_rank_does_not_release_general_intervals(monkeypatch):
+    class Limited:
+        available = False
+
+    monkeypatch.setattr(jmle_boundary, "RowSpace", lambda *_: Limited())
+    data = _bridge()
+    check = m.check_design(data, **BRIDGE)
+    assert not check["ok"] and check["status"] == "jmle_calibration_rank_unverified"
+    assert check["jmle_calibration"]["nullity"] is None
+    a = m.fit(data, **BRIDGE, reltol=1e-11, outputs="measures")
+    assert a["qualification_at_save"]["screening_block_reason"] == jmle_boundary.CALIBRATION_UNVERIFIED
+    assert a.tables("measures")[0][1]["SE / SD"].eq("").all()

@@ -63,7 +63,7 @@ def support(data):
 
 
 def fit_result(data, reltol):
-    analysis = mfrmpy.analyze(data, **FIT, reltol=reltol)
+    analysis = mfrmpy.fit(data, outputs="standard", **FIT, reltol=reltol)
     entry, = analysis["interval_analyses"]
     if entry["status"] != "computed":
         return dict(reason=entry["reason"])

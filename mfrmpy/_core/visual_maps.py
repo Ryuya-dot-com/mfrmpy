@@ -6,8 +6,22 @@ import pandas as pd
 import textwrap
 
 from mfrmpy._core import output_qualification
+from mfrmpy._core.figure_presentation import figure_note
 
-COLORS = ("#2176ae", "#d88627", "#8064a2", "#27988d", "#a34d72", "#6e7d35")
+# Viridis (ggplot2 option D). Keep its pale end off white-background lines.
+# Hex samples avoid importing the optional Matplotlib dependency at startup.
+COLORS = ("#440154", "#46327e", "#365c8d", "#277f8e", "#1fa187", "#4ac16d")
+PRIMARY, SECONDARY, ACCENT = COLORS[2], COLORS[0], COLORS[4]
+MARKERS = ("o", "s", "^", "P", "v", "X", "<", ">")
+LINE_STYLES = ("-", "--", "-.", ":", (0, (6, 2, 1, 2)), (0, (3, 1, 1, 1, 1, 1)))
+
+
+def curve_style(index):
+    """Keep series distinguishable in grayscale and in a printed legend."""
+    return dict(color=COLORS[index % len(COLORS)], linestyle=LINE_STYLES[index % len(LINE_STYLES)],
+                marker=MARKERS[index % len(MARKERS)], markersize=4, markevery=(index % 12, 22))
+
+
 MAP_GUIDES = {
     "wright": (
         "Wright map",
@@ -125,7 +139,7 @@ def resolve_fit_statistic(
     return col_name, stat_base, is_zstd, is_post
 
 
-def pathway_map_values(diagnostics, statistic="InfitZSTD", *, result=None):
+def pathway_map_values(diagnostics, statistic="Infit", *, result=None):
     measures = diagnostics.get("measures")
     col_name, _, _, _ = resolve_fit_statistic(statistic, measures=measures, result=result)
     required = {"Estimate", col_name, "Facet", "Level"}
@@ -149,7 +163,10 @@ def pathway_map_values(diagnostics, statistic="InfitZSTD", *, result=None):
 
 
 def map_caution(result, lang="en"):
-    reason = output_qualification.calibration_inference_hold_reason(result)
+    return _caution(result, lang, output_qualification.calibration_inference_hold_reason(result))
+
+
+def _caution(result, lang, reason):
     if not reason:
         boundary = (result.get("person_boundary") or {}) if isinstance(result, dict) else {}
         if isinstance(boundary, dict) and boundary.get("status") == "extreme_persons_present":
@@ -168,6 +185,11 @@ def map_caution(result, lang="en"):
     if reason == output_qualification.FIXED_SD_MML_INFERENCE_HOLD_REASON:
         return ("固定母集団SD MMLの一般表SE・区間は探索的（screening_only, SupportsFormalInference=FALSE）です。差の検討には対象別の指定構造区間を確認してください。"
                 if lang == "ja" else "Fixed-SD MML general SEs and intervals are exploratory (screening_only; SupportsFormalInference=FALSE). Do not use these values alone to conclude differences or rankings.")
+    if reason == output_qualification.ESTIMATED_SD_MML_INFERENCE_HOLD_REASON:
+        return ("母集団SD推定時の一般表の標準誤差・区間は探索用です。"
+                if lang == "ja" else "Estimated-SD MML general SEs and intervals are exploratory (screening_only).")
+    if reason in output_qualification.JMLE_SEPARATION_HOLDS:
+        return output_qualification.boundary_and_support_hold_message(reason)
     if reason in {
         output_qualification.CATEGORY_UNSUPPORTED_HOLD_REASON,
         output_qualification.UNOBSERVED_BOUNDARY_CATEGORY_HOLD_REASON,
@@ -233,20 +255,31 @@ def _font_family():
     # User-provided Japanese labels should survive native drawing and SVG export.
     from matplotlib import font_manager
     available = {font.name for font in font_manager.fontManager.ttflist}
-    return next((name for name in ("Hiragino Sans", "Yu Gothic", "Meiryo", "Noto Sans CJK JP") if name in available), "DejaVu Sans")
+    return next((name for name in ("Yu Gothic", "Meiryo", "Arial Unicode MS", "Hiragino Sans", "Noto Sans CJK JP") if name in available), "DejaVu Sans")
 
 
 def style_figure(figure):
+    """Apply the package's print defaults locally, preserving data and reference lines."""
     from matplotlib.text import Text
     family = _font_family()
-    for artist in figure.findobj(Text):
-        artist.set_fontfamily(family)
     figure.set_facecolor("white")
     for axes in figure.axes:
-        axes.set_facecolor("#f8fafc")
-        axes.spines[["top", "right"]].set_visible(False)
-        axes.tick_params(labelsize=9, colors="#334155")
-        axes.grid(axis="y", color="#dce3eb", linewidth=.6, zorder=0)
+        axes.set_facecolor("white")
+        if axes.get_label() != "<colorbar>":
+            axes.spines[["top", "right"]].set_visible(False)
+            axes.spines[["left", "bottom"]].set_color("#242424")
+            axes.spines[["left", "bottom"]].set_linewidth(.8)
+        axes.tick_params(labelsize=9, colors="#202020", direction="out")
+        axes.grid(False, which="both")
+        for label in (axes.xaxis.label, axes.yaxis.label, axes.title):
+            label.set_color("#161616")
+        if legend := axes.get_legend():
+            legend.set_frame_on(False)
+    for artist in figure.findobj(Text):
+        # Keep Latin glyphs in the bundled TrueType font. CJK labels can
+        # still fall back to the installed local font on each platform.
+        artist.set_fontfamily(["DejaVu Sans", family] if family != "DejaVu Sans" else family)
+        artist.set_fontsize(min(14, max(8, artist.get_fontsize())))
     return figure
 
 
@@ -265,6 +298,30 @@ def _extreme_note(result):
             if count else "")
 
 
+def diagnostic_note(fig, result, detail="", brief="", *, extreme=False, width=115,
+                    compare_locations=False, **style):
+    """Keep active holds visible. General MML interval guidance belongs with interval displays."""
+    reason = output_qualification.calibration_inference_hold_reason(result)
+    caution = _caution(result, "en", reason)
+    if compare_locations and reason == output_qualification.MML_DISCONNECTED_HOLD_REASON:
+        # A standalone image can otherwise look like a ranking on an observed common scale.
+        fig._mfrm_scale_warning = (
+            "Disconnected rating groups. Do not compare unlinked groups.\n"
+            "Their relative locations depend on the assumed population distribution."
+        )
+    endpoints = _extreme_note(result) if extreme else ""
+    full = " ".join(t.strip() for t in (detail, caution, endpoints) if t.strip())
+    # No generic interval warning on plots of scores or probabilities. Plots
+    # showing uncertainty label the bands or SE directly in their brief cue.
+    if reason in (output_qualification.FIXED_SD_MML_INFERENCE_HOLD_REASON,
+                  output_qualification.ESTIMATED_SD_MML_INFERENCE_HOLD_REASON):
+        caution = ""
+    elif not reason and endpoints:
+        caution = ""  # The counted warning covers the extreme-score case.
+    shown = " ".join(t.strip() for t in (brief, caution, endpoints) if t.strip())
+    figure_note(fig, textwrap.fill(full, width), shown, width=width, **style)
+
+
 def wright_figure(result):
     from matplotlib.figure import Figure
 
@@ -281,7 +338,7 @@ def wright_figure(result):
         bins = (np.linspace(float(np.median(values)) - .5, float(np.median(values)) + .5, 6)
                 if np.ptp(values) < 1e-9 else min(20, max(5, int(np.sqrt(len(persons))))))
         left.hist(values, bins=bins, orientation="horizontal",
-                  color="#309b92", edgecolor="white", linewidth=.7)
+                  color=PRIMARY, edgecolor="white", linewidth=.7)
     left.invert_xaxis()
     left.set(xlabel="Persons (count)", ylabel="Measure (logits)", title=f"Persons · n = {len(persons)}")
     names = list(elements["Facet"].drop_duplicates()) if "Facet" in elements else []
@@ -291,7 +348,8 @@ def wright_figure(result):
     for index, name in enumerate(names):
         rows = elements.loc[elements["Facet"].eq(name)]
         artist = right.scatter(np.full(len(rows), index), rows["Estimate"], color=COLORS[index % len(COLORS)],
-                               s=65, edgecolors="white", linewidths=.8, zorder=3, label=str(name))
+                               marker=MARKERS[index % len(MARKERS)], s=56, edgecolors="white",
+                               linewidths=.7, zorder=3, label=str(name))
         _record_points(figure, artist, rows)
         # Label text may move; the scientific point coordinates never do.
         if len(rows) <= 10 and len(names) <= 4:
@@ -304,7 +362,8 @@ def wright_figure(result):
                 label_limits.append(text_y)
                 label = str(row.get("Level", ""))
                 right.annotate(label if len(label) < 19 else label[:16] + "…", (index, value),
-                               xytext=(index + .13, text_y), fontsize=8, color="#334155",
+                               xytext=(index + .13, text_y), fontsize=8, color="#202020", va="center",
+                               bbox=dict(facecolor="white", edgecolor="none", pad=.6),
                                arrowprops=dict(arrowstyle="-", color="#94a3b8", lw=.5))
     right.set_xticks(range(len(names)), [str(name) for name in names])
     right.set_xlim(-.4, max(.6, len(names) - .15))
@@ -314,7 +373,7 @@ def wright_figure(result):
     for axes in (left, right):
         axes.axhline(0, color="#8593a4", linewidth=.8, linestyle="--", zorder=1)
     figure.suptitle("Wright map", fontsize=13, fontweight="bold", color="#17344b")
-    figure.supxlabel(textwrap.fill(map_caution(result) + _extreme_note(result), 120), fontsize=8, color="#526274")
+    diagnostic_note(figure, result, extreme=True, compare_locations=True, width=120, color="#526274")
     return style_figure(figure)
 
 
@@ -338,7 +397,7 @@ def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_r
         if rows.empty:
             continue
         artist = axes.scatter(rows[statistic], rows["Estimate"], s=62,
-                              color=COLORS[index % len(COLORS)], alpha=.88,
+                              color=COLORS[index % len(COLORS)], marker=MARKERS[index % len(MARKERS)], alpha=.88,
                               edgecolors="white", linewidths=.7, zorder=3, label=str(name))
         _record_points(figure, artist, rows)
         if len(frame) <= 12:
@@ -373,7 +432,8 @@ def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_r
     title = "Pathway map" + (f" · {facet}" if facet else "")
     figure.suptitle(title, fontsize=13, fontweight="bold", color="#17344b")
     note = (fit_convention_note(diagnostics) + guard_detail).strip() + "\n" if (is_zstd or guard_detail) else ""
-    figure.supxlabel(note + textwrap.fill(map_caution(result) + _extreme_note(result), 120), fontsize=8, color="#526274")
+    diagnostic_note(figure, result, note, guard_detail, extreme=True, compare_locations=True,
+                    width=120, color="#526274")
     return style_figure(figure)
 
 
@@ -394,11 +454,12 @@ def category_probability_figure(result, steps, *, title="Rating scale · categor
     figure = Figure(figsize=figsize, layout="constrained")
     axes = figure.subplots()
     for index, values in enumerate(probabilities.T):
-        axes.plot(eta, values, label=str(index + result["prep"]["rating_min"]))
+        axes.plot(eta, values, label=str(index + result["prep"]["rating_min"]),
+                  linewidth=1.4, **curve_style(index))
     axes.set(xlabel="Net predictor (logits)", ylabel="Category probability", ylim=(0, 1))
     axes.legend(title="Score", ncols=min(6, probabilities.shape[1]))
     figure.suptitle(title)
-    figure.supxlabel(textwrap.fill(map_caution(result), 110), fontsize=8)
+    diagnostic_note(figure, result, width=110)
     return style_figure(figure)
 
 

@@ -48,7 +48,7 @@ def shared_scores(ratings, overlap):
 
 def compare_before_after(before, after):
     pd.testing.assert_frame_equal(before["input_data"], after["input_data"])
-    for old, new in zip(mfrmpy.tables(before, "rater_dff"), mfrmpy.tables(after, "rater_dff"), strict=True):
+    for old, new in zip(before.tables("rater_dff"), after.tables("rater_dff"), strict=True):
         assert (old[0], old[2]) == (new[0], new[2])
         pd.testing.assert_frame_equal(old[1], new[1])
 
@@ -69,14 +69,14 @@ def run(directory, read, exports):
         if not read:
             audit = mfrmpy.check_rater_contrast(raw, **AUDIT, planned_assignments=planned)
             assert audit["status"] == expected
-            analysis = mfrmpy.with_rater_dff(fit_example(raw), **DFF, planned_assignments=planned)
-            mfrmpy.save_project(path, analysis)
+            analysis = fit_example(raw).with_rater_dff(**DFF, planned_assignments=planned)
+            analysis.save(path)
         restored = mfrmpy.load_project(path)
         if not read:
             compare_before_after(analysis, restored)
         original = restored["input_data"][list(raw.columns)]
         pd.testing.assert_frame_equal(raw, original)
-        tables = {title: frame for title, frame, _ in mfrmpy.tables(restored, "rater_dff")}
+        tables = {title: frame for title, frame, _ in restored.tables("rater_dff")}
         result = tables[SUMMARY].iloc[0]
         assert result.AssignmentSupport == expected
         assert tables[SHARED].SharedWorks.tolist() == overlaps
@@ -99,11 +99,11 @@ def run(directory, read, exports):
         if exports is not None:
             out = exports / name
             out.mkdir(parents=True, exist_ok=True)
-            mfrmpy.export_csv(restored, out / "tables")
-            mfrmpy.plot(restored, kind="rater_dff").savefig(out / "dff.png", dpi=140)
-            (out / "report.html").write_text(mfrmpy.report_html(restored), encoding="utf-8")
-            mfrmpy.export_out(restored, out / "report.out", kind="rater_dff")
-            mfrmpy.export_bundle(restored, out / "report.zip", kind="rater_dff", plots=["rater_dff"])
+            restored.export(out / "tables", format="csv")
+            restored.plot(kind="rater_dff").savefig(out / "dff.png", dpi=140)
+            (out / "report.html").write_text(restored.report("html"), encoding="utf-8")
+            restored.export(out / "report.out", format="out", kind="rater_dff")
+            restored.export(out / "report.zip", format="zip", kind="rater_dff", plots=["rater_dff"])
             scores.to_csv(out / "shared-scores.csv", index=False)
 
     print(f"mfrmr CML, saved result on the same 480 ratings: {cml.estimate:.6f} "

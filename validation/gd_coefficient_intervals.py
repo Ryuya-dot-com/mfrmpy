@@ -41,7 +41,7 @@ def wilson(success, total):
 def simulation(shape, repetitions, seed):
     data = ratings(shape)
     facets = list(data.columns[1:-1])
-    result = mfrmpy.analyze(data, workflow="gd", gd_settings=dict(
+    result = mfrmpy.fit(data, workflow="gd", gd_settings=dict(
         object_facet="Person", random_facets=facets, n_max_per_facet=1))["gd_analysis"]["result"]
     vc, design = result["variance_components"].copy(), result["design"]
     terms, _ = gd_intervals.component_system(vc, design)
@@ -98,10 +98,10 @@ def main():
         for name,shape in (("one",(12,6)),("two",(12,6,5))):
             data=ratings(shape)
             data.to_csv(output/f"gd_interval_{name}.csv",index=False)
-            a=mfrmpy.analyze(data,workflow="gd",gd_settings=dict(object_facet="Person",
+            a=mfrmpy.fit(data,workflow="gd",gd_settings=dict(object_facet="Person",
                 random_facets=list(data.columns[1:-1]),coefficient_intervals=dict(method="normal_delta",assumption="normal")))
             python_results[name]=a["gd_analysis"]["result"]
-            mfrmpy.save_project(output/f"gd_interval_{name}.mfrm",a)
+            a.save(output/f"gd_interval_{name}.mfrm")
         subprocess.run(["Rscript","validation/gd_coefficient_intervals.R",args.r_library,str(output)],check=True)
         for r in json.loads((output/"gd_interval_mfrmr.json").read_text()):
             p=python_results[r["name"]]

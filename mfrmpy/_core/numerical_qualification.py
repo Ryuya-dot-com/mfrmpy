@@ -9,10 +9,47 @@ coverage certificate. Displaying a saved result never runs it implicitly.
 """
 import numpy as np
 
-from . import engine, mml_estimated_sd_review as estimated_review, mml_fixed_sd_review as review, structural_intervals
+from . import engine, mml_estimated_sd_review as estimated_review, mml_fixed_sd_review as review, mml_joint, structural_intervals
 
 
 REASON = "stat.mml.general_numerical_review_unavailable"
+
+
+def fit_auto(data, settings, progress):
+    """Refit only for sensitivity to the rule, within the reviewed GH range."""
+    attempts = []
+    q = settings["quad_points"]
+    while True:
+        progress("estimating")
+        result = engine.mfrm_estimate(data=data, **dict(settings, quad_points=q))
+        progress("numerical_review")
+        record = compute(result, retain_fixed=True)
+        checks = {row["check"]: row for row in record["checks"]}
+        failed = {key for key, row in checks.items() if not row["passed"]}
+        fine = 2*q-1
+        sensitivity = {"quadrature_score_shift", "full_covariance_change", "posterior_mean_change",
+                       "posterior_sd_change", f"GH{fine}:scaled_gradient", f"GH{fine}:population_sd_stationarity"}
+        if settings.get("adaptive_quadrature") and "quadrature_score_shift" in failed:
+            # The derivative of the moving rule can differ from the integrated score.
+            sensitivity.update({f"GH{q}:scaled_gradient", f"GH{q}:population_sd_stationarity"})
+        refine = bool(failed) and failed <= sensitivity
+        retry = refine and fine <= mml_joint.MAX_REVIEW_ORDER
+        attempts.append(dict(
+            Rule="adaptive" if settings.get("adaptive_quadrature") else "fixed",
+            Points=q, ComparisonPoints=fine if record.get("points") else None,
+            Passed=record["passed"], Action="refit" if retry else ("accepted" if record["passed"] else "stopped"),
+            ScoreShift=checks.get("quadrature_score_shift", {}).get("value"),
+            CovarianceChange=checks.get("full_covariance_change", {}).get("value"),
+            PosteriorMeanChange=checks.get("posterior_mean_change", {}).get("value"),
+            PosteriorSDChange=checks.get("posterior_sd_change", {}).get("value"),
+            Reason=record["reason"] + ("; order_limit" if refine and not retry else "")))
+        if not retry:
+            record.pop("record_hash")
+            record["attempts"] = attempts
+            record["record_hash"] = engine.stable_json_fingerprint(record, 64)
+            result["numerical_review"] = record
+            return result
+        q = fine
 
 
 def _identity(result):
@@ -22,7 +59,7 @@ def _identity(result):
         params=result["params"], success=result["opt"].success), 64)
 
 
-def compute(result):
+def compute(result, *, retain_fixed=False):
     """Check the returned fit without changing its model or point estimates."""
     record = dict(version=1, identity=_identity(result), passed=False,
                   covariance=None, information=None, checks=[],
@@ -45,6 +82,13 @@ def compute(result):
                       information=rows[0]["information"] if passed else None,
                       points=[q, 2*q-1],
                       reason="; ".join(row["check"] for row in checks if not row["passed"]))
+        if retain_fixed and passed:
+            # Keep just the additional evidence for a later fixed-SD contrast.
+            # The primary information is already in the record above.
+            record["fixed_comparison"] = dict(
+                input_id=prepared["input_id"], boundary=evaluated["structural_boundary"],
+                raw_nll=rows[0]["raw_nll"], gradient=rows[0]["gradient"],
+                fine={k: rows[1][k] for k in ("points", "raw_nll", "gradient", "information")})
     except (ValueError, FloatingPointError, np.linalg.LinAlgError) as exc:
         record["reason"] = str(exc)
     record["record_hash"] = engine.stable_json_fingerprint(record, 64)

@@ -9,10 +9,26 @@ from mfrmpy._core.design_rank import RowSpace, incidence_design
 from mfrmpy._core import basic_analysis, engine
 
 
+def _finite(value, label):
+    if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating))
+            or not np.isfinite(value)):
+        raise ValueError(f"{label} must be a finite number")
+    return float(value)
+
+
+def interval_landmarks(low, high, threshold):
+    """Retain a signed reference even when interval membership cannot be evaluated."""
+    available = low is not None and high is not None
+    return dict(IncludesZero=(low <= 0 <= high) if available else None,
+                ImportantDifference=threshold,
+                IncludesImportantDifference=(low <= threshold <= high)
+                if available and threshold is not None else None)
+
+
 def _pair(values, levels, name):
     if not isinstance(values, (tuple, list)) or len(values) != 2:
         raise ValueError(f"{name} requires an ordered pair of two levels")
-    if any(not isinstance(x, str) or x.strip() not in levels for x in values):
+    if any(not isinstance(x, str) or (levels is not None and x.strip() not in levels) for x in values):
         raise ValueError(f"{name} must refer to two observed level labels")
     left, right = (x.strip() for x in values)
     if left == right:

@@ -9,14 +9,40 @@ qualification. Validation retains its separate sealed implementation.
 from fractions import Fraction
 from functools import lru_cache
 from math import lcm
+import operator
 
 import numpy as np
 from scipy.optimize import linprog, minimize
+from scipy.sparse import csr_matrix
 from scipy.special import roots_hermitenorm
 
 
+MAX_REVIEW_ORDER = 241
+_BLOCK_ELEMENTS = 1_000_000
+
+
+def review_orders(primary, comparison):
+    orders = {primary, 31, 61, 121} if comparison is None else {primary, comparison}
+    if any(isinstance(q, (bool, np.bool_)) or not 3 <= operator.index(q) <= 2*MAX_REVIEW_ORDER-1
+           for q in orders):
+        raise ValueError(f'Comparison GH order must be an integer in [3, {2*MAX_REVIEW_ORDER-1}]')
+    if max(orders) > max(121, 2*primary-1):
+        raise ValueError('Comparison order exceeds the prepared array budget')
+    return sorted(orders)
+
+
+def check_review_size(data, config, dimension):
+    """Bound the unblocked arrays, including the structural ray certificate."""
+    cells = len(data[config['facet_names']].drop_duplicates())
+    n, k = config['n_person'], config['n_cat']
+    q = max(121, 2*config['quad_points']-1)
+    if max(n*q, n*dimension, cells*k*q, dimension**2,
+           min(len(data), cells*k)*k*dimension) > 8_000_000:
+        raise ValueError('Information calculation exceeds the synchronous memory scope')
+
+
 class _NativeRows:
-    def __init__(self, data, config, *, allow_all_centered=False):
+    def __init__(self, data, config, *, allow_all_centered=False, first=None):
         origins = [*config["facet_names"], *(['Person'] if allow_all_centered else [])]
         if config["model"] not in {"RSM", "PCM"} or config["noncenter_facet"] not in origins:
             raise ValueError("Reference requires RSM/PCM with an explicit noncenter facet")
@@ -28,13 +54,17 @@ class _NativeRows:
                 or bool(spec["centered"]) != (facet != config["noncenter_facet"])):
                 raise ValueError("Reference requires simple sum-to-zero/unconstrained facets without anchors")
         self.person_labels = sorted(data["Person"].astype(str).unique())
-        self.person = np.array([self.person_labels.index(str(p)) for p in data["Person"]])
+        person_index = {p: i for i, p in enumerate(self.person_labels)}
+        self.person = np.array([person_index[str(p)] for p in data["Person"]])
         self.n = len(self.person_labels)
         self.k = np.arange(config["n_cat"], dtype=float)
         raw_score = np.asarray(data["Score"] - config["rating_min"], dtype=float)
         if self.n == 0 or len(self.k) < 2 or not np.isin(raw_score, self.k).all() or ("Weight" in data and not (data["Weight"] == 1).all()):
             raise ValueError("Reference requires nonempty, valid, unit-weight observed rows")
         self.y = raw_score.astype(int)
+        # Validate every rating above, but build the design once per facet cell.
+        if first is not None:
+            data = data.iloc[first]
         counts = {f: len(config["facet_levels"][f]) - int(f != config["noncenter_facet"])
                   for f in config["facet_names"]}
         step_count = 1 if config["model"] == "RSM" else len(config["facet_levels"][config["step_facet"]])
@@ -61,27 +91,34 @@ class _NativeRows:
 
 class GroupedMmlLikelihood:
     def __init__(self, data, config, *, allow_all_centered=False):
+        groups = data.groupby(config['facet_names'], sort=False, observed=True).ngroup()
+        if groups.isna().any():
+            raise ValueError('Missing facet levels in the grouped design')
+        _, rows, cell = np.unique(groups.to_numpy(), return_index=True, return_inverse=True)
         if config['model'] == 'GPCM':
             if config['slope_facet'] != config['step_facet']:
                 raise ValueError('Native bounded GPCM requires a common step/slope facet')
-            reference = _NativeRows(data, dict(config, model='PCM'))
+            reference = _NativeRows(data, dict(config, model='PCM'), first=rows)
             linear_d = reference.d
             levels = list(config['facet_levels'][config['slope_facet']])
-            index = np.array([levels.index(str(v)) for v in data[config['slope_facet']]])
+            index = np.array([levels.index(str(v)) for v in data[config['slope_facet']].iloc[rows]])
             basis = np.r_[np.eye(len(levels)-1), -np.ones((1, len(levels)-1))]
             slope_design = basis[index]
         else:
-            reference = _NativeRows(data, config, allow_all_centered=allow_all_centered)
+            reference = _NativeRows(data, config, allow_all_centered=allow_all_centered, first=rows)
             linear_d = reference.d
-            slope_design = np.empty((len(data), 0))
-        features = np.c_[reference.design.reshape(len(data), -1), slope_design]
+            slope_design = np.empty((len(rows), 0))
+        features = np.c_[reference.design.reshape(len(rows), -1), slope_design]
         _, first, group = np.unique(features, axis=0, return_index=True, return_inverse=True)
         self.design = reference.design[first].copy()
         self.slope_design = slope_design[first].copy()
-        self.counts = np.zeros((reference.n, len(first), len(reference.k)))
-        np.add.at(self.counts, (reference.person, group, reference.y), 1.)
-        # Retain the original row likelihood: add no multinomial coefficients.
-        self.cell_totals = self.counts.sum(axis=-1)
+        # CSR coalesces repeated ratings, without adding multinomial coefficients.
+        group = group.reshape(-1)[cell.reshape(-1)]
+        k = len(reference.k)
+        ones = np.ones(len(data))
+        self.counts = csr_matrix((ones, (reference.person, group*k+reference.y)),
+                                 shape=(reference.n, len(first)*k))
+        self.cell_totals = csr_matrix((ones, (reference.person, group)), shape=(reference.n, len(first)))
         self.k, self.person_labels = reference.k, reference.person_labels
         self.linear_d, self.slope_d = linear_d, self.slope_design.shape[1]
         self.dimension = linear_d+self.slope_d+1
@@ -102,7 +139,7 @@ class GroupedMmlLikelihood:
         integer entries; rational reconstruction supplies an EXACT integer
         witness, checked against every distinct inequality before certifying.
         """
-        present = self.counts.sum(axis=0) > 0
+        present = np.asarray(self.counts.sum(axis=0)).reshape(-1, len(self.k)) > 0
         cell, observed = np.nonzero(present)
         contrast = self.design[cell, observed, None, :]-self.design[cell]
         contrast = np.unique(contrast.reshape(-1, self.linear_d), axis=0)
@@ -166,8 +203,7 @@ class GroupedMmlLikelihood:
         normalizer = exponential.sum(axis=-1, keepdims=True)
         log_probability = shifted-np.log(normalizer)
         probability = exponential/normalizer
-        counts_flat = self.counts.reshape(len(self.counts), -1)
-        log_likelihood = counts_flat @ log_probability.reshape(len(nodes), -1).T
+        log_likelihood = self.counts @ log_probability.reshape(len(nodes), -1).T
         log_weight = np.full_like(weights, -np.inf)
         np.log(weights, out=log_weight, where=weights > 0)
         log_joint = log_likelihood+log_weight
@@ -180,7 +216,7 @@ class GroupedMmlLikelihood:
         # Exchange finite sums for the gradient: posterior-weighted category
         # counts suffice. Person/node score arrays are needed only for Louis'
         # information below, not for every optimizer value/gradient call.
-        weighted_count = (posterior.T @ counts_flat).reshape(len(nodes), *self.counts.shape[1:])
+        weighted_count = (self.counts.T @ posterior).T.reshape(logits.shape)
         total = weighted_count.sum(axis=-1)
         residual = total[:, :, None]*probability-weighted_count
         gradient = np.empty(self.dimension)
@@ -194,34 +230,66 @@ class GroupedMmlLikelihood:
             variance = np.sum(posterior*(theta[None, :]-mean_theta[:, None])**2, axis=1)
             result.update(eap=mean_theta, sd=np.sqrt(variance))
         if information:
-            derivative = np.zeros((*logits.shape, self.dimension))
-            derivative[..., :self.linear_d] = a[None, :, None, None]*self.design
-            derivative[..., self.linear_d:-1] = logits[..., None]*self.slope_design[None, :, None, :]
-            derivative[..., -1] = theta[:, None, None]*a[None, :, None]*self.k
-            mean_derivative = np.einsum('qik,qikd->qid', probability, derivative, optimize=True)
-            score = np.einsum('ni,qid->nqd', self.cell_totals, mean_derivative, optimize=True)
-            score -= np.einsum('nik,qikd->nqd', self.counts, derivative, optimize=True)
-            mean_score = np.einsum('nq,nqd->nd', posterior, score, optimize=True)
-            centered = derivative-mean_derivative[:, :, None, :]
-            hessian = np.einsum('qi,qik,qikd,qike->de', total, probability, centered, centered, optimize=True)
-            if self.slope_d:
-                cross = np.einsum('qik,qikd,ie->de', residual, derivative[..., :self.linear_d], self.slope_design, optimize=True)
-                hessian[:self.linear_d, self.linear_d:-1] += cross
-                hessian[self.linear_d:-1, :self.linear_d] += cross.T
-                hessian[self.linear_d:-1, self.linear_d:-1] += np.einsum(
-                    'qik,qik,id,ie->de', residual, logits, self.slope_design, self.slope_design, optimize=True)
-                sigma_cross = np.einsum('qik,qik,id->d', residual, derivative[..., -1], self.slope_design, optimize=True)
-                hessian[self.linear_d:-1, -1] += sigma_cross
-                hessian[-1, self.linear_d:-1] += sigma_cross
-            hessian[-1, -1] += np.sum(residual*derivative[..., -1])
-            centered_score = score-mean_score[:, None, :]
-            hessian -= np.einsum('nq,nqd,nqe->de', posterior, centered_score, centered_score, optimize=True)
-            result['information'] = hessian
+            result['information'] = self._information(
+                a, theta, logits, probability, total, residual, posterior)
         if not positive.all():
             full_posterior = np.zeros((len(posterior), len(positive)))
             full_posterior[:, positive] = posterior
             result['posterior'] = full_posterior
         return result
+
+    def _information(self, a, theta, logits, probability, total, residual, posterior):
+        """Accumulate Louis information without a full node-by-parameter tensor."""
+        n, d = len(posterior), self.dimension
+        width = max(1, _BLOCK_ELEMENTS // (max(n, self.counts.shape[1])*d))
+        hessian = np.zeros((d, d))
+        mean = np.zeros((n, d))
+        weight = np.zeros(n)
+
+        def grouped_sum(counts, values):
+            columns = values.reshape(len(values), -1, d).transpose(1, 0, 2)
+            return (counts @ columns.reshape(counts.shape[1], -1)).reshape(n, len(values), d)
+
+        for start in range(0, len(theta), width):
+            sl = slice(start, start+width)
+            block_logits, block_theta = logits[sl], theta[sl]
+            block_probability, block_residual = probability[sl], residual[sl]
+            derivative = np.zeros((*block_logits.shape, self.dimension))
+            derivative[..., :self.linear_d] = a[None, :, None, None]*self.design
+            derivative[..., self.linear_d:-1] = block_logits[..., None]*self.slope_design[None, :, None, :]
+            derivative[..., -1] = block_theta[:, None, None]*a[None, :, None]*self.k
+            mean_derivative = np.einsum('qik,qikd->qid', block_probability, derivative, optimize=True)
+            score = grouped_sum(self.cell_totals, mean_derivative) - grouped_sum(self.counts, derivative)
+            centered = (derivative-mean_derivative[:, :, None, :]).reshape(-1, d)
+            mass = (total[sl, :, None]*block_probability).reshape(-1, 1)
+            hessian += centered.T @ (mass*centered)
+            if self.slope_d:
+                cross = np.einsum('qik,qikd,ie->de', block_residual, derivative[..., :self.linear_d], self.slope_design, optimize=True)
+                hessian[:self.linear_d, self.linear_d:-1] += cross
+                hessian[self.linear_d:-1, :self.linear_d] += cross.T
+                hessian[self.linear_d:-1, self.linear_d:-1] += np.einsum(
+                    'qik,qik,id,ie->de', block_residual, block_logits, self.slope_design, self.slope_design, optimize=True)
+                sigma_cross = np.einsum('qik,qik,id->d', block_residual, derivative[..., -1], self.slope_design, optimize=True)
+                hessian[self.linear_d:-1, -1] += sigma_cross
+                hessian[-1, self.linear_d:-1] += sigma_cross
+            hessian[-1, -1] += np.sum(block_residual*derivative[..., -1])
+
+            # Pool within- and between-block posterior covariance per person.
+            # A block may have exactly zero mass for some response patterns.
+            w = posterior[:, sl]
+            block_weight = w.sum(axis=1)
+            new_weight = weight + block_weight
+            block_mean = np.einsum('nq,nqd->nd', w, score)
+            np.divide(block_mean, block_weight[:, None], out=block_mean, where=block_weight[:, None] > 0)
+            delta = block_mean-mean
+            ratio = np.divide(block_weight, new_weight, out=np.zeros(n), where=new_weight > 0)
+            mean += ratio[:, None]*delta
+            hessian -= delta.T @ ((weight*ratio)[:, None]*delta)
+            weight = new_weight
+            score -= block_mean[:, None, :]
+            flat = score.reshape(-1, d)
+            hessian -= flat.T @ (w.reshape(-1, 1)*flat)
+        return hessian
 
 
 OPTIONS = (dict(maxiter=500, ftol=1e-12), dict(maxiter=500, ftol=1e-14))

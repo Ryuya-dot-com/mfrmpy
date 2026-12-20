@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from mfrmpy._core import engine, output_qualification, project, reporting_facts
+from mfrmpy._core import engine, jmle_boundary, output_qualification, project, reporting_facts
 from mfrmpy._core._resources import metric_note
 
 
@@ -25,9 +25,9 @@ def qualification_snapshot(result):
     state = output_qualification.run_qualification_state(result)
     return {
         "schema": output_qualification.OUTPUT_QUALIFICATION_SCHEMA_VERSION,
-        "optimizer_terminated": output_qualification.optimizer_termination_established(result),
-        "calibration_hold_reason": output_qualification.calibration_inference_hold_reason(result),
-        "calibration_hold_message": output_qualification.calibration_inference_hold_message(result),
+        "optimizer_terminated": state["converged"],
+        "calibration_hold_reason": state["formal_hold_reason"],
+        "calibration_hold_message": state["formal_hold_message"],
         "screening_block_reason": state["screening_block_reason"],
         "identifiability_state": state["identifiability_state"],
         "run_state": state["state"],
@@ -234,6 +234,19 @@ def normalize_dummy_facets(facets, *, facet_cols: list[str]) -> list[str]:
     return [facet for facet in facet_cols if facet in seen]
 
 
+def standard_outputs(settings):
+    outputs = ("measures", "agreement", "scorefile")
+    return outputs + ("pca",) if settings.get("compute_pca") else outputs
+
+
+def _output_names(outputs):
+    names = [outputs] if isinstance(outputs, str) else list(outputs)
+    for name in names:
+        if not isinstance(name, str) or name not in {"measures", "agreement", "scorefile", "pca"}:
+            raise ValueError(f"Unknown output {name!r}. Use 'measures', 'agreement', 'scorefile' or 'pca'.")
+    return names
+
+
 def _finish_analysis(result, data, settings, progress, *, outputs=None):
     compute_pca = bool(settings.get("compute_pca", False))
     umean = float(settings.get("umean", 0.0))
@@ -250,7 +263,7 @@ def _finish_analysis(result, data, settings, progress, *, outputs=None):
         "kind": ("basic-rsm-jmle-v1"
                  if settings["model"] == "RSM" and settings["method"] == "JMLE"
                  and not has_anchors and not compute_pca and not has_rescaling and not has_scale_override
-                 and not has_interactions and not has_dummy_facets
+                 and not has_interactions and not has_dummy_facets and "facets_xtreme" not in settings
                  else "mfrm-analysis-v2"),
         "analysis_id": engine.build_result_analysis_identity(result).analysis_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -267,7 +280,7 @@ def _finish_analysis(result, data, settings, progress, *, outputs=None):
         analysis["computed_outputs"] = []
         analysis["scope"]["pca"] = False
     analysis["content_fingerprint"] = project.content_fingerprint(analysis)
-    requested = outputs if outputs is not None else ["measures", "agreement", "scorefile", *(["pca"] if compute_pca else [])]
+    requested = outputs if outputs is not None else standard_outputs(settings)
     return complete_analysis(analysis, outputs=requested, progress=progress)
 
 
@@ -281,10 +294,7 @@ def complete_analysis(analysis, *, outputs=("measures", "agreement", "scorefile"
     project.require_reportable_input(analysis)
     if "result" not in analysis:
         raise ValueError("Diagnostics require an MFRM fit")
-    outputs = [outputs] if isinstance(outputs, str) else list(outputs)
-    allowed = {"measures", "agreement", "scorefile", "pca"}
-    if any(not isinstance(name, str) or name not in allowed for name in outputs):
-        raise ValueError("outputs must select measures, agreement, scorefile or pca")
+    outputs = _output_names(outputs)
     done = set(analysis.get("computed_outputs", ()))
     if "computed_outputs" not in analysis and "diagnostics" in analysis:
         done = {"measures", "agreement", "scorefile"}
@@ -359,8 +369,9 @@ def require_fixed_population(sd, *, estimate_sd, estimate_mean):
         raise ValueError("Joint interactions require a fixed N(0,1) population")
 
 
+@jmle_boundary.reuse_calibration_rank
 def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, rating_max,
-                       maxit=400, reltol=1e-6, model="RSM", method="JMLE", step_facet=None,
+                       maxit=400, reltol=1e-6, model="RSM", method="JMLE", step_facet=None, facets_xtreme=None,
                        quad_points=None, population_prior_sd=1.0, keep_original=True,
                        estimate_population_sd=False, mml_engine=None, population_mean="auto",
                        population_sd="fixed", mml_engine_defaulted=None, quad_points_defaulted=None,
@@ -369,7 +380,7 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
                        facet_interactions=None, dummy_facets=None,
                        compute_pca=False, umean=0.0, uscale=1.0, progress=None, outputs=None,
                        _joint_requested=False):
-    """Fit once and retain qualified tables. Failure/unknown termination stays so.
+    """Fit and retain qualified tables. Failure/unknown termination stays so.
 
     Progress identifies phases, not a fabricated percentage. A desktop worker
     owns cancellation; the estimator is never run in the Tk event loop.
@@ -384,6 +395,8 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
     """
     if not isinstance(data, pd.DataFrame) or data.empty:
         raise ValueError("A nonempty long-form ratings table is required")
+    if outputs is not None:
+        outputs = _output_names(outputs)
     facet_cols = list(facet_cols)
     columns = [person_col, *facet_cols, score_col]
     if not facet_cols or len(set(columns)) != len(columns) or not data.columns.is_unique:
@@ -396,8 +409,10 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
     if not _is_int(maxit) or int(maxit) < 1 or isinstance(reltol, (bool, np.bool_)) or not np.isfinite(reltol) or float(reltol) <= 0:
         raise ValueError("Invalid iteration limit or stopping tolerance")
     maxit, reltol = int(maxit), float(reltol)
-    if model not in {"RSM", "PCM"} or method not in {"JMLE", "MML"}:
-        raise ValueError("Desktop analysis supports RSM/PCM with JMLE or MML")
+    if model not in {"RSM", "PCM"}:
+        raise ValueError(f"Unknown model {model!r}. Use 'RSM' or 'PCM'.")
+    if method not in {"JMLE", "MML"}:
+        raise ValueError(f"Unknown method {method!r}. Use 'JMLE', 'MML' or 'FACETS'.")
     if not isinstance(keep_original, (bool, np.bool_)) or not bool(keep_original):
         raise ValueError("Requests retain original scores")
     if not isinstance(estimate_population_sd, (bool, np.bool_)) or bool(estimate_population_sd):
@@ -421,6 +436,8 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
     if isinstance(population_prior_sd, (bool, np.bool_)) or not np.isfinite(population_prior_sd) or float(population_prior_sd) <= 0:
         raise ValueError("MML requires at least three quadrature points and a positive finite fixed SD")
     quad_defaulted = False
+    adaptive = isinstance(quad_points, str) and quad_points == "adaptive"
+    auto = adaptive or (isinstance(quad_points, str) and quad_points == "auto")
     if method == "JMLE":
         if (quad_points is not None and (not _is_int(quad_points) or int(quad_points) != 15)) or float(population_prior_sd) != 1.0:
             raise ValueError("Population SD and quadrature settings apply only to MML")
@@ -432,10 +449,10 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
         # beyond the retained review limits (ROADMAP 0.3.0整備4). An explicit
         # quad_points is always honored, whatever the SD mode.
         quad_defaulted = not quad_specified and population_sd == "estimate"
-        resolved_qp = (61 if quad_defaulted else 31) if quad_points is None else quad_points
+        resolved_qp = (61 if population_sd == "estimate" else 31) if quad_points is None or auto else quad_points
         if not _is_int(resolved_qp) or int(resolved_qp) < 3:
             raise ValueError("MML requires at least three quadrature points and a positive finite fixed SD")
-        quad_points = int(resolved_qp)
+        quad_points = 15 if adaptive else int(resolved_qp)
     norm_noncenter, norm_positive = normalize_scale_orientation(
         noncenter_facet=noncenter_facet,
         positive_facets=positive_facets,
@@ -494,6 +511,11 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
     if method == "MML":
         if mean_mode == "auto":
             mean_mode = "estimate" if anchored_facets else "fixed_zero"
+        if auto and (mean_mode != "fixed_zero" or norm_anchors or norm_groups or norm_dummy
+                     or norm_interactions or _joint_requested):
+            raise ValueError("Automatic quadrature requires ordinary unanchored MML with fixed zero mean")
+        if adaptive and mml_engine not in (None, "Direct"):
+            raise ValueError("Adaptive quadrature requires mml_engine='Direct'")
         if _joint_requested:
             require_fixed_population(population_prior_sd, estimate_sd=population_sd == "estimate",
                                      estimate_mean=mean_mode == "estimate")
@@ -505,7 +527,9 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
             if mml_engine == "EM":
                 raise ValueError("An estimated population mean requires mml_engine='Direct' or 'Hybrid'")
         if not engine_specified:
-            if population_sd == "estimate":
+            if auto:
+                mml_engine = "Direct"
+            elif population_sd == "estimate":
                 # The EM stopping rule does not reach the retained review's
                 # stationarity limits on the log-SD coordinate; Hybrid's
                 # Direct polish does (ROADMAP 0.3.0整備4). An explicit
@@ -526,6 +550,8 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
         settings.update(quad_points=quad_points, population_prior_sd=float(population_prior_sd),
                         estimate_population_sd=(population_sd == "estimate"), population_sd=population_sd,
                         mml_engine=mml_engine, population_mean=mean_mode)
+        if adaptive:
+            settings["adaptive_quadrature"] = True
         if engine_defaulted:
             settings["mml_engine_defaulted"] = True
         if quad_defaulted:
@@ -557,6 +583,10 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
         settings["umean"] = f_umean
         settings["uscale"] = f_uscale
 
+    if facets_xtreme is not None:
+        from . import facets_scoring
+        facets_xtreme = facets_scoring.validate(settings, facets_xtreme)
+
     estimate_kwargs = {
         k: v for k, v in settings.items()
         if k not in {"anchors", "group_anchors", "compute_pca", "umean", "uscale", "population_mean", "population_sd", "design", "design_terms", "mml_engine_defaulted", "quad_points_defaulted"}
@@ -569,8 +599,18 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
         estimate_kwargs["group_anchor_df"] = pd.DataFrame(norm_groups)
 
     progress = progress or (lambda phase: None)
-    progress("estimating")
-    result = engine.mfrm_estimate(data=data, **estimate_kwargs)
+    if auto:
+        from . import numerical_qualification
+        result = numerical_qualification.fit_auto(data, estimate_kwargs, progress)
+        settings["quad_points"] = result["config"]["quad_points"]
+    else:
+        progress("estimating")
+        result = engine.mfrm_estimate(data=data, **estimate_kwargs)
+    if method == "JMLE":
+        result["identifiability"]["calibration_rank"] = jmle_boundary.retained_calibration_rank(result)
+    if facets_xtreme is not None:
+        settings["facets_xtreme"] = result["config"]["facets_xtreme"] = facets_xtreme
+        result["facets_scores"] = facets_scoring.score(result, qualification_snapshot(result))
     return _finish_analysis(result, data, settings, progress, outputs=outputs)
 
 
@@ -584,6 +624,17 @@ def current_tables(analysis, *, extended: bool = False, include=None, _validated
     facts = (reporting_facts.observed_report_tables(result)
              if any(include(t) for t in ("Analysis Design and Retained Ratings", "Observed Category Use")) else [])
     tables = [(title, table, note) for title, table, note in facts if include(title)]
+    if "facets_scores" in result:
+        from . import facets_scoring
+        if include(facets_scoring.TITLE):
+            tables.append(facets_scoring.table(result, qualification_snapshot(result)))
+    if include("MML Quadrature Review") and result.get("numerical_review", {}).get("attempts"):
+        from . import numerical_qualification
+        record = numerical_qualification.valid_record(result)
+        if record:
+            tables.append(("MML Quadrature Review", pd.DataFrame(record["attempts"]),
+                           "Automatic fitting retained the last row. Each comparison uses the same fitted "
+                           "parameters. Numerical stability does not establish identification or interval coverage."))
     if not include("Measures and Fit") or "measures" not in analysis.get("diagnostics", {}):
         return tables
     if "computed_outputs" in analysis and "measures" not in analysis["computed_outputs"]:
@@ -625,13 +676,16 @@ def basic_figure(analysis, kind, *, facet=None, statistic="Infit"):
 def figure_bytes(analysis, kind, *, facet=None, statistic="Infit", format="svg", figure=None):
     """Export the displayed coordinates, without estimation or diagnostics."""
     from matplotlib import rc_context
-    if format not in {"png", "svg"}:
-        raise ValueError("Choose PNG or SVG")
+    if format not in {"png", "svg", "pdf"}:
+        raise ValueError("Choose PNG, SVG or PDF")
     figure = figure if figure is not None else basic_figure(analysis, kind, facet=facet, statistic=statistic)
     output = io.BytesIO()
-    with rc_context({"svg.hashsalt": analysis["analysis_id"] + kind}):
-        figure.savefig(output, format=format, dpi=300,
-                       metadata={"Date": None} if format == "svg" else None)
+    from .figure_presentation import caption_text
+    caption = caption_text(getattr(figure, "_mfrm_caption", {}), analysis["analysis_id"])
+    metadata = {"svg": {"Date": None, "Description": caption},
+                "pdf": {"CreationDate": None, "Subject": caption}}
+    with rc_context({"svg.hashsalt": analysis["analysis_id"] + kind, "pdf.fonttype": 42}):
+        figure.savefig(output, format=format, dpi=300, metadata=metadata.get(format))
     content = output.getvalue()
     if format == "svg":
         # Fixed ids such as axes_1 also collide when three inline SVGs share a page.

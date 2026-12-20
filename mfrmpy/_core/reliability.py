@@ -145,7 +145,9 @@ def calculate_reliability_series(
     run_state = output_qualification.run_qualification_state(result)
     block_reason = str(run_state["screening_block_reason"])
     ident_state = str(run_state["identifiability_state"])
-    method = str((result.get("config") or {}).get("method", "")).upper() if isinstance(result.get("config"), dict) else ""
+    config = result.get("config") if isinstance(result.get("config"), dict) else {}
+    method = str(config.get("method", "")).upper()
+    mml_reason = "stat.mml_estimated_sd" if config.get("estimate_population_sd") else "stat.mml_fixed_sd"
 
     saved_lookup: dict[str, pd.Series] = {}
     if isinstance(saved_reliability, pd.DataFrame) and not saved_reliability.empty and "Facet" in saved_reliability.columns:
@@ -341,9 +343,9 @@ def calculate_reliability_series(
                         strata_val = float((4.0 * sep_val + 1.0) / 3.0)
                         status, use_label = "diagnostic", "screening_only"
                         if eap:
-                            reason = "stat.mml_fixed_sd.eap_empirical_reliability_screening_only"
+                            reason = f"{mml_reason}.eap_empirical_reliability_screening_only"
                         elif method == "MML":
-                            reason = "stat.mml_fixed_sd.se_reliability_screening_only"
+                            reason = f"{mml_reason}.se_reliability_screening_only"
                         elif method == "JMLE" and ident_state == "audit_size_limit":
                             reason = output_qualification.JMLE_AUDIT_SIZE_LIMIT_HOLD_REASON
                         else:

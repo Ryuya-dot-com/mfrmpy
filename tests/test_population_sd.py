@@ -44,11 +44,55 @@ BASE = dict(person_col="Person", facet_cols=["Rater", "Task"], score_col="Score"
 _CACHE = {}
 
 
+@pytest.mark.parametrize("population_sd, reason", [
+    ("fixed", "stat.mml_fixed_sd"),
+    ("estimate", "stat.mml_estimated_sd"),
+])
+def test_eap_and_reliability_report_the_fitted_sd_mode(population_sd, reason, tmp_path):
+    data = gen_rsm(np.random.default_rng(445), n_person=30, theta_sd=.7)
+    fit = mfrmpy.fit(data, outputs="measures", person="Person", facets=["Rater", "Task"],
+                     score="Score", rating_min=0, rating_max=3, method="MML",
+                     population_sd=population_sd, quad_points=121, maxit=400, reltol=1e-11)
+    path = tmp_path / "scores.mfrm"
+    fit.save(path)
+    for result in (fit, mfrmpy.load_project(path)):
+        measures = result.tables("measures")[0][1]
+        people = measures.loc[measures.Facet.eq("Person")]
+        assert len(people) == 30 and people.Basis.eq("Posterior SD").all()
+        assert people.StatusReason.eq(reason + ".eap_posterior_sd_screening_only").all()
+        assert people.SEUse.eq("screening_only").all() and not people.SupportsFormalInference.any()
+        series = result.tables("reliability")[0][1]
+        screened = series.loc[series.Use.eq("screening_only")]
+        assert set(screened.Facet) == {"Person", "Rater", "Task"}
+        assert not screened.SupportsFormalInference.any()
+        for is_person, rows in screened.groupby(screened.Facet.eq("Person")):
+            suffix = ".eap_empirical_reliability_screening_only" if is_person else ".se_reliability_screening_only"
+            assert rows.StatusReason.eq(reason + suffix).all()
+
+
+def test_em_inner_iteration_limit_and_failed_update(monkeypatch):
+    from scipy.optimize import OptimizeResult
+
+    data = gen_rsm(np.random.default_rng(445), n_person=12)
+    observed = []
+    def stalled(fun, x, *, options, **kwargs):
+        observed.append(options["maxiter"])
+        return OptimizeResult(x=x, nfev=1, nit=1, status=1, success=False, message="iteration limit")
+
+    monkeypatch.setattr(engine, "minimize", stalled)
+    for limit in (125, 5):
+        result = mfrmpy.fit(data, **(BASE | dict(mml_engine="EM", maxit=limit)))["result"]
+        opt = result["opt"]
+        assert not opt["success"] and opt["m_step_failure"]["iteration"] == 1
+        assert opt["em_m_step_options"]["maxiter"] == observed[-1]
+    assert observed == [125, 50]
+
+
 def fit(sd, seed, **overrides):
     key = (sd, seed, repr(sorted(overrides.items(), key=repr)))
     if key not in _CACHE:
         df = gen_rsm(np.random.default_rng(seed), theta_sd=sd)
-        _CACHE[key] = mfrmpy.analyze(df, **{**BASE, **overrides})
+        _CACHE[key] = mfrmpy.fit(df, outputs="standard", **{**BASE, **overrides})
     return _CACHE[key]
 
 
@@ -150,7 +194,7 @@ def _own_profile(df, sigmas):
 
 def test_bruteforce_sigma_profile_agrees():
     df = gen_rsm(np.random.default_rng(999), n_person=80, theta_sd=1.5)
-    analysis = mfrmpy.analyze(df, **{**BASE, "quad_points": 61},
+    analysis = mfrmpy.fit(df, outputs="standard", **{**BASE, "quad_points": 61},
                               population_sd="estimate", mml_engine="Direct")
     sigma_hat = estimated_sd(analysis)
     grid = np.array([1.1, 1.25, 1.4, 1.5, 1.6, 1.75])
@@ -197,7 +241,7 @@ def test_default_fixed_sd_metadata():
 def test_save_load_roundtrip(tmp_path):
     analysis = fit(0.6, 888, population_sd="estimate", mml_engine="Direct")
     path = tmp_path / "estimated_sd.mfrm"
-    mfrmpy.save_project(path, analysis)
+    analysis.save(path)
     loaded = mfrmpy.load_project(path)
     assert loaded["fit_settings"]["population_sd"] == "estimate"
     assert loaded["fit_settings"]["estimate_population_sd"] is True
@@ -237,7 +281,7 @@ def test_mean_and_sd_estimate_together_direct():
 def test_mean_estimate_with_sd_still_requires_direct_or_hybrid():
     df = gen_rsm(np.random.default_rng(888), theta_sd=0.6)
     with pytest.raises(ValueError, match="estimated population mean requires"):
-        mfrmpy.analyze(df, **BASE, population_sd="estimate",
+        mfrmpy.fit(df, outputs="standard", **BASE, population_sd="estimate",
                        population_mean="estimate", mml_engine="EM",
                        anchors=[{"Facet": "Rater", "Level": "R1", "Anchor": 0.0}])
 
@@ -254,7 +298,7 @@ def test_joint_interactions_require_fixed_standard_normal(population):
     joint = dict(facet_a="Rater", facet_b="Task")
     phases = []
     with pytest.raises(ValueError, match=r"fixed N\(0,1\) population"):
-        mfrmpy.analyze(df, **settings, joint_settings=joint, progress=phases.append)
+        mfrmpy.fit(df, outputs="standard", **settings, joint_settings=joint, progress=phases.append)
     assert phases == []
 
     fitted = mfrmpy.fit(df, **settings)
@@ -265,7 +309,7 @@ def test_joint_interactions_require_fixed_standard_normal(population):
         fitted["analysis_id"] = engine.build_result_analysis_identity(fitted["result"]).analysis_id
         fitted["content_fingerprint"] = project.content_fingerprint(fitted)
     with pytest.raises(ValueError, match=r"fixed N\(0,1\) population"):
-        mfrmpy.diagnose(fitted, joint_settings=joint, progress=phases.append)
+        fitted.diagnose(joint_settings=joint, progress=phases.append)
     assert phases == []
 
 
@@ -289,6 +333,42 @@ def test_review_covers_sigma_and_releases_screening_ses():
     assert state["run_state"] == "estimated_sd_mml_exploratory"
     assert state["calibration_hold_reason"] == \
         "stat.mml_estimated_sd.numerical_qualification_pending"
+    # Three free raters, five free tasks and two free steps. Include the
+    # negative-sum levels, and invert before dropping the log-SD coordinate.
+    cov = np.linalg.inv(joint)[:-1, :-1]
+    np.testing.assert_allclose(structural, cov, atol=1e-10)
+    for kind, block in (("measures", cov[:3, :3]), ("steps", cov[-2:, -2:])):
+        frame = analysis.tables(kind=kind)[0][1]
+        if kind == "measures":
+            frame = frame.loc[frame.Facet == "Rater"]
+        expected = np.sqrt(np.r_[np.diag(block), block.sum()])
+        values = frame["ModelSE" if kind == "measures" else "SE"]
+        np.testing.assert_allclose(values.astype(float), expected, atol=.0005)
+        assert frame.Basis.eq("Observed info (estimated-SD)").all()
+        assert frame.CIUse.eq("screening_only").all()
+        assert not frame.SupportsFormalInference.any()
+
+
+def test_estimated_sd_intervals_use_joint_covariance_without_refitting(tmp_path, monkeypatch):
+    a = fit(0.6, 888, population_sd="estimate", mml_engine="Direct")
+    joint = np.asarray(a["result"]["numerical_review"]["joint_information"])
+    # R3 is the negative sum of the three free coefficients.
+    g = np.array([-2., -1., -1.])
+    se = np.sqrt(g @ np.linalg.inv(joint)[:3, :3] @ g)
+    points = a["result"]["params"]["facets"]["Rater"]
+    monkeypatch.setattr(engine, "mfrm_estimate", lambda *args, **kw: pytest.fail("unexpected refit"))
+    b = a.diagnose(outputs=[], interval_requests=[
+        dict(facet="Rater", difference=["R3", "R0"]),
+        dict(facet="Rater", contrasts={"delta": {"R3": 1, "R0": -1}})])
+    path = tmp_path / "mml.mfrm"
+    b.save(path)
+    pair, named = [frame for _, frame, _ in mfrmpy.load_project(path).tables("intervals")]
+    assert len(pair) == 5 and len(named) == 1
+    for row in [pair.iloc[-1], named.iloc[0]]:
+        assert row.Status == "provided" and row.CIUse == "screening_only"
+        assert not row.SupportsFormalInference and not row.CoverageQualified
+        assert row.Estimate == pytest.approx(points[3] - points[0])
+        assert row.SE == pytest.approx(se)
 
 
 def test_review_withholds_when_quadrature_cannot_cover_sigma():
@@ -305,6 +385,14 @@ def test_review_withholds_when_quadrature_cannot_cover_sigma():
     assert state["screening_block_reason"] == \
         "stat.mml.general_numerical_review_unavailable"
     assert state["run_state"] == "mml_numerical_review_withheld"
+    requested = analysis.diagnose(outputs=[], interval_requests=[
+        dict(facet="Rater", difference=["R3", "R0"])])
+    held = requested.tables("intervals")[0][1]
+    assert held.Status.eq("withheld").all() and held.Reason.str.len().gt(0).all()
+    assert held[["Estimate", "SE", "Lower", "Upper"]].isna().all().all()
+    for _, frame, _ in analysis.tables(kind=["measures", "steps"]):
+        assert frame.CIUse.eq("withheld").all()
+        assert frame[["Lower", "Upper"]].eq("").all().all()
 
 
 # --------------------------------------------------------------- validation
@@ -312,8 +400,8 @@ def test_review_withholds_when_quadrature_cannot_cover_sigma():
 def test_population_sd_validation():
     df = gen_rsm(np.random.default_rng(1), n_person=30, theta_sd=1.0)
     with pytest.raises(ValueError, match="population_sd fixed/estimate"):
-        mfrmpy.analyze(df, **BASE, population_sd="sometimes")
+        mfrmpy.fit(df, outputs="standard", **BASE, population_sd="sometimes")
     with pytest.raises(ValueError, match="require method='MML'"):
-        mfrmpy.analyze(df, **{**BASE, "method": "JMLE"}, population_sd="estimate")
+        mfrmpy.fit(df, outputs="standard", **{**BASE, "method": "JMLE"}, population_sd="estimate")
     with pytest.raises(ValueError, match="population_sd='estimate'"):
-        mfrmpy.analyze(df, **BASE, estimate_population_sd=True)
+        mfrmpy.fit(df, outputs="standard", **BASE, estimate_population_sd=True)

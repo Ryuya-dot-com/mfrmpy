@@ -32,11 +32,11 @@ def evidence_row(file, **selection):
 
 def mode_control(ratings, anchors):
     modified = ratings.assign(Mode=ratings.RatingYear.map({"A": "live", "B": "video"}))
-    fit = mfrmpy.analyze(modified, **SETTINGS, facets=["WorkYear", "RaterYear", "Mode"],
+    fit = mfrmpy.fit(modified, outputs="standard", **SETTINGS, facets=["WorkYear", "RaterYear", "Mode"],
                          noncenter_facet="RaterYear", positive_facets=["WorkYear"])
-    analysis = mfrmpy.with_anchor_sensitivity(fit, rater="RaterYear", difference=TARGET,
+    analysis = fit.with_anchor_sensitivity(rater="RaterYear", difference=TARGET,
         scenarios={"Previous year only": dict(anchors=[a for a in anchors if a["Level"].startswith("A-")])})
-    points = mfrmpy.tables(analysis, "anchor_sensitivity")[0][1]
+    points = analysis.tables("anchor_sensitivity")[0][1]
     if not (points.AssignmentSupport.eq("unsupported").all() and points.Estimate.isna().all()):
         raise ValueError("Expected confounding of mode and year with and without previous-year anchors")
     return "unsupported"
@@ -64,7 +64,7 @@ def build_example():
     )))
     if audit["status"] != "observed":
         raise ValueError(f"Recordings-only link: {audit['status']}")
-    baseline = mfrmpy.analyze(ratings, **SETTINGS, facets=["WorkYear", "RaterYear"],
+    baseline = mfrmpy.fit(ratings, outputs="standard", **SETTINGS, facets=["WorkYear", "RaterYear"],
         noncenter_facet="RaterYear", positive_facets=["WorkYear"], interval_requests=[DIFFERENCE])
     entry, = baseline["interval_analyses"]
     if entry["status"] != "computed":
@@ -79,7 +79,7 @@ def build_example():
 
     shared = evidence_row("m5b_estimated_anchors.csv.gz")
     prior = ratings.loc[ratings.RatingYear.eq("A")].copy()
-    calibration = mfrmpy.analyze(prior, **SETTINGS, facets=["Rater"], noncenter_facet="Rater")
+    calibration = mfrmpy.fit(prior, outputs="standard", **SETTINGS, facets=["Rater"], noncenter_facet="Rater")
     values = {r: float(shared[f"anchor_{r}"]) for r in ("R1", "R2")}
     estimated = levels(calibration, "Rater")
     np.testing.assert_allclose([estimated[r] for r in values], list(values.values()), rtol=0, atol=5e-5)
@@ -92,8 +92,8 @@ def build_example():
              GroupValue=np.mean(list(values.values())), Source=source)
         for year in ("A", "B") for rater in values
     ])
-    baseline = mfrmpy.with_anchor_sensitivity(baseline, rater="RaterYear", difference=TARGET, scenarios=scenarios)
-    points = mfrmpy.tables(baseline, "anchor_sensitivity")[0][1]
+    baseline = baseline.with_anchor_sensitivity(rater="RaterYear", difference=TARGET, scenarios=scenarios)
+    points = baseline.tables("anchor_sensitivity")[0][1]
     fits = [dict(name=row.Scenario, support=row.AssignmentSupport, estimate=row.Estimate,
                  reason=row.Reason, change_from_recordings=row.ChangeFromNoAnchors)
             for row in points.iloc[1:].itertuples()]
@@ -187,5 +187,5 @@ if __name__ == "__main__":
     parser.add_argument("--read", action="store_true", help="Render the retained example without fitting")
     args = parser.parse_args()
     if not args.read:
-        mfrmpy.save_project(args.project, build_example())
+        build_example().save(args.project)
     render(mfrmpy.load_project(args.project))

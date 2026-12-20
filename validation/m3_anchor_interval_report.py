@@ -22,13 +22,12 @@ def checked_report(design):
     labels = ["R1", "R2"]
     fixed = [dict(Facet="Rater", Level=level, Anchor=float(value), Source="Independent simulated calibration")
              for level, value in zip(labels, values, strict=True)]
-    reference = mfrmpy.analyze(data, **SETTINGS)
+    reference = mfrmpy.fit(data, outputs="standard", **SETTINGS)
     independent = dict(anchors=fixed, calibration=dict(
         kind="independent", work_ids=[f"C{i:03d}" for i in range(60)],
         covariance=pd.DataFrame(covariance, index=labels, columns=labels),
     ))
-    analysis = mfrmpy.with_anchor_sensitivity(
-        reference, rater="Rater", difference=("R3", "R1"), intervals=True, important_difference=2.,
+    analysis = reference.with_anchor_sensitivity(rater="Rater", difference=("R3", "R1"), intervals=True, important_difference=2.,
         scenarios={
             "Independent, SD 1": independent,
             "Independent, SD 1.5": dict(independent, population_prior_sd=1.5),
@@ -38,7 +37,7 @@ def checked_report(design):
     expected = pd.read_csv(EVIDENCE).query(
         'replicate==1 and profile==@PROFILE and design==@design'
     ).set_index(["model", "assumed_person_sd"])
-    _, table, _ = mfrmpy.tables(analysis, "Anchor sensitivity intervals")[0]
+    _, table, _ = analysis.tables("Anchor sensitivity intervals")[0]
     for row in table.itertuples(index=False):
         model = "free" if row.Basis == "no_anchors" else "estimated"
         comparison = expected.loc[(model, row.PersonSD)]
@@ -54,9 +53,9 @@ def main():
     args = parser.parse_args()
     if not args.read:
         checked_report("balanced6")
-        mfrmpy.save_project(args.project, checked_report("balanced24"))
+        checked_report("balanced24").save(args.project)
     restored = mfrmpy.load_project(args.project)
-    _, table, _ = mfrmpy.tables(restored, "Anchor sensitivity intervals")[0]
+    _, table, _ = restored.tables("Anchor sensitivity intervals")[0]
     print(table[["Scenario", "Basis", "Estimate", "SE", "Lower", "Upper",
                  "IncludesImportantDifference", "Status"]].round(6).to_string(index=False))
 

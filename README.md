@@ -1,8 +1,189 @@
 # mfrmpy
 
-Many-facet Rasch analysis (RSM / PCM with JMLE or fixed-population-SD MML) and observed-score generalizability / decision (G/D) studies in Python. Version 0.3.0 supports explicit MINQUE(0) for supported missing, unbalanced and nested designs; see the [scope and example](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/python_library.md#missing-unbalanced-and-nested-designs).
+Many-facet Rasch models and observed-score generalizability and decision studies in Python.
 
-Version 0.3.0 adds single-rater schedule generation, design checks and simulated comparisons of the ability to detect a specified shift. [Python guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/python_library.md)
+These examples use **0.4.0rc3.dev0**, a local development build. Use Python
+3.12–3.14 for all features, or 3.11 for the core library and reports.
+
+With ratings in a pandas DataFrame, [check the design and fit once](#quick-start).
+With a fitted analysis or a saved project, [inspect the result](#inspect-or-save-the-result).
+For expected ratings or a future score, [choose the quantity to report](docs/python_library.md#which-score-do-you-need).
+For planning or a custom model, [choose a starting point](docs/python_library.md#where-to-start).
+
+## Installation
+
+| What you need | Extra | Dependencies |
+|---|---|---|
+| Analysis, CSV, text, LaTeX and saved projects | Core install | NumPy ≥1.26, pandas ≥2.2.3, SciPy ≥1.10, PyArrow ≥16.0 |
+| Figures, SVG, PDF and HTML reports | `figures` | Matplotlib ≥3.8 |
+| Editable Word tables | `word` | python-docx ≥1.1 |
+| Bayesian rater models | `pymc` | Python ≥3.12, PyMC ≥6.4, arviz-stats ≥1.3 |
+| Running tests from source | `test` | pytest ≥8, plus the extras under test |
+
+From the source directory, install with `python -m pip install ".[figures,word]"`.
+If you already have the locally built wheel, run these commands beside it in a fresh environment.
+
+```bash
+python -m pip install "./mfrmpy-0.4.0rc3.dev0-py3-none-any.whl[figures,word]"
+python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
+```
+
+For core analysis alone, omit `[figures,word]`. To include Bayesian models
+use `[figures,word,pymc]`. Install the extras and the
+library together so pip can resolve compatible versions for your Python.
+R, PyTorch, Stan and Microsoft Word are not required to run these examples.
+Check the [scope of the candidate](docs/python_library.md#release-candidate-scope)
+and [migration table for 0.3.x scripts](CHANGELOG.md#migrating-from-03x).
+
+## Quick start
+
+How did R1 and R2 differ in scoring severity? The synthetic data contain
+960 ratings of 30 writers on a 0–5 scale. This example assumes the writers
+come from a common population and estimates its standard deviation.
+
+```python
+import mfrmpy as mf
+
+data = mf.load_example()
+columns = dict(
+    person="Person", facets=["Rater", "Task", "Criterion"],
+    score="Score", rating_min=0, rating_max=5,
+)
+check = mf.check_design(data, **columns)
+print(check["summary"])
+
+analysis = mf.fit(
+    data, **columns,
+    method="MML", population_sd="estimate", quad_points="adaptive",
+    interval_requests=[dict(facet="Rater", difference=("R1", "R2"))],
+)
+print(analysis)
+```
+
+```text
+All facets are connected (960 valid ratings, 100.0% cell density).
+RSM · MML · 30 persons · 960 ratings
+Rater (4), Task (2), Criterion (4)
+Rater coefficient · R1 − R2 = -0.614 logits · 95% interval [-0.812, -0.416]
+Exploratory use only
+```
+
+The difference is R1 minus R2. With the default coding, higher rater
+coefficients mean stricter scoring. Here R1 was less strict by an estimated
+0.614 logits. The interval is exploratory.
+
+For your own data, use the exact column names and the full score range of
+the rubric. [Check the design](docs/python_library.md#first-analysis) before
+interpreting a difference. To see whether the pair shares ratings directly
+or through another rater, [inspect the links](docs/python_library.md#which-ratings-support-a-rater-comparison).
+If the interval is withheld,
+`analysis.tables("interval")` includes the reason.
+If the groups are disconnected, the estimated locations may depend on the
+assumed population distribution alone. Read the [figure warnings](docs/python_library.md#reading-disconnected-rating-groups)
+before comparing raters.
+
+## Inspect or save the result
+
+If you have a saved project, start with `analysis = mf.load_project("writing.mfrm")`
+after importing mfrmpy. Check the run status and look for `AvailableTables`
+and `AvailablePlots`. You can also call `analysis.tables()` for all current tables.
+
+```python
+print(analysis.summary().to_string(index=False))
+```
+
+For this comparison, **use `"interval"` for both the table and the plot**.
+The table list shows `intervals`, which also works for the table.
+Each table comes with its title, a pandas DataFrame and a note.
+Keep the status, reason and permitted use with the numbers.
+
+```python
+for title, frame, note in analysis.tables("interval"):
+    print(title)
+    print(frame[["Target", "Estimate", "Interval", "Status", "Reason", "CIUse"]].to_string(index=False))
+    print(note)
+```
+
+With the `figures` extra,
+you can use the returned Matplotlib figure directly in a notebook.
+
+```python
+figure = analysis.plot("interval")
+figure
+```
+
+To add measures listed under `PendingOutputs`, you can save now and
+continue later. Reopening the file and adding measures reuse the fitted
+model. The original analysis stays unchanged.
+
+```python
+analysis.save("writing.mfrm")
+restored = mf.load_project("writing.mfrm")
+details = restored.diagnose(outputs="measures")
+for title, frame, note in details.tables("measures"):
+    print(title)
+    print(frame.head())
+    print(note)
+```
+
+The same `details` result includes the [Fair Average table](docs/python_library.md#fair-average-and-dff-what-is-available)
+in rating points. If the requested comparison was withheld, keep that
+decision even when both raters have predicted scores.
+
+### Export files
+
+Export `analysis` for the original fit or `details` to include the added
+diagnostics. For example, the CSV export below includes Fair Average.
+The first path returned is the table index. Each `File` is relative to
+the folder containing that index. Read the index before another export
+to the same folder replaces it. Use separate folders to keep both indexes.
+
+```python
+import pandas as pd
+
+files = details.export("results_csv", format="csv")
+index = pd.read_csv(files[0])
+print(index[["Title", "File"]].to_string(index=False))
+for entry in index.loc[index["Title"] == "Fair Average Scores"].itertuples():
+    fair = pd.read_csv(files[0].parent / entry.File)
+    print(fair.head())
+    print(entry.Note)
+```
+
+#### Other formats
+
+```python
+analysis.export("writing.out", format="out")
+analysis.export("design.tex", format="latex", kind="design")
+```
+
+With the optional figures and Word packages installed, the same result can
+be exported as a [vector figure or editable table](docs/python_library.md#editable-tables-and-vector-figures).
+
+```python
+analysis.export("comparison.pdf", format="pdf", kind="interval")
+analysis.export("design.docx", format="docx", kind="design")
+details.export("writing_results.zip", format="zip", plots=["rater_severity", "fair_average"])
+```
+
+## Choosing a model
+
+The default is JMLE with fixed person parameters. With few ratings per
+person, JMLE can overstate differences. `method="FACETS"` adds a separate
+extreme-person table using the main Xtreme convention. It retains the JMLE
+stopping tolerance. See [choosing an estimator](docs/python_library.md#choosing-an-estimator)
+and [estimation and standard errors](docs/analysis_scope.md#estimation-and-standard-errors).
+
+For a difference between panel means, specify the
+[contrast weights](docs/python_library.md#which-jmle-contrasts-can-be-reported).
+The summary flags MML comparisons when numerical precision affects whether
+the interval includes zero.
+
+## Published release
+
+`python -m pip install mfrmpy` installs the [published version](https://pypi.org/project/mfrmpy/).
+Version 0.3.0 includes [MINQUE(0) for supported missing, unbalanced and nested designs](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/python_library.md#missing-unbalanced-and-nested-designs)
+and [single-rater schedule checks and simulations](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/python_library.md).
 
 This is the Python package repository. Report library problems in [mfrmpy issues](https://github.com/Ryuya-dot-com/mfrmpy/issues). The Web and Desktop repository maintains the applications and shares their calculation engine with this package.
 
@@ -17,55 +198,6 @@ This is the Python package repository. Report library problems in [mfrmpy issues
 ## Reopen four saved rater comparisons
 
 The Japanese companion contains two school comparisons and two annual comparisons, their synthetic ratings, and the verified 0.3.0.dev9 wheel. Open the included offline HTML immediately, or use the reader to reproduce the tables and trace the ratings behind each estimate or withheld result. [Download the examples (ZIP)](https://github.com/Ryuya-dot-com/mfrmpy/raw/refs/heads/main/examples/rater-comparisons-0.3.0.dev9.zip) · [Japanese walkthrough](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/examples/rater_comparisons/README.md)
-
-## Installation
-
-```bash
-python -m pip install mfrmpy
-# Optional Matplotlib figures and offline HTML reports:
-python -m pip install "mfrmpy[figures]"
-```
-
-## Quick start
-
-```python
-import mfrmpy
-
-data = mfrmpy.load_example()
-preflight = mfrmpy.check_design(
-    data,
-    person="Person",
-    facets=["Rater", "Task", "Criterion"],
-    score="Score",
-    rating_min=0,
-    rating_max=5,
-)
-print(preflight["summary"])
-
-analysis = mfrmpy.analyze(
-    data,
-    person="Person",
-    facets=["Rater", "Task", "Criterion"],
-    score="Score",
-    rating_min=0,
-    rating_max=5,
-    model="RSM",
-    method="MML",
-)
-
-print(mfrmpy.summary(analysis))
-for title, frame, note in mfrmpy.tables(analysis, kind=("measures", "steps")):
-    print(title)
-    print(frame.head())
-
-mfrmpy.export_out(analysis, "writing.out")  # readable UTF-8 report
-mfrmpy.export_csv(analysis, "results_csv")
-# With the figures extra: text + CSV + PNG/SVG in one ZIP.
-mfrmpy.export_bundle(analysis, "writing_results.zip", plots=["rater_severity", "fair_average"])
-# Optional archive for resuming analysis:
-mfrmpy.save_project("writing.mfrm", analysis)
-restored = mfrmpy.load_project("writing.mfrm")  # zero refitting
-```
 
 ## License
 

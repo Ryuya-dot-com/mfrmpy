@@ -39,6 +39,8 @@ def source_settings(source, target, fixed, rater, rating_id, *, facet=None, leve
     if "result" not in source:
         raise ValueError("Shared calibration requires a fitted MFRM analysis")
     src, dst = (a["result"]["config"] for a in (source, target))
+    if src.get("adaptive_quadrature"):
+        raise ValueError("Shared calibration requires a common quadrature grid")
     mapped = facet is not None or level_map is not None
     source_facet = facet if mapped else rater
     if (source_facet not in src["facet_names"] or
@@ -109,9 +111,11 @@ def person_influence(problem, point, order, direction, *, check=True):
     predictor = problem.design @ point[:-1]
     probability = softmax(predictor + np.exp(point[-1])*nodes[:, None, None]*problem.k, axis=-1)
     derivative = problem.design @ direction
-    observed = np.einsum("nik,ikd->nd", problem.counts, derivative)
-    expected = np.einsum("qik,ikd->qid", probability, derivative)
-    score = observed - np.einsum("nq,ni,qid->nd", evaluated["posterior"], problem.cell_totals, expected, optimize=True)
+    observed = problem.counts @ derivative.reshape(-1, direction.shape[1])
+    score = observed
+    for j in range(direction.shape[1]):
+        expected = np.einsum("qik,ik->iq", probability, derivative[:, :, j])
+        score[:, j] -= np.sum(evaluated["posterior"] * (problem.cell_totals @ expected), axis=1)
     if not np.isfinite(score).all() or not np.allclose(score.sum(axis=0), -evaluated["gradient"][:-1] @ direction,
                                                        atol=1e-9, rtol=1e-9):
         raise ValueError("Person contributions disagree with the marginal likelihood gradient")

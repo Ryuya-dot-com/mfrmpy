@@ -1,0 +1,87 @@
+"""Supplementary results must never certify a progress callback's edits."""
+
+from copy import deepcopy
+
+import pandas as pd
+import pytest
+
+import mfrmpy as mf
+from mfrmpy._core import project
+
+PAIR = [dict(facet="Rater", difference=["C", "B"])]
+
+
+def fitted(method):
+    data = pd.DataFrame(dict(Work=list("aabbccddeeff"), Rater=list("ABABCDCDBCBC"),
+                             Score=[1, 0, 0, 1] * 3))
+    return mf.fit(data, person="Work", score="Score", facets=["Rater"],
+                  method=method, rating_min=0, rating_max=1)
+
+
+@pytest.mark.parametrize("method", ["JMLE", "MML"])
+@pytest.mark.parametrize("edit", ["score", "source", "rehash"])
+def test_mutation_inside_interval_callback_cannot_be_resealed(method, edit):
+    source = fitted(method)
+
+    def change(phase):
+        if phase == "intervals":
+            if edit == "source":
+                source["source"]["mfrmpy_version"] = "changed"
+            else:
+                source["input_data"].iloc[0, 2] = 0
+            if edit == "rehash":
+                source["content_fingerprint"] = project.content_fingerprint(source)
+
+    with pytest.raises(mf.ProjectError, match="during a progress callback"):
+        source.diagnose(outputs=[], interval_requests=PAIR, progress=change)
+
+
+def test_callback_on_ordinary_diagnostics_is_checked_too():
+    source = fitted("JMLE")
+
+    def change(phase):
+        if phase == "tables":
+            source["input_data"].iloc[0, 2] = 0
+
+    with pytest.raises(mf.ProjectError, match="during a progress callback"):
+        source.diagnose(outputs=["measures"], progress=change)
+
+
+@pytest.mark.parametrize("method", ["JMLE", "MML"])
+def test_read_only_notification_keeps_both_fingerprints(method, tmp_path):
+    source = fitted(method)
+    original = source["content_fingerprint"]
+    direct = source.diagnose(outputs=(), interval_requests=PAIR)
+    phases = []
+    notified = source.diagnose(outputs=[], interval_requests=PAIR, progress=phases.append)
+    assert phases.count("intervals") == 1
+    assert project.content_fingerprint(source) == source["content_fingerprint"] == original
+    assert project.content_fingerprint(notified) == notified["content_fingerprint"]
+    assert notified["content_fingerprint"] == direct["content_fingerprint"]
+    path = tmp_path / "comparison.mfrm"
+    notified.save(path)
+    restored = mf.load_project(path)
+    pd.testing.assert_frame_equal(restored.tables("intervals")[0][1],
+                                  direct.tables("intervals")[0][1], check_exact=True)
+
+
+def test_reused_digest_is_local_to_the_new_result(monkeypatch):
+    source = fitted("JMLE")
+    real = project.content_fingerprint
+    seen = []
+
+    def compute(analysis):
+        seen.append(analysis)
+        return real(analysis)
+
+    monkeypatch.setattr(project, "content_fingerprint", compute)
+    result = source.diagnose(outputs=[], interval_requests=PAIR)
+    assert any(obj is source for obj in seen)
+    assert sum("interval_analyses" in obj for obj in seen) == 1
+    assert result["content_fingerprint"] == real(result)
+    # Both previously checked objects must still be verified on the next call.
+    for analysis in (source, result):
+        stale = deepcopy(analysis)
+        stale["source"]["mfrmpy_version"] = "changed"
+        with pytest.raises(mf.ProjectError, match="content changed"):
+            stale.diagnose(outputs=[], interval_requests=PAIR)

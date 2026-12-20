@@ -38,7 +38,7 @@ def extract(analysis, effect, rows):
     raw = info["result"].get("table", pd.DataFrame())
     screening = {}
     if not raw.empty:
-        _, display, _ = next(entry for entry in mfrmpy.tables(analysis, kind="bias") if entry[0].startswith("Bias:"))
+        _, display, _ = next(entry for entry in analysis.tables(kind="bias") if entry[0].startswith("Bias:"))
         statuses = display.set_index(["Level A", "Level B"])
         for r in raw.to_dict("records"):
             key = (r["FacetA_Level"], r["FacetB_Level"])
@@ -80,7 +80,7 @@ def extract(analysis, effect, rows):
 def run_replicate(rep):
     out = []
     for design, effect, rows in ratings_at(rep):
-        analysis = mfrmpy.analyze(rows, **FIT)
+        analysis = mfrmpy.fit(rows, outputs="standard", **FIT)
         out.extend(dict(replicate=rep, effect=effect, design=design, **row) for row in extract(analysis, effect, rows))
     return out
 

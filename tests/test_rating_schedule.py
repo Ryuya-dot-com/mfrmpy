@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from mfrmpy import check_presentation_order, check_rating_schedule, generate_rating_schedule
+from mfrmpy import check_rating_schedule, generate_rating_schedule
 
 
 def essays():
@@ -58,18 +58,14 @@ def test_task_free_numeric_windows_and_odd_total_reference_budget():
     assert report["presentations"] == 8
 
 
-def test_no_reference_media_specific_and_generic_views_agree():
+def test_no_reference_column_names_do_not_change_the_audit():
     works = essays().rename(columns={"Student": "Speaker", "Submission": "Recording", "Prompt": "Task"})
     plan = generate_rating_schedule(works, unit="Speaker", work="Recording",
                                     window_sizes={"X": 2, "Y": 3}, seed=4)
     assert not plan.Reference.any()
-    audio = check_presentation_order(plan)["planned"]
-    generic = check_rating_schedule(plan, unit="Speaker", work="Recording")["planned"]
-    assert audio["task_positions"] == generic["position_counts"]
-    for old, new in zip(audio["contrasts"], generic["contrasts"], strict=True):
-        assert ("unit" if old["unit"] == "speaker" else "work") == new["unit"]
-        for key in ("factor", "difference", "estimable", "path"):
-            assert old.get(key) == new.get(key)
+    audio = check_rating_schedule(plan, unit="Speaker", work="Recording")
+    renamed = plan.rename(columns={"Speaker": "Unit", "Recording": "Work"})
+    assert audio == check_rating_schedule(renamed)
 
 
 @pytest.mark.parametrize(("options", "error"), [

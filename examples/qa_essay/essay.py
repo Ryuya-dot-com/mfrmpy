@@ -47,17 +47,49 @@ def essay_ratings(design, n=160, seed=20261203):
     return pd.DataFrame(rows, columns=["Essay", "Item", "Rater", "Score", "Crossed", "Split"])
 
 
-def high_language_probability(design, rater):
-    # Finite example of Content -> Language, with Language and rater -> Grammar score.
-    evidence, joint = 0.0, 0.0
+def high_probabilities(design, rater, score):
+    # Enumerate the four states independently of the network implementation.
+    evidence, joint = 0.0, np.zeros(2)
     for content, language in product([-1, 1], repeat=2):
         prior = .5 * (.7 if content == language else .3)
         p = design.probabilities(theta=dict(Content=content, Language=language), coefficients=TRUTH)
-        mass = prior * p.loc[("Grammar", rater), 0]
+        mass = prior * p.loc[("Grammar", rater), score]
         evidence += mass
-        if language == 1:
-            joint += mass
+        joint += mass * (np.array([content, language]) == 1)
     return joint / evidence
+
+
+def network_check(design):
+    """Compare exact variable elimination with enumeration for both raters."""
+    from pgmpy.factors.discrete import TabularCPD
+    from pgmpy.inference import VariableElimination
+    from pgmpy.models import DiscreteBayesianNetwork
+
+    states = dict(Content=[-1, 1], Language=[-1, 1], Rater=RATERS, Grammar=[0, 1, 2])
+    graph = DiscreteBayesianNetwork([("Content", "Language"), ("Language", "Grammar"),
+                                     ("Rater", "Grammar")])
+    # Grammar depends on Language only in Q. Rater varies fastest within Language.
+    columns = []
+    for language, rater in product(states["Language"], RATERS):
+        p = design.probabilities(theta=dict(Content=0, Language=language), coefficients=TRUTH)
+        columns.append(p.loc[("Grammar", rater), states["Grammar"]].to_numpy())
+    graph.add_cpds(
+        TabularCPD("Content", 2, [[.5], [.5]], state_names={"Content": states["Content"]}),
+        TabularCPD("Language", 2, [[.7, .3], [.3, .7]], evidence=["Content"], evidence_card=[2],
+                   state_names={k: states[k] for k in ["Content", "Language"]}),
+        TabularCPD("Rater", 2, [[.5], [.5]], state_names={"Rater": RATERS}),
+        TabularCPD("Grammar", 3, np.column_stack(columns), evidence=["Language", "Rater"],
+                   evidence_card=[2, 2], state_names={k: states[k] for k in ["Grammar", "Language", "Rater"]}),
+    )
+    inference = VariableElimination(graph)
+    rows = []
+    for rater, score in product(RATERS, states["Grammar"]):
+        posterior = inference.query(["Content", "Language"], evidence={"Rater": rater, "Grammar": score},
+                                    joint=False, show_progress=False)
+        high = [posterior[k].get_value(**{k: 1}) for k in ["Content", "Language"]]
+        np.testing.assert_allclose(high, high_probabilities(design, rater, score), rtol=0, atol=1e-12)
+        rows.append(dict(Rater=rater, Grammar=score, HighContent=high[0], HighLanguage=high[1]))
+    return pd.DataFrame(rows)
 
 
 def write_tam_inputs(directory, label, design, ratings):
@@ -104,6 +136,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True, help="directory for tables and TAM inputs")
     parser.add_argument("--tam", action="store_true", help="also estimate the two models with R and TAM")
     parser.add_argument("--figure", action="store_true", help="also write the teaching figure (uses matplotlib)")
+    parser.add_argument("--pgmpy", action="store_true", help="verify the discrete network against enumeration")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     q, a = matrices()
@@ -132,7 +165,11 @@ def main():
     print(audit_table.to_string(index=False))
     print("\nP(high Language | Grammar score 0) under the illustrative two-state model")
     for rater in RATERS:
-        print(f"{rater}: {high_language_probability(two, rater):.3f}")
+        print(f"{rater}: {high_probabilities(two, rater, 0)[1]:.3f}")
+    if args.pgmpy:
+        posterior = network_check(two)
+        posterior.to_csv(args.output / "network.csv", index=False)
+        print(posterior.round(4).to_string(index=False))
     if args.figure:
         draw_figure(args.output / "essay.png", ratings, probabilities)
     if args.tam:

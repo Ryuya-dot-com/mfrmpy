@@ -7,6 +7,7 @@ on:
       - "pyproject.toml"
       - "mfrmpy/**"
       - "examples/desktop_writing.csv"
+      - "examples/wright_groups/**"
       - "README.md"
       - "examples/peer_pymc/**"
       - "examples/qa_essay/**"
@@ -16,6 +17,7 @@ on:
       - "tests/**"
       - "LICENSE*"
       - ".github/workflows/python-package.yml"
+      - ".github/scripts/**"
   pull_request:
     paths: *package_paths
   workflow_dispatch:
@@ -47,7 +49,8 @@ jobs:
         run: |
           python -m pip install build twine
           python -m build
-          python -m twine check dist/*
+          python -m twine check --strict dist/*
+          python -I .github/scripts/check_dist.py dist
       - uses: actions/upload-artifact@v6.0.0
         with:
           name: python-dist
@@ -61,18 +64,12 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ["3.11", "3.12"]
+        python: ["3.11", "3.12", "3.13", "3.14"]
         minimum: [false]
         include:
           - os: ubuntu-latest
             python: "3.11"
             minimum: true
-          - os: ubuntu-latest
-            python: "3.13"
-            minimum: false
-          - os: ubuntu-latest
-            python: "3.14"
-            minimum: false
     defaults:
       run:
         shell: bash
@@ -88,6 +85,16 @@ jobs:
         with:
           name: python-dist
           path: dist
+      - name: Stage the test suite shipped in the source distribution
+        run: python -I .github/scripts/check_dist.py dist --stage "$RUNNER_TEMP/installed"
+      - name: Create a 0.3.0 project before upgrading
+        if: matrix.python == '3.12'
+        run: |
+          python -m pip download --no-deps --only-binary=:all: --dest "$RUNNER_TEMP/old" mfrmpy==0.3.0
+          old="$RUNNER_TEMP/old/mfrmpy-0.3.0-py3-none-any.whl"
+          python -I -c "import hashlib, pathlib, sys; assert hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() == '64f355f1c9b744ae155dc52161bf2cfa0e5b62961d026af99f4ce60abbc47062'" "$old"
+          python -m pip install "$old"
+          python -I .github/scripts/check_upgrade.py save "$RUNNER_TEMP/upgrade"
       - name: Install declared minimum core dependencies
         if: matrix.minimum
         run: python -m pip install "numpy==1.26.0" "pandas==2.2.3" "scipy==1.10.0" "pyarrow==16.0.0"
@@ -95,22 +102,55 @@ jobs:
         run: |
           python -m pip install dist/*.whl "pytest>=8"
           python -m pip check
-          mkdir -p "$RUNNER_TEMP/installed/tests" "$RUNNER_TEMP/installed/examples"
-          cp pyproject.toml "$RUNNER_TEMP/installed/"
-          cp tests/test_*.py tests/conftest.py tests/annual_drift.csv tests/diagnostic_reference.json "$RUNNER_TEMP/installed/tests/"
-          cp -R examples/peer_pymc "$RUNNER_TEMP/installed/examples/"
-          cd "$RUNNER_TEMP/installed/tests"
-          python -I -m pytest test_*.py -q -m "not figures" --installed
-      - name: Install optional plotting dependency
-        if: ${{ !matrix.minimum }}
-        run: python -m pip install "matplotlib>=3.8"
-      - name: Install minimum optional plotting dependency
-        if: matrix.minimum
-        run: python -m pip install "numpy==1.26.0" "pandas==2.2.3" "scipy==1.10.0" "pyarrow==16.0.0" "matplotlib==3.8.0"
-      - name: Test figures and HTML from the installed package
+          cd "$RUNNER_TEMP/installed"
+          python -I -m pytest tests -q -rs -m "not figures" --installed
+      - name: Reopen and resave the 0.3.0 archive without refitting
+        if: matrix.python == '3.12'
+        run: python -I .github/scripts/check_upgrade.py reopen "$RUNNER_TEMP/upgrade"
+      - name: Install the wheel's figures and word extras
         run: |
-          cd "$RUNNER_TEMP/installed/tests"
-          python -I -m pytest test_*.py -q -m figures --installed
+          wheels=(dist/*.whl)
+          constraints=()
+          if [[ "${{ matrix.minimum }}" == "true" ]]; then
+            constraints=("numpy==1.26.0" "pandas==2.2.3" "scipy==1.10.0" "pyarrow==16.0.0" "matplotlib==3.8.0" "python-docx==1.1.0")
+          fi
+          python -m pip install "${wheels[0]}[figures,word]" "${constraints[@]}"
+          python -m pip check
+      - name: Verify figures, HTML and editable Word tables
+        run: |
+          cd "$RUNNER_TEMP/installed"
+          python -I -c "import docx, matplotlib"
+          python -I -m pytest tests -q -m figures --installed --fail-on-skip
+          python -I -m pytest -q --installed --fail-on-skip tests/test_network_plots.py \
+            tests/test_adaptive.py::test_adaptive_likelihood_scores_and_information \
+            tests/test_quadrature.py::test_auto_refines_and_reopens_without_refitting \
+            tests/test_drift.py::test_drift_project_and_reports \
+            tests/test_python_library.py::test_group_dff_missing_assignment_outcomes
+      - name: Compare linked and disconnected rating designs across exports
+        run: python -I .github/scripts/audit_outputs.py
+      - name: Verify the offline writing companion against the installed wheel
+        if: matrix.python == '3.12'
+        run: |
+          cp -R examples/wright_groups "$RUNNER_TEMP/companion"
+          cd "$RUNNER_TEMP/companion"
+          python -I -m pytest -q test_wright_groups.py
+      - name: Exercise the optional PyMC likelihood and saved contrasts
+        if: matrix.python != '3.11'
+        env:
+          PYTENSOR_FLAGS: base_compiledir=${{ runner.temp }}/pytensor
+        run: |
+          wheels=(dist/*.whl)
+          python -m pip install "${wheels[0]}[pymc]"
+          python -m pip check
+          cd "$RUNNER_TEMP/installed"
+          python -I -m pytest -q --installed --fail-on-skip tests/test_rater_model.py -k pymc
+      - name: Check design keywords in the installed wheel
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
+        run: |
+          cd "$RUNNER_TEMP/installed"
+          python -m pip install mypy pyright
+          python -m mypy --warn-unused-ignores --follow-imports=silent --ignore-missing-imports tests/typing/check_design.py
+          python -m pyright tests/typing/check_design.py
 
   publish:
     if: >-

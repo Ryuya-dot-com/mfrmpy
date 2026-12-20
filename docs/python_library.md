@@ -4,6 +4,14 @@
 notebooks. It uses the same Python engine as the existing MFRM Web and desktop
 applications. It does not require R, FACETS, Streamlit or Tkinter for analysis.
 
+Version **0.4.0rc3.dev0** uses a single fitting function and an `Analysis` result.
+Read the [migration table](../CHANGELOG.md#migrating-from-03x) for every
+removed function and its replacement. The examples here use the development build.
+
+The package checks for score separation across panels, restores reviewed
+facet and step uncertainty when estimating the population SD, and handles fixed
+benchmark abilities in FairM. See [estimation and standard errors](analysis_scope.md#estimation-and-standard-errors).
+
 Version **0.3.0** adds single-rater schedule generation, comparison and audit,
 pre-fit ordinal designs, optional PyMC models, and separate fit and diagnostic
 steps. G/Phi intervals and MINQUE(0) have design-specific reporting conditions.
@@ -13,7 +21,94 @@ intervals, a separate joint-interaction model, and observed-score G/D
 studies. Numerical eligibility checks and interpretation limits remain in
 force. Availability on PyPI is not statistical validation or certification.
 
+## Where to start
+
+| What you have | What to do next |
+|---|---|
+| A pandas DataFrame of ratings | [Check the design](#first-analysis) and pass the same columns to `fit()`. For a comparison, check [which ratings link the raters](#which-ratings-support-a-rater-comparison). |
+| A fitted analysis or a saved project | [Inspect the result](../README.md#inspect-or-save-the-result). Use `summary()` to find tables and plots, then work with pandas DataFrames or Matplotlib figures. [Add diagnostics](#save-the-fit-before-diagnostics) on the existing fit. |
+| A plan for collecting scores | [Check a rating schedule](#generate-and-check-a-rating-schedule) or [compare proposed assignments](#compare-proposed-assignments-before-collecting-scores) before collecting data. |
+| A custom Q and A design | [Build a RatingDesign](#specify-q-and-a-before-fitting) to prepare inputs for TAM or index individual ratings. For a Bayesian rater comparison, [check the contrast before sampling with PyMC](#compare-rater-severity-across-groups-with-pymc). |
+
+### Which score do you need?
+
+| Question | Start here | What to report |
+|---|---|---|
+| How much stricter is one rater than another? | [Request the difference](../README.md#quick-start) and [inspect the links](#which-ratings-support-a-rater-comparison). | Signed difference in logits, interval status and permitted use. If the comparison is withheld, keep the reason. |
+| What rating would this person receive under reference conditions? | [Read Fair Average](#fair-average-and-dff-what-is-available) from the fitted analysis. | Expected points at mean or zero reference locations. State which reference you chose. |
+| What might a particular rater give this calibrated work next time? | [Predict the next occasion](#predict-the-next-rating-occasion) from earlier ratings. | Probabilities for every category and an expected rating. [Check the forecast](#score-a-held-out-occasion) once the ratings arrive. |
+| Would changing the number of raters improve score dependability? | [Plan a D study](#g-study-and-d-study-without-an-mfrm-fit) from observed scores. | Specify the facets to resample and whether the decision is relative or absolute. |
+
+The same expected score can come from very different probabilities. For
+example, a certain 3 and equal chances of 1 and 5 both have mean 3.
+
+## Release candidate scope
+
+The interface available to a script and the evidence for interpreting its
+results are separate questions. Check the status and reason for each estimate.
+
+| Intended use | Entry points | Interpretation |
+|---|---|---|
+| Fit, inspect and reopen an analysis | [Public API](#public-output-api), `Analysis` and `RatingDesign` | Check design support before interpreting a comparison. Keep any exploratory or withheld status with the result. |
+| Inspect networks and group summaries | [Plots](#rating-networks-peer-assignments-and-group-effects) | Shared assignments describe coverage. The group plot displays estimates supplied by the caller. |
+| Investigate a feature or a change over time | [Prompt contrasts](#how-much-does-relative-severity-change), [calibrated drift](#track-rater-drift-on-calibrated-works) and [one-step forecasts](#predict-the-next-rating-occasion) | Paired prompt estimates are point estimates. Drift conditions on external calibration. Only a forecast based on earlier observations can evaluate a held-out occasion. |
+| Fit optional Bayesian models | [PyMC models](#compare-rater-severity-across-groups-with-pymc) | Check scale identification, priors and sampler diagnostics for each design. |
+| Reproduce published studies or explore additional models | Separate research workspace | The multi-skill DBN, joint Uto model and TAM comparisons are research scripts. They have separate data and software requirements. |
+
+This package branch includes selected validation examples. Research archives
+and unpublished simulation files are kept separately. The wheel contains the library and example writing data. The
+source distribution also includes the package guides, tests and selected examples.
+
 ## Installation
+
+### Choose dependencies for your analysis
+
+The development build targets Python 3.11–3.14. Use Python 3.12–3.14
+if you plan to fit a PyMC model. The requirements below are lower bounds.
+Individual dependencies may require a newer Python or NumPy version.
+
+| Feature | Install option | Direct requirements |
+|---|---|---|
+| Model fitting, design checks, CSV, LaTeX and project files | Core | NumPy ≥1.26, pandas ≥2.2.3, SciPy ≥1.10, PyArrow ≥16.0 |
+| Matplotlib figures, SVG, PDF and HTML | `figures` | Matplotlib ≥3.8 |
+| Editable .docx tables | `word` | python-docx ≥1.1, imported as `docx` |
+| Bayesian rater models and posterior summaries | `pymc` | PyMC ≥6.4 and arviz-stats ≥1.3, both requiring Python ≥3.12 |
+| Source and installed-package tests | `test` | pytest ≥8 |
+
+PyMC installs PyTensor. The Bayesian extra has higher numerical-library
+requirements than the core minimum. Let pip resolve these together.
+Creating Word or LaTeX output does not require Office or a TeX installation.
+The research scripts that use R, PyTorch or CmdStan have separate environments.
+
+On macOS or Linux, use
+`python3.12 -m venv .venv` and `source .venv/bin/activate`. On Windows
+PowerShell, use `py -3.12 -m venv .venv` and `./.venv/Scripts/Activate.ps1`.
+From the source directory run `python -m pip install ".[figures,word]"`.
+If using a locally built wheel, run the following commands beside it.
+
+```bash
+python -m pip install "./mfrmpy-0.4.0rc3.dev0-py3-none-any.whl[figures,word]"
+python -m pip check
+python -I -c "import mfrmpy as mf; assert mf.__version__ == '0.4.0rc3.dev0'; print(mf.__file__)"
+```
+
+For core analysis, omit `[figures,word]`. For Bayesian models, use
+`[figures,word,pymc]` and verify the same interpreter can load the extras.
+
+```bash
+python -m pip install "./mfrmpy-0.4.0rc3.dev0-py3-none-any.whl[figures,word,pymc]"
+python -m pip check
+python -I -c "import sys, docx, matplotlib, pymc, pytensor, arviz_stats; print(sys.executable)"
+```
+
+Run the [writing example](../README.md#quick-start) outside the source directory.
+To try migration, open a copy of an existing file with `load_project()` and
+save to a new path. Keep the original archive for use with the older version.
+Use a fresh environment if you previously installed a development build
+numbered `0.4.0`. To build from the candidate sources, run
+`python -m pip install ".[figures,word]"` from the extracted source directory.
+
+### Published package
 
 Install the published package from PyPI:
 
@@ -28,9 +123,12 @@ Package captions and report notes are English. `language="ja"` is retained as
 an alias for English output; input labels are preserved verbatim. Save/export
 functions create missing parent directories.
 
-For a source checkout, run `pytest`. After installing a candidate wheel, run
-`pytest --installed` to include subprocess tests that deliberately ignore the
-source directory. Figure tests additionally require the `figures` extra.
+For a source checkout with Python 3.12–3.14, install
+`python -m pip install ".[test,figures,word,pymc]"` and run
+`python -m pytest tests`. To check the installed wheel, copy the tests,
+pyproject.toml and examples into a clean directory without the package source.
+Run `python -I -m pytest tests --installed` there. Selected optional tests
+can skip when extras are absent. Add `--fail-on-skip` for a complete environment.
 
 For Matplotlib figures and offline HTML reports:
 
@@ -44,14 +142,140 @@ To upgrade an earlier installation, including an alpha release:
 python -m pip install --upgrade mfrmpy
 ```
 
-Python 3.11 and 3.12 are the initial validation targets. Core dependencies are
-NumPy >=1.26, pandas >=2.2.3, SciPy >=1.10 and PyArrow >=16.0. pandas 3 and
+pandas 3 and
 PyArrow preserve the string storage and missing-value types recorded in Web
 and desktop `.mfrm` projects, including their content fingerprints. This
 distribution provides a library, not the
 standalone desktop executable or the Web app launcher. Those applications
 remain available from the
 [application repository](https://github.com/Ryuya-dot-com/MFRM_Python_Application).
+
+## Choosing an estimator
+
+Identify the target contrast and check who rated the same work. For a
+population question, consider MML first if a common ability distribution
+is defensible. For a fixed set of people, decide whether there are enough
+ratings to estimate each person separately.
+
+| Question | Python settings | What to check |
+|---|---|---|
+| Estimate a severity contrast under a common normal ability distribution | `method="MML", population_sd="estimate", quad_points="adaptive"` | Review the population assumption, the supported comparison and `tables("quadrature")`. Fix the SD only when justified. |
+| Estimate individual locations as fixed parameters | `method="JMLE"` (existing default) | Check connectedness, separation and ratings per person. Very short records may bias the contrast. |
+| Compare a main-effect analysis with FACETS and score extreme persons | `method="FACETS"` | Check the direction, centering, step structure and retained ratings. Read `tables("facets")` for the conditional person measures. |
+
+```python
+import mfrmpy as mf
+
+data = mf.load_example()
+design = dict(person="Person", facets=["Rater", "Task", "Criterion"],
+              score="Score", rating_min=0, rating_max=5)
+population = mf.fit(data, method="MML", population_sd="estimate",
+                    quad_points="adaptive", **design)
+comparison = mf.fit(data, method="FACETS", facets_xtreme=0.3, **design)
+print(population.tables("quadrature")[0][1])
+print(comparison.tables("facets")[0][1])
+```
+
+For sparse ratings, consult the [simulation of prespecified contrasts](../validation/m2_sparse_intervals.md)
+and [short-record JMLE results](analysis_scope.md#specified-structural-intervals).
+The simulation designs differ. A study of [scoring density and rater configuration](https://doi.org/10.1111/bmsp.70034)
+examines reliability in mixed human and machine scoring. A [Rasch estimation study](https://doi.org/10.3390/stats4040048)
+compares item estimators across ability distributions and test lengths.
+Neither establishes a universal estimator ranking for many-facet contrasts.
+Review bias, interval availability and conditional coverage in the intended design.
+
+### When a contrast interval nearly touches zero
+
+Start with the comparison you want to interpret. The following example uses
+the first two rater labels from the data above, with the second as the reference.
+
+```python
+pair = tuple(data["Rater"].drop_duplicates().astype(str).iloc[:2])
+request = dict(facet="Rater", difference=pair, level=.95)
+result = population.diagnose(outputs=[], interval_requests=[request])
+print(result)
+```
+
+For an eligible MML comparison, mfrmpy checks whether a finer integration
+rule could change whether the interval includes zero. It checks the particular
+contrast only when needed, keeping the fitted parameters fixed. A short notice
+appears if zero falls inside just one of the two intervals or if the closer
+check was needed but unavailable. Keep the original estimate and interval.
+If the notice appears, report the sensitivity and avoid drawing a firm
+conclusion from which side of zero the limit falls on.
+
+Use `result.tables("intervals")` for numeric limits and a note with the
+additional evidence. Opening an older project never triggers integration or
+refitting. Its note may say the finer check was unavailable. To request the
+check on the retained fit, repeat the `diagnose` call with the same request.
+
+#### Optional sensitivity analysis
+
+The automatic check cannot establish coverage or predict every change after
+refitting. If the interpretation hinges on the last few digits, compare
+separate fits while holding the rows, scale, contrast, model, population and
+convergence settings constant.
+
+```python
+for grid in ("adaptive", 121, 241):
+    check = mf.fit(data, method="MML", mml_engine="Direct",
+                   population_sd="estimate", quad_points=grid,
+                   reltol=1e-11, maxit=400, interval_requests=[request], **design)
+    print(grid, check.tables("intervals")[0][1].to_string(index=False))
+```
+
+An integer requests a common fixed grid. The adaptive rule centers nodes
+separately for each person. Inspect any withholding reason. In this example,
+the 0.4.0 development build withheld the 121-point interval because the
+covariance matrix changed under refinement. Both other fits returned an
+interval. If the conclusion changes, report the sensitivity and the unrounded
+estimates and limits.
+Choosing a grid because it excludes zero would bias reporting.
+
+In a simulated 12-rater example, an adaptive lower limit of +0.000288 logits
+became −0.000030 at the same estimate with 29 adaptive points instead of 15.
+A separate fit on a fixed 241-point grid gave −0.000036. This is a case of numerical
+sensitivity. It says little about the practical importance of the difference.
+When ratings are incomplete, also compare planned with observed assignments
+and investigate why scores went missing. If omissions depend on unseen scores,
+increasing the integration order cannot correct the resulting selection.
+
+### FACETS comparison scope
+
+`method="FACETS"` selects mfrmpy JMLE with [main Xtreme scoring](https://www.winsteps.com/facetman64/xtremescore.htm).
+The equivalent setting is `method="JMLE", facets_xtreme=0.3`. Both use the
+ordinary JMLE tolerance of `1e-6`. To reproduce the earlier development
+candidate's tighter fit, specify `reltol=1e-11` for both analyses. The
+scoring option never changes the requested tolerance.
+The summary records JMLE and the scoring adjustment separately. Both settings
+survive project save and reload.
+
+For unit-weight additive RSM or PCM, use unanchored effects and a
+noncentered Person facet. Interior rows retain their JMLE. For all-minimum
+or all-maximum records, move the observed **total** inward by the specified
+number of points and solve for the logit measure giving that expected total
+under the calibrated facets and steps. A person with four binary scores of 1
+has a target of 3.7 at the default setting. Check the Status column.
+
+Choose a fraction strictly between 0 and 1. The FACETS manual describes
+0.9 as near the practical upper end and 0.5 as a separate bias adjustment.
+For one binary rating the fraction must be below 0.5. At 0.5 the two
+adjusted totals coincide, and larger adjustments reverse their ordering.
+This ordering safeguard is specific to mfrmpy. Values indistinguishable
+from the endpoint at machine precision are rejected.
+The descriptive measures have no SE or interval and stay separate from
+ordinary estimates, diagnostics and calibration. Scoring is withheld if convergence or identification is unverified.
+This includes checks after removing extreme persons. A person with a perfect
+total cannot by themselves link otherwise separate rater panels.
+
+This option does not reproduce FACETS iteration rules, multi-element
+extreme handling, weighted ratings, bias-cell corrections or standard errors.
+The [test on a linked 32-rating design](../tests/test_facets_scoring.py)
+checks four rater and two criterion locations against a saved FACETS 4.5.4
+run. The extreme-score tests use an independent score equation.
+For comparison with R, match Python JMLE to mfrmr JML and MML to MML.
+Align the contrast order, constraints, SD, quadrature and uncertainty
+definition before comparing values.
 
 ## First analysis
 
@@ -68,67 +292,129 @@ person's ratings, keep the rubric scale and assess the response pattern
 separately from the person's ability estimate.
 [Five-category validation examples](../validation/rating_category_support.md)
 
+The [quick start](../README.md#quick-start) compares two raters with MML.
+The same column settings work for JMLE and for a design check without fitting.
+
 ```python
 import mfrmpy
 
 data = mfrmpy.load_example()
-preflight = mfrmpy.check_design(
-    data,
-    person="Person",
-    facets=["Rater", "Task", "Criterion"],
-    score="Score",
-    rating_min=0,
-    rating_max=5,
+columns = dict(
+    person="Person", facets=["Rater", "Task", "Criterion"],
+    score="Score", rating_min=0, rating_max=5,
 )
+preflight = mfrmpy.check_design(data, **columns)
 print(preflight["summary"])
-
-analysis = mfrmpy.analyze(
-    data,
-    person="Person",
-    facets=["Rater", "Task", "Criterion"],
-    score="Score",
-    rating_min=0,
-    rating_max=5,
-    model="RSM",
-    method="JMLE",
-)
-
-print(mfrmpy.summary(analysis))
-for title, frame, note in mfrmpy.tables(analysis, kind="measures"):
-    print(title)
-    print(frame.head())
-    print(note)
-
-mfrmpy.save_project("writing.mfrm", analysis)
-restored = mfrmpy.load_project("writing.mfrm")  # no refitting
 ```
 
-Use `pandas.read_csv("ratings.csv", dtype={"Person": str, "Rater": str})`
-for your own data, adjusting the ID columns as needed. Explicit string types
-preserve leading zeroes. The input/design audit remains part of the returned
-analysis and tables; inspect it before interpreting estimates.
+Already have a pandas DataFrame? Use it in place of `mfrmpy.load_example()`.
+For CSV data, use `pandas.read_csv("ratings.csv", dtype={"Person": str, "Rater": str})`
+and adjust the ID columns to preserve leading zeroes.
+
+For a single facet use `facets=["Rater"]`. Names are case sensitive.
+`data.columns.tolist()` shows the original spelling and any extra spaces.
+
+| What the check found | Where to look |
+|---|---|
+| Separate rating groups | `preflight["disconnected_facets"]` identifies the facets. Check which shared assignments actually received ratings and whether anchors link the groups. |
+| A score absent from all retained ratings | `preflight["unused_categories"]` lists unused scores on the declared scale. Check the rubric and score coding before changing the scale. |
+| A score absent for an individual rater in a PCM | Run `mfrmpy.check_design(data, **columns, step_facet="Rater")` and inspect `["step_owner_gaps"]`. The summary names the first affected level. The dictionary includes all levels with gaps. |
+
+A connected design alone does not establish that an interval is available.
+Here the requested coefficient difference is R1 minus R2. Labels are strings,
+including when the source codes are numeric.
+
+```python
+analysis = mfrmpy.fit(
+    data, **columns, method="JMLE", reltol=1e-11,
+    interval_requests=[dict(facet="Rater", difference=("R1", "R2"))],
+)
+print(analysis)
+```
+
+This example uses a tighter stopping tolerance for JMLE. At the default
+tolerance the interval can be withheld if the fit fails the stationarity
+check. The check measures how closely the fitted model satisfies the estimating equations.
+
+For another comparison, add the request to the fitted analysis. Use
+`outputs=[]` to skip observation diagnostics. The original analysis stays unchanged.
+
+```python
+second = analysis.diagnose(
+    outputs=[],
+    interval_requests=[dict(facet="Rater", difference=("R2", "R3"))],
+)
+print(second)
+analysis.save("writing.mfrm")
+restored = mfrmpy.load_project("writing.mfrm")
+```
+
+The input and design audit stays with the analysis. [Inspect the tables
+and plots](../README.md#inspect-or-save-the-result) before interpreting estimates.
+
+### Optional type checking for column settings
+
+If you use mypy or Pyright, you can annotate the shared dictionary above.
+
+```python
+from typing import TypedDict
+
+class Columns(TypedDict):
+    person: str
+    facets: list[str]
+    score: str
+    rating_min: int
+    rating_max: int
+
+columns: Columns = {
+    "person": "Person", "facets": ["Rater", "Task", "Criterion"],
+    "score": "Score", "rating_min": 0, "rating_max": 5,
+}
+```
+
+The five keys in `Columns` work with both `check_design()` and `fit()`.
+When preparing a dictionary just for a design check, the development
+version provides a type covering all 16 optional keywords.
+
+```python
+from mfrmpy.types import DesignSettings
+
+options: DesignSettings = {"person": "Person", "design": "~ Rater + Task + Criterion",
+                           "score": "Score"}
+preflight = mfrmpy.check_design(data, **options)
+```
+
+mypy and Pyright can flag a misspelled keyword such as `scroe` in a call
+or in a dictionary declared as `DesignSettings`.
+The long forms `person_col`, `facet_cols` and `score_col` remain valid.
+Choose one spelling per column. Python checks conflicting aliases and
+combinations such as `design` with `facets` at runtime. Ordinary dictionaries
+still work at runtime. A checker may reject a loosely inferred dictionary
+or miss unknown keys when it sees only `dict[str, Any]`.
 
 ## Save the fit before diagnostics
 
-`analyze()` still performs the complete analysis. For larger data, `fit()`
-returns the same fitted model, settings, convergence record and identification
-audit before observation diagnostics, agreement calculations or scorefile
-construction. Save this result before requesting additional outputs:
+Use `fit(data, outputs="standard", **settings)` to fit the model and calculate
+standard diagnostics in one call. With the default `outputs=()`, `fit()`
+returns the fitted model, settings, convergence record and identification
+audit before calculating observation diagnostics. Save that result to resume
+the analysis later.
 
 ```python
 fitted = mfrmpy.fit(
     data, person="Person", facets=["Rater", "Task", "Criterion"],
     score="Score", rating_min=0, rating_max=5, method="MML",
 )
-mfrmpy.save_project("calibration.mfrm", fitted)
+fitted.save("calibration.mfrm")
 
 restored = mfrmpy.load_project("calibration.mfrm")
-analysis = mfrmpy.diagnose(restored, outputs="measures")
-print(mfrmpy.tables(analysis, "measures")[0][1])
-mfrmpy.save_project("measures.mfrm", analysis)
+analysis = restored.diagnose(outputs="measures")
+print(analysis.tables("measures")[0][1])
+analysis.save("measures.mfrm")
 ```
 
-`diagnose()` returns a new analysis envelope and never refits the base model.
+`analysis.diagnose()` returns an updated result without refitting the base model.
+If all requested outputs already exist, the original result can be returned.
 If an output fails, the supplied fit remains available for saving or retrying.
 Already computed sections are reused. Choose any combination of:
 
@@ -139,20 +425,23 @@ Already computed sections are reused. Choose any combination of:
 | `"scorefile"` | Observation-level scores, predictions, residuals and category probabilities |
 | `"pca"` | Residual PCA with its existing availability and interpretation checks |
 
-The default is `("measures", "agreement", "scorefile")`; PCA is explicit.
+The `"standard"` selection includes measures, agreement and scorefile, plus
+PCA if `compute_pca=True`. This is the default for `analysis.diagnose()`.
+Use `outputs=[]` to request only a supplementary analysis.
 The analysis retains computed sections, and `summary()` lists computed and
 pending outputs. Table/CSV/HTML output uses available sections; requesting a
 figure requiring a pending section explains which calculation is needed.
-`tables(analysis, "measures")` builds that table without constructing step,
+`analysis.tables("measures")` builds that table without constructing step,
 agreement or supplementary tables. Neither output selection nor completing
 diagnostics changes the model's inference qualification.
 
-`fit()` accepts the same supplementary `interval_requests`, `bias_requests`,
-`joint_settings`, and G/D workflow settings as `analyze()`. Add or replace a
-request later with `diagnose(fitted, outputs=[], interval_requests=[...])`.
+`fit()` accepts supplementary `interval_requests`, `bias_requests`,
+`joint_settings` and G/D workflow settings. Add or replace a
+request later with `fitted.diagnose(outputs=[], interval_requests=[...])`.
 Only explicitly requested bias-cell or joint-model analyses perform their
 documented separate fits. An MFRM `fit()` with no requests saves the estimate
-before ordinary numerical review or report diagnostics.
+before report diagnostics. The optional [automatic quadrature check](#check-and-refine-mml-quadrature)
+runs during fitting even when `outputs=()`.
 
 MML diagnostics retain a same-point check at fitted GH order `q` and `2*q-1`:
 analytic observed information without regularization, positive definiteness,
@@ -164,8 +453,7 @@ remain visible where structurally reportable. Inspect
 Displaying or reopening an analysis never refits it or manufactures missing
 evidence. An explicit refit may use a tighter `reltol`, more `quad_points`, or
 `mml_engine="Direct"`; no setting guarantees passage. These checks are not a
-continuous-integral error bound or a coverage certificate. Fixed-grid GH
-remains the integration method; adaptive GH is not implemented.
+continuous-integral error bound or a coverage certificate. Use [adaptive GH](#check-and-refine-mml-quadrature) for a person-specific grid in supported unanchored fits.
 
 For MML with structural anchors, `population_mean="auto"` estimates the
 population mean and defaults to the Direct optimizer. Unanchored auto fixes
@@ -176,8 +464,8 @@ General anchored-model uncertainty remains withheld where the ordinary
 numerical review does not support it; anchor-sensitivity intervals use their
 dedicated mean-estimating information calculation.
 
-Partial analyses use schema 3 `.mfrm` archives. Version 0.3.0 reads
-schemas 1, 2 and 3. Existing complete `analyze()` results continue to save as
+Partial analyses use schema 3 `.mfrm` archives. Version 0.4.0 reads
+schemas 1, 2 and 3. Existing complete fits continue to save as
 schema 2; older applications cannot open partial schema-3 analyses. Use
 0.3.0.dev8 or later to open files with timezone-aware datetime columns, elapsed
 times (timedelta) or time windows built with `pd.cut`. These columns can be kept
@@ -207,6 +495,54 @@ remain in memory; large agreement/PCA matrices and explicit scorefiles can
 still be expensive. Project limits remain 128 MiB compressed and 512 MiB
 uncompressed. MML's separate covariance-size and numerical qualification checks
 are unchanged.
+
+### Recheck a saved fixed-SD interval
+
+When you open an rc1 project in rc2, the stored source check detects the
+change to `engine.py`, even though the change is in the reporting code.
+Fixed-SD structural intervals and joint interaction results are withheld.
+The estimates of the original main-effects model remain available. Keep
+the original archive and save any updated analysis under a new name.
+
+After a change to the numerical code or runtime, a saved fixed-SD MML
+comparison may show `Withheld`. Repeat the original request, including the
+direction and confidence level. Each request replaces any identical request
+and puts the updated table last. For example, to check R1 minus R2 at 95%,
+select the last table and the row for that difference.
+
+```python
+saved = mfrmpy.load_project("ratings.mfrm")
+request = dict(facet="Rater", difference=("R1", "R2"), level=.95)
+checked = saved.diagnose(outputs=[], interval_requests=[request])
+_, table, _ = checked.tables("intervals")[-1]
+if "Target" in table:
+    print(table.tail(1))  # The requested difference follows the individual levels.
+else:
+    print(table.Reason.iloc[0])
+```
+
+This evaluates the interval using the current implementation without refitting
+the model or modifying the saved file. If the checks fail, the table reports
+the reason for withholding the interval. Named severity contrasts use the
+same fixed-SD checks. For a facet with a positive score direction, reverse
+the coefficient weights to express the same comparison as a severity contrast.
+
+For a saved joint interaction, first decide whether to fit that separate
+model again. If so, supply the original `joint_settings` to `diagnose()`.
+The following example uses the bundled writing data and assumes that the
+original comparison was R1 versus R2 on Task1 under a fixed N(0, 1) population.
+
+```python
+joint = dict(facet_a="Rater", facet_b="Task",
+             difference=(("R1", "Task1"), ("R2", "Task1")))
+updated = checked.diagnose(outputs=[], joint_settings=joint)
+print(updated.tables("joint")[0][1])
+updated.save("ratings-checked.mfrm")
+```
+
+Verify the targets, signs and use restrictions in both tables before
+reporting. Do not repeat the joint fit for a project that only needs
+an interval recheck.
 
 ## Generate and check a rating schedule
 
@@ -318,7 +654,7 @@ leaves its rank empty. Ranking uses detection alone; compare false-positive
 counts and fit availability when interpreting a close result.
 
 The source checkout includes a runnable four-plan comparison. For example,
-from the repository root after installing mfrmpy 0.3.0 and Matplotlib:
+from the repository root after installing mfrmpy 0.4.0 and Matplotlib:
 
 ```shell
 python validation/compare_rating_schedules.py --target late-early --reference-budget 12
@@ -331,7 +667,7 @@ accepts other inventories, contrasts and budgets through the same interface.
 
 ## Audit the playback order before scoring
 
-`check_presentation_order` reads one rater's session, one row per planned
+`check_rating_schedule` reads one rater's session, one row per planned
 presentation. Supply speaker and recording IDs, task, playback position within
 speaker (`Exposure`), time window, unique session-wide `Presentation` position
 and a boolean `Reference` flag. Use `reference=None` if the schedule has no
@@ -340,14 +676,14 @@ replay. For multiple sessions, call the function once per session.
 
 ```python
 import pandas as pd
-from mfrmpy import check_presentation_order
+from mfrmpy import check_rating_schedule
 
 schedule = pd.read_csv("validation/presentation_order_results/balanced_schedule.csv")
-audit = check_presentation_order(schedule)["planned"]
-links = next(row for row in audit["shared_ordinary_speakers"]
+audit = check_rating_schedule(schedule, unit="Speaker", work="Recording")["planned"]
+links = next(row for row in audit["shared_ordinary_units"]
              if row["windows"] == ["early", "late"])
-print(len(links["speakers"]))  # 32
-contrast = next(row for row in audit["contrasts"] if row["unit"] == "recording"
+print(len(links["units"]))  # 32
+contrast = next(row for row in audit["contrasts"] if row["unit"] == "work"
                 and row["factor"] == "window" and row["difference"] == ["late", "early"])
 print(contrast["estimable"], contrast["path"])
 ```
@@ -358,7 +694,7 @@ three others link middle to late. The path lists the recording IDs for each
 step. Each window also lists the reference recordings it contains.
 
 To audit a playback log, add a boolean column and pass its name as
-`played="Heard"`. The result contains both `planned` and `played` and lists the
+`observed="Heard"`. The result contains both `planned` and `observed` and lists the
 omitted session positions. Retained rows keep their original window membership
 and order. Ordinary within-speaker exposures are recounted from one, and
 reference clips keep their supplied exposure. For a reordered session or
@@ -367,7 +703,7 @@ in a separate call. To reproduce three missed late replays in the example:
 
 ```python
 schedule["Heard"] = ~(schedule.Reference & schedule.Window.eq("late"))
-report = check_presentation_order(schedule, played="Heard")
+report = check_rating_schedule(schedule, unit="Speaker", work="Recording", observed="Heard")
 ```
 
 Read `difference=[a, b]` as a minus b. Window order follows first appearance
@@ -377,30 +713,259 @@ exposure and window, with one free effect per speaker or recording.
 Pass `production_order="ProductionPosition"` to include recording order
 as another categorical effect. If everyone records A, B, C in that order,
 the task C minus A difference is confounded with recording position.
-`task_positions` gives presentation counts for each observed combination.
+`position_counts` gives presentation counts for each observed combination.
 A recording-level window comparison can use a chain of repeated clips.
 Missing all three late replays breaks that chain in this example.
 `estimable` reports structural identification under this additive design;
 a null value means the numerical size limit was reached. Effect sizes and
 uncertainty require scored observations.
 
-## Which ratings support a rater comparison?
+## Two raters on the same works
 
-Use `check_rater_contrast`
-before fitting. Include every facet whose effect you want to separate. For the
-bundled writing example, R1 and R3 directly scored the same 30 people, and
-their severity difference is estimable with Task and Criterion in the design.
+Use `paired_rater_interval` for a prespecified pair when both raters use
+the same ordered rubric. The default treats works as independent. For
+[repeated works](#repeated-works-by-the-same-person), specify the person
+ID in `cluster`. Each row represents one work,
+with an ID and integer category scores in separate columns. Keep incomplete
+rows. A positive difference means the first rater is stricter.
 
 ```python
-import mfrmpy
+import pandas as pd
+import mfrmpy as mf
 
-comparison = mfrmpy.check_rater_contrast(
-    mfrmpy.load_example(), person="Person", facets=["Rater", "Task", "Criterion"],
-    score="Score", rating_min=0, rating_max=5, rater="Rater", difference=("R1", "R3"),
-)
-print(comparison["status"])               # observed
-print(comparison["overlap"][0]["path"])    # rater pair and shared person IDs per link
+ratings = pd.DataFrame({
+    "Work": range(1, 13),
+    "A": [0, 0, 1, 1, 0, 0, 1, 0, 1, None, None, 2],
+    "B": [2, 1, 2, 2, 1, 0, 3, 2, 1, 1, 0, 1],
+})
+pair = dict(work="Work", difference=("A", "B"))
+print(mf.paired_rater_interval(ratings, **pair))
+print(mf.paired_rater_interval(ratings, **pair, retention_ratio=3))
 ```
+
+Ten of 12 works have both scores. Eight pairs differ. Under equal retention
+the estimated difference is 1.668 logits, with a 95% interval of
+[0.014, 5.286]. The sensitivity interval [−0.706, 6.383] includes zero.
+
+**Choosing a bound.** Imagine the same work with scores 1 and 2. How likely
+is the pair to remain in the data when A gives 1 and B gives 2, compared
+with the reverse? The default `retention_ratio=1` assumes equal probabilities.
+A bound of 3 allows either probability to be up to three times the other
+for every pair. It is illustrative. Use information about assignment,
+withdrawals or independent audits to justify a bound. The observed percentage
+of missing scores cannot determine it. Use zero for an observed category
+and `None`, `pd.NA` or `NaN` for an unrecorded rating.
+
+**Scope.** The model assumes additive severity, common steps, higher scores
+for better performance, independent rating errors conditional on the work,
+and independent retention across works. Within each work the probability
+of retaining both scores must be positive for both orientations of any
+informative pair. Avoid pooling criteria, repeated works from a person,
+fixed omission quotas, or ratings selected through adjudication without
+checking these assumptions. For indirect connections with the same rubric,
+see [additional raters](#a-comparison-through-other-raters). For other
+facets see [assignment support](#which-ratings-support-a-rater-comparison)
+and `fit`.
+The paired calculation uses no population SD and leaves existing fits unchanged.
+
+**Output.** The result exposes `difference`, `level` (default .95),
+`retention_ratio`, `works`, `complete`, `discordant`, `estimate`, `lower`,
+`upper` and `status`. The estimate is a conditional maximum likelihood
+estimate, available only under equal retention when both directions occur.
+Intervals invert inclusive tails of the weighted sign sum conditional on
+the unordered scores. They can be conservative. If every unequal pair
+favors one direction, `status="unbounded"` has one infinite endpoint.
+With no complete pairs or only ties, `no_complete_pairs` or `all_tied`
+has no estimate or limits. Unavailable values are `None`. Otherwise the
+status is `bounded`. The exact calculation supports a total absolute score
+gap up to 4,096. Use a single prespecified contrast and bound when making
+a confidence statement.
+
+### Repeated works by the same person
+
+If the same person submits several works, a rater may consistently score
+that person lower across tasks. Use a unique work ID for every row and a
+second ID for the person. Decide on the independent units from the design.
+
+```python
+repeated = ratings.assign(Person=[1,1,2,2,3,3,4,4,5,5,6,6])
+result = mf.paired_rater_interval(repeated, **pair, cluster="Person")
+print(result)
+```
+
+Five of six people contribute at least one unequal pair. The estimate stays
+at 1.668 logits. The conservative 95% interval [−0.453, 5.299] includes zero.
+The result gives the ID column in `cluster`, the total number of units in
+`clusters` and the number with unequal pairs in `informative_clusters`.
+Counts of works and pairs still refer to rows. Supply a consistent nonmissing
+ID even on incomplete rows.
+
+This option allows dependent directions of disagreement within each person.
+People must be independent. Given the person's **entire** set of retained
+unordered score pairs and pattern of missing ratings, the odds that A gives
+the lower score on a pair with gap d must be exp(d times the severity
+difference). The difference must be common across tasks. Clustering cannot
+correct selective missingness, rater-by-person differences in severity or
+changes in the rubric.
+
+The point solves the same marginal score equation as before. It need not
+maximize the joint likelihood. With multiple informative pairs per person
+the interval inverts conservative probability bounds and may be wide.
+If each person contributes at most one unequal pair the ordinary calculation
+applies. The default `method="conditional"` with a cluster ID requires
+two raters and `retention_ratio=1`. Omit `cluster` to reproduce the independent
+calculation.
+
+### Selective omissions on repeated works
+
+If which rater scores lower can influence whether both ratings remain
+available, use the planned roster. Include a row for each planned work,
+even if both scores are missing. Enter missing scores as missing values.
+Do not drop incomplete pairs before analysis. If the roster is unknown,
+this method is unsuitable.
+
+```python
+sensitivity = mf.paired_rater_interval(
+    repeated, **pair, cluster="Person", method="marginal", retention_ratio=3
+)
+print(sensitivity)
+```
+
+The 95% sensitivity interval is [−1.499, 8.784] logits. This example allows
+the probability of keeping a pair to be up to three times as large in
+either direction of disagreement. Justify this bound for each planned
+work using the recording process or an audit. Here, 3 is illustrative.
+Compare bounds using the same roster and method. Even at a bound of 1
+this analysis differs from conditioning on the whole missingness pattern.
+
+Use a prespecified roster of independent people. Within a person, both
+the directions and omissions may be dependent. For each work, before
+omission, the odds of A giving the lower score given its own unordered
+scores must be exp(d times the common severity difference). The retention
+bound applies to this work averaging over the person's other works.
+The calculation averages contributions over all planned works per person,
+then combines independent people. It returns limits only, with
+`estimate=None`. At zero the test uses the direction of disagreement
+and gives equal weight to small and large gaps on a person's works.
+It can have very low power even in large samples. An interval containing
+zero does not establish agreement. The sensitivity calculation is intended
+to check the effect of plausible omissions on a planned comparison.
+
+At 95%, the probability of falsely excluding the true difference is at
+most 5% over repeated draws of the **whole roster** under these assumptions.
+This does not guarantee 95% coverage among returned intervals alone.
+With no unequal pairs the procedure excludes nothing and reports the
+usual hold reason. If the two one-sided tests exclude every common
+difference, `status="incompatible"` has no endpoints. Check the common
+severity assumption and the retention bound. This method requires
+`cluster` and cannot use `additional_raters`.
+
+### A comparison through other raters
+
+When A and B score different works, C may provide a link by scoring works
+with both. Name the additional rater columns before examining the results.
+Omit `additional_raters` to use only the original direct comparison.
+
+```python
+import pandas as pd
+import mfrmpy as mf
+
+ratings = pd.DataFrame({
+    "Work": range(1, 9),
+    "A": [0, 0, 1, 2, None, None, None, None],
+    "B": [None, None, None, None, 2, 3, 2, 1],
+    "C": [1, 2, 2, 1, 1, 1, 1, 2],
+})
+comparison = mf.paired_rater_interval(
+    ratings, work="Work", difference=("A", "B"), additional_raters=["C"],
+)
+print(comparison)
+```
+
+Here the estimated severity of A minus B is 1.584 logits. The 95% interval
+[−0.969, 5.866] includes zero. All eight works connect the raters, although
+A and B have no directly paired scores.
+
+Use one row per independent work, with the same rating scale, common
+steps and constant rater severities. Enter every available score for the
+selected raters on that row. A triply scored work contributes once with
+all three scores. A row with just one score or identical scores gives no
+information about who was stricter. Planned gaps are allowed. Given a
+work and its unordered observed scores, the probability of observing
+the rater pattern must be unchanged when those scores are reassigned
+among its raters. For example, assigning C after A and B disagree can
+violate this assumption. The two-rater sensitivity bound does not apply
+to joint assignments. Only `retention_ratio=1` is supported here.
+
+The calculation holds the additional raters' score totals fixed. It uses
+all selected raters in the connected group, without choosing a path based
+on the estimated differences. `complete` and `discordant` still count
+direct pairs only. `linked_works` counts works with unequal scores in the
+common component. `support_size` counts possible totals for B after
+conditioning. Both fields are `None` in direct mode.
+
+- `disconnected` means no chain of works with unequal scores connects
+  A to B. Both support counts for the common component are zero.
+- `fixed_total` means a connection exists, but fixing the other raters'
+  totals leaves only one possible total for B. Neither status supplies
+  an estimate or an interval.
+- `unbounded` and `bounded` have the same interpretation as for two raters.
+
+#### Why does a connected panel sometimes give no estimate?
+
+Keep just works 1 and 5 from the example above. A and C scored the first,
+B and C the second. Keep these assignments fixed and change only C's
+second score. The values below are hypothetical.
+
+```python
+two = ratings.loc[ratings["Work"].isin([1, 5])].copy()
+for score in [2, 3, 1]:
+    two.loc[two["Work"] == 5, "C"] = score
+    result = mf.paired_rater_interval(
+        two, work="Work", difference=("A", "B"), additional_raters=["C"],
+    )
+    print(score, result.status)
+```
+
+| C's score on work 5 | Status | What you can conclude |
+|---|---|---|
+| 2 | `disconnected` | B and C tied. Only the first work provides an unequal pair. |
+| 3 | `fixed_total` | C gave the higher score both times. Keeping C's total fixed leaves no alternative assignment. |
+| 1 | `unbounded` | The interval has one infinite endpoint and includes zero. The data do not establish who was stricter. |
+
+For the original eight works, both endpoints are finite and the interval
+still includes zero. Check the endpoints before reporting a direction.
+
+For small panels the exact calculation supports up to 12 raters in the
+connected group, six observed ratings per informative work and a sum of
+within-work score ranges up to 4,096. It stops with a `ValueError` above
+100,000 intermediate states or two million transitions. No approximate
+interval is substituted.
+
+## Which ratings support a rater comparison?
+
+Use `check_rater_contrast` when you need to trace one comparison through the
+observed assignments. The overall `check_design` summary covers the whole
+design. Reuse the `data` and `columns` from the [first analysis](#first-analysis)
+or [quick start](../README.md#quick-start). This check takes the short
+column names `person`, `facets` and `score`. Keep the declared scale when
+you take a subset. Here R1 and R2 both scored all 30 writers.
+
+```python
+import mfrmpy as mf
+
+support = mf.check_rater_contrast(data, **columns, rater="Rater", difference=("R1", "R2"))
+print(support["status"], support["overlap"][0]["kind"])
+print(support["overlap"][0]["path"])
+```
+
+For this unanchored example, `direct` means both raters scored some of
+the same writers. For `indirect`, inspect each link through other raters.
+With `none` and `common_location_only`, check for missing shared ratings.
+A common population assumption alone cannot supply those observations.
+The IDs in a path refer to the specified person column. If a writer has
+several works, check the work IDs before claiming that both raters saw
+the same work.
 
 The first rater minus the second is always expressed in **severity** logits.
 A positive contrast means the first rater is stricter. The returned
@@ -409,6 +974,154 @@ A positive contrast means the first rater is stricter. The returned
 test concerns the location shared by the adjacent logits of an RSM or PCM
 with centered steps. Category use, precision and finite parameter estimates
 each require separate checks.
+
+### Which JMLE contrasts can be reported?
+
+`print(result)` shows the first three requested comparisons in order, with
+their scale, direction, estimate and interval where available. A fixed value
+or a reason for withholding an interval appears where appropriate. A count
+points to any additional comparisons, including holds or numerical notices.
+Use `result.tables("intervals")` for the full set and the interpretation notes.
+
+Pass `interval_requests` to `fit()` for an unpenalized additive
+RSM or PCM. To add the same request to a saved fit, use `diagnose()`.
+
+```python
+pair = {"facet": "Rater", "difference": ["C", "B"]}
+result = fitted.diagnose(outputs=[], interval_requests=[pair])
+print(result)
+print(result.tables(kind="intervals")[-1][1])
+```
+
+For JMLE this gives C minus B. For MML with fixed or estimated population
+SD it also requests the individual levels. In MML you can omit the pair
+to request levels alone. A pair subtracts fitted coefficients. With the
+default coding a positive rater difference means C is stricter. With
+`positive_facets=["Rater"]` it means C is more lenient. To specify weights
+on **severity** regardless of coding, use `contrasts` in place of `difference`.
+
+Here A and B form one panel, C and D the other. Work e links the two panels.
+The only shared rating pair on e is B = 1 and C = 0.
+
+```python
+import pandas as pd
+import mfrmpy
+
+ratings = pd.DataFrame({
+    "Work": list("aabbccddee"),
+    "Rater": list("ABABCDCDBC"),
+    "Score": [1, 0, 0, 1, 1, 0, 0, 1, 1, 0],
+})
+targets = {
+    "Between panels": {"C": 1, "B": -1},
+    "Within panel": {"A": 1, "B": -1},
+    "Panel means": {"C": .5, "D": .5, "A": -.5, "B": -.5},
+}
+
+def compare(rows):
+    fit = mfrmpy.fit(rows, person="Work", facets=["Rater"], score="Score",
+                     method="JMLE", model="RSM", rating_min=0, rating_max=1,
+                     reltol=1e-11)
+    return fit.diagnose(outputs=[], interval_requests=[dict(facet="Rater", contrasts=targets)]
+    )
+
+linked = compare(ratings)
+split = compare(ratings.iloc[:8])
+for analysis in (linked, split):
+    table = analysis.tables(kind="intervals")[0][1]
+    print(table[["Target", "Estimate", "SE", "Status"]])
+```
+
+In the linked example the between-panel targets have no finite estimate
+(`no_finite_contrast_mle`). Separation leaves A minus B unchanged, but
+its uncertainty is unverified (`contrast_invariant_covariance_unverified`).
+All three estimates and intervals are withheld. In the split example
+the panels have no common work. The two between-panel targets are
+`unidentified_contrast`. A minus B is 0 with SE 2 (`provided`).
+A third case keeps both ratings on e and changes them to two maximum
+scores. The assignment graph is connected. For JMLE, the ability of e
+can increase indefinitely whatever the difference between B and C.
+
+```python
+perfect = ratings.copy()
+perfect.loc[perfect.Work.eq("e"), "Score"] = 1
+check = mfrmpy.check_design(
+    perfect, person="Work", facets=["Rater"], score="Score",
+    rating_min=0, rating_max=1,
+)
+print(check["summary"])
+print(check["jmle_calibration"])
+print(compare(perfect))
+```
+
+Here `connectivity_ok` is true and the assignment `nullity` is 0.
+All 10 ratings remain in the data. The additional JMLE check finds 8
+informative ratings and one unidentified direction. The general intervals
+and common-scale rankings are withheld. A minus B remains estimable with
+SE 2. Keep all observed ratings in a real analysis.
+
+With both rubric endpoints supplied, `check_design()` checks the
+[JMLE calibration rank](analysis_scope.md#estimation-and-standard-errors)
+after a full-rank assignment check. `jmle_calibration` records
+`omitted_persons`, `ratings` and `nullity`. It is `None` when the check
+does not apply or cannot start. A missing nullity within that record
+means the additional rank check exceeded its computational limit.
+A positive nullity sets `ok=False` and `status="jmle_calibration_rank_deficient"`.
+This warning is specific to JMLE, including `method="FACETS"`. MML requires
+its own checks. A zero nullity alone does not establish a finite estimate.
+
+Supply a nonempty mapping of contrast names to finite, nonzero sets of
+weights that sum to zero. Use fitted level labels as strings. Weights
+apply to severity in logits even when positive facet coefficients represent
+leniency. An imposed difference (`fixed_by_design`) has a value and no
+sampling interval. A provided interval uses the joint information, including
+the estimated steps, and is for screening only. Check `Reason` on held rows.
+For `stationarity_unverified`, try a smaller `reltol` on the original data.
+A stricter tolerance cannot correct bias from estimating many abilities
+with few ratings each. In [four simulated designs with four ratings per
+person](analysis_scope.md#specified-structural-intervals), only 64.8% to
+92.2% of returned JMLE 95% intervals covered the true difference at
+`reltol=1e-10`.
+See [estimation and standard errors](analysis_scope.md#estimation-and-standard-errors).
+
+`diagnose()` copies the analysis and retains distinct requests. Repeating
+an identical request replaces that entry. Use `level=.90` in a request to
+change the default .95. Saving the copy retains the names, weights and level.
+Reports use the saved ratings and coefficients without refitting. Use
+`kind="intervals"` with `analysis.tables()`, `analysis.export(..., format="csv")`
+or `analysis.report()`.
+The HTML report also includes the comparisons. The general measures table
+keeps its calibration-wide restrictions.
+
+#### Plot the requested comparison
+
+```python
+figure = result.plot("interval", index=0)
+result.export("comparison.pdf", format="pdf", kind="interval")
+```
+
+A request for A minus B draws just that difference. Read the point and
+its interval on the same row. A positive coefficient difference favors
+lower scores for A under default coding and higher scores for A when that
+facet is in `positive_facets`, holding other model terms constant. Named
+severity contrasts retain their direction under either coding. A fixed
+value has a diamond and no bar. A withheld interval has a reason in place
+of the bar. For a category hold, the note can identify an unobserved score
+and the affected level using retained observations with positive weight.
+For example, if each rater has separate PCM steps, a missing endpoint for
+a third rater can affect the calibration of the requested pair. The original
+reason codes remain in the interval table.
+
+The short numerical caution stays beside the affected estimate
+even when the caption is separate. For details see
+[intervals near zero](#when-a-contrast-interval-nearly-touches-zero).
+
+Use `result.plot("interval", view="levels")` on an MML pair request to
+include its individual coefficients. A request for levels alone still
+shows every level. A named request shows all its contrasts. For multiple
+requests use `index=1` for the second, and so on. The same options work in
+`plots=[dict(kind="interval", index=0, view="levels")]` for HTML or vector
+export. Numeric tables keep all rows regardless of the plotted view.
 
 ### Does the rater difference change between two schools?
 
@@ -495,7 +1208,7 @@ design check also accepts a single observed score category. Supply both rubric
 endpoints to check that every retained score is in range.
 
 Supply `anchors`, `group_anchors`, `noncenter_facet` and `positive_facets`
-using the same conventions as `analyze`. Interaction rows and columns have zero
+using the same conventions as `fit`. Interaction rows and columns have zero
 margins under those constraints. The check treats external anchor values as exact.
 `estimable_with_anchors` is `None` when no anchors are supplied or the rank
 calculation is size-limited. Use the original ratings to run this preflight
@@ -554,6 +1267,474 @@ comparison with missing scores, check the retained assignment history and any
 rules for which performances receive a second rating.
 [Score-dependent omissions in the DFF simulation](../validation/m5a_group_dff.md#得点に依存する欠測の反復検証)
 
+## Can the plan separate between- and within-prompt differences?
+
+Use `mfrmpy.explanatory.check_prompt_contrast` when a work has one numeric
+feature, such as a prespecified text or audio embedding score. Consider
+whether A becomes stricter relative to B as the **prompt mean** increases
+or as a **work departs from its prompt mean**. Each question may depend
+on different shared ratings. A shared prompt means that the raters covered
+the same prompt, potentially on different works. A direct link requires
+the same work.
+
+```python
+import pandas as pd
+from mfrmpy.explanatory import check_prompt_contrast
+
+rows = []
+for prompt, mean, readers in [
+    ("P0", -1, "AB"), ("P1", -1, "B"),
+    ("P2",  1, "AB"), ("P3",  1, "A"),
+]:
+    for reader in readers:
+        for deviation in (-1, 1):
+            work = f"{prompt}/{reader}/{deviation}"
+            for rater in (reader, "C"):
+                rows.append((prompt, work, rater, mean, mean + deviation))
+
+plan = pd.DataFrame(rows, columns=["Prompt", "Work", "Rater", "M", "X"])
+check = check_prompt_contrast(
+    plan, work="Work", prompt="Prompt", rater="Rater",
+    feature="X", prompt_mean="M", difference=("A", "B"),
+)
+print(check["contrasts"][["target", "common_prompts", "critical_prompts",
+                          "all_deletions_supported"]])
+print(check["links"])
+```
+
+A and B share no works. Each shares six with C. Both cover P0 and P2.
+Deleting either of these prompts loses the between-prompt contrast.
+The within-prompt contrast survives every single deletion. To compare
+assignment plans, run the check on each plan with the same feature and
+mean definitions.
+
+Supply one row per assignment and a unique ID for each work across all
+prompts. Repeat the same feature on all rows of a work. The optional
+`prompt_mean` column supplies a fixed value per prompt. If omitted,
+each distinct planned work contributes once to its prompt mean, even
+with one rater, missing scores or ties. Use training-only or independent
+means when assessing new works. Keep the source and size of an external
+reference sample with the analysis.
+
+For feature $X$ and prompt mean $M$, the design assumes a severity
+$a_r + b_r M + c_r (X-M)$ for rater $r$. The targets are the differences
+$b_A-b_B$ (`between`) and $c_A-c_B$ (`within`). Positive slopes of the
+difference mean that A becomes relatively stricter. Same-work pair
+differences eliminate work locations. The diagnostic checks whether each
+target belongs to the row space of these differences, first on the whole
+plan and then after omitting each prompt with the remaining means fixed.
+
+With `score="Mark"`, keep planned rows and supply integer ratings on
+one rubric, leaving missing marks empty. The additional `discordant`
+scope uses only pairs with two observed unequal ratings. A work with
+three or more raters can contribute several links. Their counts overlap.
+
+| Result | Interpretation |
+|---|---|
+| `prompts` | Feature means, distinct works, assignments of the first and second raters, works shared directly and works with two or more assignments. With scores, also count works with at least two marks and those with differing marks. |
+| `links` | Distinct works and prompts per linked rater pair for each scope. Inspect the intermediate raters when the target pair connects indirectly. |
+| `contrasts` | One row per scope and target. `common_prompts` counts prompts where each target rater contributes to at least one qualifying pair. `critical_prompts` lists deletions that destroy an initially estimable contrast. |
+| `deletions` | Individual checks and remaining overlap by omitted prompt, scope and target. |
+
+`status` distinguishes `no_comparisons`, `disconnected`, `not_estimable`
+and `not_evaluated` (the reduced design exceeds the rank check's size limit).
+If sample means happen to vary despite no shared prompts, a between-prompt
+slope can be numerically estimable. The check flags `no_common_prompt`
+in this case. `all_deletions_supported` requires `supported` on the full
+design and every deletion. An empty list of critical prompts alone is
+insufficient.
+
+This diagnostic treats the supplied features and means as fixed. It
+cannot verify latent prompt types, independence, finite estimates,
+interval coverage or transfer to new prompts. It fits no model and
+sets no minimum overlap threshold.
+
+### Can a paired comparison have a finite solution?
+
+After scoring, use `check_prompt_separation()` to see whether an
+unpenalized conditional fit can have a finite solution. Use the same
+score codes, independent works and at most two planned raters per work.
+The default assumes shared category steps. Both paired functions also
+allow [rater-specific steps](#allow-rater-specific-category-steps).
+The model is conditional on the unordered
+pair of marks. The sign of a nonzero gap contributes the direction of
+the comparison and its magnitude enters the likelihood.
+
+```python
+import pandas as pd
+from mfrmpy.explanatory import check_prompt_separation
+
+# P1 has only positive B-minus-A gaps. P2 has both directions at each X.
+rows = []
+for work, (task, mean, x, gap) in enumerate([
+    ("P1", -1, -1, 1), ("P1", -1, -1,  1),
+    ("P2",  1,  2, 1), ("P2",  1,  2, -1),
+    ("P2",  1,  0, 1), ("P2",  1,  0, -1),
+]):
+    rows.append((work, task, "A", mean, x, 1))
+    rows.append((work, task, "B", mean, x, 1 + gap))
+data = pd.DataFrame(rows, columns=["Work", "Task", "Rater", "M", "X", "Mark"])
+check = check_prompt_separation(
+    data, work="Work", prompt="Task", rater="Rater", score="Mark",
+    feature="X", prompt_mean="M", difference=("A", "B"),
+)
+print(check["separation"])
+print(check["contrasts"][["target", "direction", "status"]])
+print(check["works"][["work", "prompt", "gap", "status"]])
+```
+
+Both slopes are identifiable in the design. Yet A always gives the lower
+mark on P1. The likelihood can improve as A becomes arbitrarily strict
+relative to B there, keeping the differences on P2 fixed. The joint
+classification is `quasi_complete`.
+
+| Target | Direction | Status | Interpretation |
+|---|---|---|---|
+| `between` | `decrease` | `separated` | The A−B difference can decrease without bound as the prompt mean increases from −1 to +1. |
+| `within` | `none` | `finite_limit` | The within-prompt slope difference remains fixed along all separating directions. Its limiting value depends on the P2 comparisons. |
+
+**Read the joint and target results together.** Joint `overlap` means a
+finite maximum exists in the identified space. Under `complete`
+separation every discordant work can move to perfect ordering.
+Under `quasi_complete` separation only some can. Neither separated
+case has a finite joint maximum. The classification covers all included
+works, even if separation affects other raters.
+
+- `works` shows each work once. The gap is the second listed rater's
+  mark minus the first's, using sorted IDs. Unpaired works, missing marks
+  and ties contribute to planned centroids but no conditional likelihood.
+  `separated` identifies works whose order can be predicted perfectly in
+  the limit. `retained` identifies those remaining in the finite calculation.
+  Keep all planned rows when comparing with the design audit.
+- `contrasts` reports whether the requested slope is estimable in the
+  observed discordant design and invariant along separating directions.
+  `direction` describes possible movement of the requested first-minus-second
+  contrast (`increase`, `decrease`, `both` or `none`). It does not test the
+  sign of an effect. Missing entries indicate unavailable checks.
+- `finite` passes the ordinary finite-solution and curvature checks.
+  `finite_limit` only passes them on the retained comparisons.
+  `information` measures local curvature for the change over the observed
+  discordant range of that component. Values at or below the numerical
+  floor of 0.000001 give `weak_curvature`. This floor gives no guarantee of
+  useful precision. `nonconvergence` and `numerical_failure` withhold the
+  result even when a finite optimum exists mathematically.
+- As in the design audit, check for `no_comparisons`, `disconnected`,
+  `not_estimable`, `no_common_prompt` and `not_evaluated` (size limit).
+  `undetermined` means the numerical checks could not certify a decision.
+  No coefficient, confidence interval or significance test is returned.
+  For panels with three or more planned raters use the design audit only.
+
+**Why withhold a finite limit?** If an entire prompt separates, the
+within-prompt change can depend on the other prompt alone. Suppose only
+two discordant works in its high-feature group remain. With unit gaps,
+a finite change then requires each rater to give the lower mark once
+in that group. The fitted high-group log odds must be zero, whatever
+their true value. Inspect the order counts in both groups of each prompt.
+Even ordinary finite fits can be affected by selection.
+
+### How much does relative severity change?
+
+Use `estimate_prompt_contrast()` for the paired model above. Choose two
+values of the prompt mean (`between`), two deviations from that mean
+(`within`), or both. Each comparison holds the other component fixed.
+The same conditional fit supplies both estimates and their diagnostics.
+
+```python
+import pandas as pd
+from mfrmpy.explanatory import estimate_prompt_contrast
+
+# M is a known reference mean for each prompt. Each gap is B minus A.
+rows = []
+for task, m, w, gaps in [
+    ("P1", -1,  0, [1, -1]),
+    ("P2",  1,  1, [1, 1, 1, -1]),
+    ("P2",  1, -1, [1, -1, -1]),
+]:
+    for gap in gaps:
+        work = len(rows) // 2
+        rows.append((work, task, "A", m, m + w, 2))
+        rows.append((work, task, "B", m, m + w, 2 + gap))
+data = pd.DataFrame(rows, columns=["Work", "Task", "Rater", "M", "X", "Mark"])
+result = estimate_prompt_contrast(
+    data, work="Work", prompt="Task", rater="Rater", score="Mark",
+    feature="X", prompt_mean="M", difference=("A", "B"),
+    between=(-1, 1), within=(-1, 1),
+)
+print(result["changes"][["target", "start", "end", "status", "change_logit"]])
+print(result["support"])
+```
+
+On P2 the odds of A giving the lower mark are 3 to 1 at a deviation of
++1 and 1 to 2 at −1. Every gap has magnitude one, so the **within**
+change is log(6), or +1.792 logits. A becomes relatively stricter.
+The **between** change is +0.203 logits. It compares fitted lines at
+the same deviation. These estimates describe relative severity on this
+scale. They cannot establish unfairness.
+
+- `changes` gives the first rater's slope minus the second's per feature
+  unit and `change_logit = slope * (end - start)`. Only `finite` rows
+  contain values. Reversing the endpoints reverses the change. Reversing
+  the raters reverses both the slope and the change.
+- `support` counts each rater's discordant works and prompts, including
+  comparisons through other raters. Both endpoints must lie within
+  **each** rater's range for the requested component. An otherwise finite
+  result outside either range has status `outside_range`. Passing this
+  check does not establish support for every combination of the two
+  components. Inspect `diagnostic["works"]` and the design audit as well.
+- `result["diagnostic"]` contains the full separation check on the training
+  data, with the ordered pair, common prompt count and both slope checks.
+  A `finite_limit` remains withheld. No standard error, test or interval
+  is available from this function.
+- Without `prompt_mean`, average distinct planned works, including ties
+  and works with missing marks (`mean_scope="all_planned"`). For a split,
+  pass a boolean column name such as `holdout="Test"`. Mark every row
+  of an evaluation work true to exclude it from both the means and the
+  likelihood (`training_only`). Check `held_out_works` for excluded IDs.
+  With supplied means the scope is always `supplied_unverified`. Confirm
+  their source independently. Apply the same split before preprocessing
+  the feature itself.
+
+### Allow rater-specific category steps
+
+Can different use of the middle category explain the apparent change
+in relative severity? Fit both models to the same pairs. The example
+has one prompt with a known feature mean of zero. A positive gap means
+A gave the lower mark.
+
+```python
+import pandas as pd
+from mfrmpy.explanatory import check_prompt_separation, estimate_prompt_contrast
+
+rows = []
+# Within-prompt feature, lower mark, number of positive and negative gaps.
+for x, low, positive, negative in [(-1, 0, 3, 9), (-1, 1, 3, 1),
+                                    (1, 0, 1, 3), (1, 1, 9, 3)]:
+    for j in range(positive + negative):
+        marks = (low, low + 1) if j < positive else (low + 1, low)
+        work = len(rows) // 2
+        for who, mark in zip("AB", marks):
+            rows.append((work, "P", who, x, 0, mark))
+data = pd.DataFrame(rows, columns=["Work", "Task", "Rater", "X", "M", "Mark"])
+options = dict(work="Work", prompt="Task", rater="Rater", feature="X",
+               prompt_mean="M", score="Mark", difference=("A", "B"))
+for model in ("common", "rater"):
+    fit = estimate_prompt_contrast(data, **options, within=(-1, 1), steps=model)
+    print(model, fit["changes"][["status", "change_logit"]])
+
+# Retain whole works with {0,1} at X = -1 and {1,2} at X = +1 only.
+lower = data.groupby("Work").Mark.transform("min")
+aligned = data.loc[lower == (data.X + 1) / 2]
+check = check_prompt_separation(aligned, **options, steps="rater")
+print(check["contrasts"][["target", "status"]])
+```
+
+The common-step fit reports **+1.022 logits**. For the pair of marks
+{0,1}, A gives the lower mark one quarter of the time at either feature
+value. For {1,2} the fraction is three quarters at either value. Only
+the mixture changes. Allowing separate steps gives a change of **zero**
+up to numerical error. In the restricted data, the within-prompt change
+is `step_confounded`. The data cannot distinguish a feature effect from
+a difference in the use of categories.
+
+- `steps="common"` is the default. `steps="rater"` allows a separate
+  category step pattern for each rater, constant across prompts and
+  feature values. It adjusts both slope checks and every requested
+  allocation subset. The diagnostic includes `steps="rater"` and
+  `low` and `high` in `works`. Missing pairs have no observed endpoints.
+  Keep the original integer codes even if some categories are unused.
+- `step_confounded` means the target was identifiable under shared
+  steps and loses identification with separate steps. A slope may
+  remain identifiable even if some individual steps cannot be recovered.
+  The fit reports no individual thresholds. Separation can still prevent
+  a finite estimate. The planning function `check_prompt_contrast()`
+  cannot check this extension before marks are available.
+- Use the comparison as a sensitivity analysis. It cannot diagnose the
+  cause of an observed change or correct selective missingness. Fitting
+  more parameters can also increase error. Do not choose a model by
+  which estimate is closer to zero.
+
+### When category use changes with the feature
+
+Use `steps="rater_feature"` in the two scored-pair functions to let
+each rater's category steps depend linearly on the prompt mean and the
+within-prompt deviation. Supply the rubric endpoints even when a score
+never occurs. This example uses the same two raters, two feature groups
+and 0–2 rubric throughout.
+
+```python
+import pandas as pd
+from mfrmpy.explanatory import check_prompt_separation, estimate_prompt_contrast
+
+rows = []
+# Feature, lower mark, counts of A lower and B lower.
+for x, low, a, b in [(-1, 0, 9, 3), (1, 0, 3, 9),
+                     (-1, 1, 1, 5), (1, 1, 5, 1)]:
+    for i in range(a + b):
+        marks = (low, low + 1) if i < a else (low + 1, low)
+        work = len(rows) // 2
+        for who, mark in zip("AB", marks):
+            rows.append((work, "P", who, x, mark))
+data = pd.DataFrame(rows, columns=["Work", "Task", "Rater", "X", "Mark"])
+options = dict(work="Work", prompt="Task", rater="Rater", score="Mark",
+               feature="X", difference=("A", "B"), rating_min=0, rating_max=2)
+for mode in ("common", "rater", "rater_feature"):
+    fit = estimate_prompt_contrast(data, **options, steps=mode, within=(-1, 1))
+    print(mode, fit["changes"][["status", "change_logit"]])
+
+# Keep the declared rubric even in a subset without a mark of 2.
+subset = data[data.groupby("Work").Mark.transform("max") == 1]
+check = check_prompt_separation(subset, **options, steps="rater_feature")
+print(check["contrasts"][["target", "status"]])
+```
+
+Both fixed-step fits give **−0.446 logits**. Across the two feature
+groups the change in log odds of A being lower is −2 log(3) for {0,1}
+and +2 log(5) for {1,2}. The varying-step model gives **+0.511 logits**,
+their arithmetic mean. It weights the transitions equally in the
+definition of severity even though there are twice as many {0,1} pairs.
+In a sparse sample one of those changes can be very uncertain.
+
+For this model each rater's step deviations sum to zero across **all
+rubric transitions** at every feature value. The severity change is
+the change in the mean over these transitions, measured in logits.
+This is an identifying convention. The data must also support that
+mean. No individual step slopes or confidence intervals are returned.
+
+- Supply integer `rating_min` and `rating_max` with the lower endpoint
+  strictly smaller. The paired functions require endpoints strictly
+  between −2⁵³ and 2⁵³ to preserve integer codes in floating point.
+  For the original models these arguments are optional and validate
+  scores when supplied. The diagnostic records both endpoints.
+- In the restricted sample, the within change is
+  `step_feature_confounded`. Stable rater steps would allow the contrast,
+  but variation in the unobserved transition cannot be inferred. Using
+  a 0–1 rubric here would change the question. A gap spanning the entire
+  rubric can still inform severity even with unused interior categories.
+- `step_confounded` identifies an earlier loss under stable rater steps.
+  As in the other paired fits, separation may withhold an identifiable
+  contrast. A finite estimate alone gives no assurance of precision.
+  Keep the same declared endpoints in every allocation subset and when
+  comparing models. Whole-work holdouts are excluded before checking
+  scores. The result cannot establish which step model generated the data.
+
+### Compare allocation and recording conditions
+
+Pass the same `allocation` mapping to the three prompt functions. Keep
+one row per planned assignment, including missing marks. The original
+tables still describe the full eligible plan. Only calls with this option
+add an `allocation` result.
+
+```python
+import pandas as pd
+from mfrmpy.explanatory import (
+    check_prompt_contrast, check_prompt_separation, estimate_prompt_contrast,
+)
+
+# AB receives a random sample with both marks required. AC and BC
+# provide the other links. M is a fixed reference mean for each task.
+rows = []
+for pair in ("AB", "AC", "BC"):
+    for m in (-1, 1):
+        for w in (-1, 1):
+            gaps = [1, -1, w] if pair == "AB" else [1, -1]
+            for gap in gaps:
+                work = len(rows) // 2
+                for who, mark in zip(pair, [2, 2 + gap]):
+                    rows.append((work, m, who, m, m+w, pair == "AB", pair == "AB", mark))
+data = pd.DataFrame(rows, columns=[
+    "Work", "Task", "Rater", "M", "X", "Random", "Required", "Mark",
+])
+data.loc[data.index[-1], "Mark"] = None
+data["Reason"] = data["Mark"].isna().map({True: "Recording lost", False: None})
+
+flags = {"randomized": "Random", "recording_guaranteed": "Required"}
+options = dict(work="Work", prompt="Task", rater="Rater", feature="X",
+               prompt_mean="M", difference=("A", "B"))
+plan = check_prompt_contrast(data, **options, allocation=flags)
+scored = dict(**options, score="Mark", allocation={**flags, "missing_reason": "Reason"})
+finite = check_prompt_separation(data, **scored)
+fit = estimate_prompt_contrast(data, **scored, within=(-1, 1))
+
+audit = fit["allocation"]
+print(audit["summary"][["stratum", "route", "works", "missing_marks", "recording_gaps"]])
+print(audit["changes"][["stratum", "route", "status", "change_logit"]])
+missing = audit["assignments"].query("not observed")
+print(data.iloc[missing["row_position"]])
+```
+
+For the direct AB works, A has twice the odds of giving the lower
+mark at W = +1 and half the odds at W = −1. With these unit gaps the
+change in A minus B severity is log(4), about +1.386 logits. The lost
+mark belongs to a planned BC work. It remains in the indirect plan and contributes no observed comparison.
+
+Supply at least one of these column names. Use distinct input columns.
+
+| Key | Meaning |
+|---|---|
+| `randomized` | Boolean work-level flag declaring random allocation. |
+| `recording_guaranteed` | Boolean work-level flag declaring that all planned marks were required to be recorded. A missing mark under this commitment counts as a recording gap. |
+| `missing_reason` | Optional label on an assignment with a missing mark. Requires `score`. Leave it blank for observed marks. A missing or blank reason on a missing mark counts as unexplained. |
+
+Each supplied flag must be complete and constant within a work. The flags
+are declarations. The functions cannot verify random assignment or recover
+unrecorded scores. A missing mark never changes a work's declared stratum.
+Check `recording_gaps` before interpreting a subset as fully recorded.
+
+- `stratum="all"` pools eligible works. Each observed combination of the
+  supplied flags adds a stratum, such as `randomized+guaranteed`. Omitted
+  flags are unknown. Supplying only a reason gives the pooled stratum.
+- `route="all"` uses the entire stratum. `direct` retains works assigned
+  to **both** requested raters. `indirect` excludes those entire works,
+  including their other raters. It tests whether the remaining links can
+  support the comparison. A route name alone does not establish a path.
+- `summary` counts works and assignments separately. With scores, compare
+  `scored_by_two_or_more`, `ties` and `discordant_works` with the requested
+  pair's `direct_observed` and `direct_discordant`. `assignments` has one
+  row per eligible input assignment with zero-based `row_position`, work
+  ID, stratum, route membership (`direct`), feature components and any
+  recording evidence. Use `iloc` even when input index labels repeat.
+- `contrasts` repeats each function's ordinary design or separation checks.
+  The design audit also returns `links`. Estimation additionally returns
+  `support` and `changes`. A subset with no works has status `empty`.
+  `missing_rater` means that at least one target rater has no assignment
+  there. Such rows carry no pooled slope or change.
+- Holdout works are removed before estimation and averaging. Each subset
+  keeps the same prompt means and comparison points. Each has its own
+  rank, separation and range checks as applicable. A difference between
+  estimates can reflect sample composition or uncertainty. Agreement
+  cannot rule out selective omissions. No test of differences between
+  subsets or correction for missingness is performed.
+
+Before requesting more second ratings, compare the number of attempts
+with the number of recorded disagreements for each pair in each feature
+group. A missing second mark and a tie both use an assignment. Neither
+reveals the ordering. If most comparisons go through a third rater,
+check whether direct comparisons can corroborate that route. The
+three-rater study compares
+five allocation rules at fixed cost. Its intervals and scheduling
+examples are research code for a binary, two-group design.
+
+### How does this relate to latent regression?
+
+A linear latent regression might model work quality as
+$q_i = \mu + \lambda_M M_i + \lambda_W W_i + u_i$, with $W_i=X_i-M_i$.
+In [TAM](https://alexanderrobitzsch.github.io/TAM/reference/tam.mml.html)
+the covariates for the latent trait enter through `Y` or `formulaY`.
+A separate linear predictor for severity is
+$s_{ri} = a_r + b_r M_i + c_r W_i$. The adjacent log odds depend on
+$q_i - s_{ri}$ and the common category step. A joint model must anchor
+the common trend. Adding the same slope to quality and every rater's
+severity leaves all rating probabilities unchanged.
+
+Given two unequal marks, comparing their two possible orders eliminates
+$q_i$ and the shared steps. With `steps="rater"`, differences in
+cumulative steps across the observed gap remain in the order model.
+The fitted trends here are $b_A-b_B$ and
+$c_A-c_B$. They describe how the two raters respond differently to the
+feature. The paired fit cannot estimate the latent regression coefficients
+or a difficulty common to both raters. Estimating those requires retaining
+information about rating levels and specifying the scale and population.
+
 ## Specify Q and A before fitting
 
 `RatingDesign` accepts a named compensatory Q matrix and a category design A.
@@ -596,7 +1777,7 @@ original labels. Repeated person/profile ratings get distinct columns with the
 same A and B. Check conditional independence if multiple scores describe one performance.
 The external estimator determines the population distribution and uncertainty. Save Q, A
 and the long ratings table to reconstruct the pre-fit design. Ordinary native calibration
-and fitted `.mfrm` results use the existing `fit`, `analyze` and `category_design` routes.
+and fitted `.mfrm` results use the existing `fit()` and `analysis.category_design()` routes.
 
 For a Python likelihood with one observation per rating, use `event_inputs`.
 Given a peer-rating `RatingDesign` named `design` and its long table `ratings`,
@@ -668,6 +1849,36 @@ actual ratings to audit observed support. A structural link can be established
 with very little information about the size of a severity difference.
 [Classroom example and CSV outputs](../examples/peer_pymc/README.md#1評定の追加でどの評価者差を識別できるか)
 
+### Update two skills from a grammar score
+
+The [essay example](../examples/qa_essay/essay.py) uses the Q and A matrices
+and known coefficients to compute grammar score probabilities. From a source
+checkout with mfrmpy installed, the optional example can also run a discrete
+Bayesian network. The core package does not require pgmpy.
+
+```bash
+python -m pip install pgmpy==1.1.2
+python examples/qa_essay/essay.py --output essay-results --pgmpy
+```
+
+Content and Language each have states −1 and +1. Content starts with equal
+probabilities, and Language matches Content with probability 0.7. Rater is
+independent of both skills before observing the score. Language and Rater
+determine the probabilities of Grammar scores 0, 1 and 2. For each rater and
+score, the script checks variable elimination against the four possible skill
+combinations and saves both posterior probabilities in `network.csv`.
+
+| Observed grammar score | P(high Language) | P(high Content) |
+|---|---:|---:|
+| R1 gives 0 | 0.1781 | 0.3712 |
+| R2 gives 0 | 0.3186 | 0.4274 |
+
+The example assigns greater severity to R2. A zero from R2 therefore
+provides weaker evidence against high Language. The change in Content
+depends on the assumed association between skills. These are conditional
+probabilities under specified coefficients and priors. The example does
+not estimate the network from the essays or validate MML intervals.
+
 ## Compare rater severity across groups with PyMC
 
 Suppose R1 and R3 mark work in schools A and B. How much larger is R3's
@@ -689,8 +1900,8 @@ with model.pymc_model():
 print(target.report(trace))
 ```
 
-The first report works with the core install. The second part uses
-`python -m pip install 'mfrmpy[pymc]'`. Both reports
+The first report works with the core install. The second part uses the
+[`pymc` extra on Python 3.12–3.14](#choose-dependencies-for-your-analysis). Both reports
 use the same observed rows and model. Positive severity reduces the odds of
 moving up one category. The example reports (R3 − R1) in B minus (R3 − R1) in A.
 A tuple of unit columns treats work IDs as local to each school. Use a single
@@ -844,7 +2055,7 @@ from scipy.special import softmax
 import numpy as np
 
 profile = {"Rater": "R1", "Task": "Task1", "Criterion": "Content"}
-d = mfrmpy.category_design(analysis, levels=profile, theta=0.4)
+d = analysis.category_design(levels=profile, theta=0.4)
 print(d["origins"], d["population"], d["anchors"], d["group_anchors"])
 print(d["terms"])       # term number, facet, level, transition and coefficient in logits
 print(d["A"])           # rows are rubric scores, columns are the numbered terms
@@ -885,7 +2096,7 @@ audit = mfrmpy.check_rater_contrast(
 severity_difference = 0.0
 for term in audit["contrast_weights"]:
     selected = dict(profile, Rater=term["rater_level"])
-    design = mfrmpy.category_design(analysis, levels=selected)
+    design = analysis.category_design(levels=selected)
     row = design["terms"].query("Kind == 'facet' and Facet == 'Rater'")
     severity_difference += term["weight"] * row.Estimate.item()
 print(audit["status"], severity_difference)  # R1 minus R3 in severity logits
@@ -910,7 +2121,7 @@ be fitted by using one severity level per school–rater pair and centering the
 shared item effects. Take the severity difference within each school, then
 subtract the two differences. Each school's location cancels in this contrast.
 
-From the repository root with version 0.3.0 installed,
+From the repository root with version 0.4.0 installed,
 run the example to check the observed ratings and reproduce the **prespecified
 contrast**, its full-information SE, and its model-based interval.
 
@@ -930,16 +2141,79 @@ when fitting. Check the assignment with `check_rater_contrast` before fitting.
 
 ```python
 # model is the retained composite-facet fit described above.
-analysis = mfrmpy.with_rater_dff(
-    model, rater="Rater", group="School", cell_facet="SchoolRater",
+analysis = model.with_rater_dff(rater="Rater", group="School", cell_facet="SchoolRater",
     difference=("R3", "R1"), group_difference=("B", "A"),
+    important_difference=0.5, interval_level=0.95,
 )
-mfrmpy.save_project("dff-example.mfrm", analysis)
+analysis.save("dff-example.mfrm")
 restored = mfrmpy.load_project("dff-example.mfrm")
-print(mfrmpy.tables(restored, kind="rater_dff")[0][1])
-mfrmpy.plot(restored, kind="rater_dff")  # requires the figures extra
-mfrmpy.export_csv(restored, "dff-tables")
+print(restored.tables(kind="rater_dff")[0][1])
+restored.plot(kind="rater_dff")  # requires the figures extra
+restored.plot("rater_dff", view="difference", style="halfeye")
+restored.plot(kind="rater_dff", view="support", level="R3")
+restored.export("dff-tables", format="csv")
 ```
+
+The example uses +0.5 logits as an illustrative signed reference. Choose a
+substantively meaningful value before inspecting the result. The target is
+(R3 − R1) in B minus (R3 − R1) in A. Reversing one pair reverses the sign,
+so also reverse the reference to ask the same question. With
+`important_difference`, the table reports `IncludesZero` and
+`IncludesImportantDifference`. Both are missing when no interval can be
+shown. The reference is optional and does not trigger a test of equivalence.
+
+`interval_level` selects a retained full-facet review. Omit it when only one
+level is saved. With multiple levels and no selection, or with no matching
+review, an otherwise supported point is returned with a reason. To calculate
+the review for another level from the retained fit, use
+`model = model.diagnose(outputs=[], interval_requests=[dict(facet="SchoolRater", level=.90)])`
+and select `interval_level=.90`. Half-eye shading uses the retained SE, even
+for intervals other than 95%. No interval means no shading.
+
+The support view shows score frequencies and distinct works per group.
+With a roster it also compares directly shared works for the requested
+pair against the plan. A `level` filter affects only the rater counts and
+score frequencies. Repeating the same ordered comparison without a new
+roster keeps its plan. A different comparison needs its own roster.
+Omit `level` to display up to `top_n` raters per page (default 40).
+`index=0` selects the first page. The two requested raters come first,
+then the remaining raters in label order. Score colors use the same
+frequency scale on all pages, including single-rater views.
+
+```python
+review = model.with_rater_dff(
+    rater="Rater", group="School", cell_facet="SchoolRater",
+    difference=("R3", "R1"), group_difference=("B", "A"), min_ratings=10,
+)
+counts = review.tables("Group DFF category use")[0][1]
+print(counts.drop_duplicates(["Rater", "Group"])[
+    ["Rater", "Group", "RaterRatings", "RaterWorks", "CountStatus", "MeetsBothGroups"]
+])
+pages = [dict(kind="rater_dff", view="support", top_n=10, index=i)
+         for i in range((counts.Rater.nunique() + 9) // 10)]
+review.export("group_counts.zip", format="zip", kind="rater_dff", plots=pages)
+```
+
+The optional `min_ratings` counts ratings per rater in each group. The
+example uses 10 for illustration. `CountStatus` reports `no_ratings`,
+`below_min_obs` or `met`. `MeetsBothGroups` checks both group counts for
+the same rater. Without a minimum, positive counts are labelled `observed`.
+These flags describe assignment coverage only. They never remove a rating,
+select a test or prove that a contrast is identifiable.
+
+The table includes zero frequencies for unused categories and for a rater
+absent from one group. It also includes raters found only in a supplied
+roster. `Ratings` counts the fitted rows at one score. `GroupRatings` and
+`RaterRatings` count all included ratings in the group and by the rater
+within that group. `GroupWorks` and `RaterWorks` count distinct work IDs.
+`SharedWorks` counts the rater's works scored by anyone else in that group.
+`PairSharedWorks` counts the intersection for the requested pair. Totals
+repeat across categories, so take each total once.
+Rows excluded during fitting, including missing composite IDs, cannot
+contribute to these counts. If an older assignment record disagrees with
+the fitted rows, repeat `with_rater_dff()` and supply the roster again.
+Fixing the composite facet at zero in `dummy_facets` withholds the DFF
+estimate even when the observed design supports the contrast.
 
 `with_rater_dff` returns an analysis with one ordered contrast request and its
 assignment evidence. Point estimates and model-based intervals are read from
@@ -951,6 +2225,32 @@ after excluding those works describes support relevant to CML. Interpret
 the MML estimate and interval with their own fit diagnostics.
 Pass `planned_assignments=roster` to retain the planned-versus-observed
 diagnostics in `.mfrm` and include them in its tables, CSV and HTML.
+
+When the observed assignments cannot identify the difference, check which
+missing rating could restore it on its own. Use the original work, rater,
+group and task IDs in the roster. A score column is unnecessary.
+
+```python
+planned = model.with_rater_dff(
+    rater="Rater", group="School", cell_facet="SchoolRater",
+    difference=("R3", "R1"), group_difference=("B", "A"),
+    planned_assignments=roster,
+)
+print(planned.tables("Group DFF assignment coverage")[0][1])
+planned.plot("rater_dff", view="restoration", presentation="explained")
+```
+
+`RestoringCells`, `InsufficientCells` and `UncheckedCells` count the **Yes**,
+**No** and **?** cells in each requested group. A blank is outside the set
+of missing ratings. Use `level="R3"` to focus on one rater. The figure
+shows up to `top_n=40` rows by default, with rows containing a **Yes** first.
+Select further pages with `index=1`, `index=2` and so on.
+The assignment discrepancies table retains every missing cell. When the
+observations already identify the difference, the individual checks are
+unnecessary and the missing cells remain unchecked. This is a structural
+check. It cannot predict a score or guarantee a finite estimate or a narrow
+interval. It does not change the fitted data.
+
 If the assignment cannot identify the contrast, the result and the figure
 show why it is withheld. A supported fit with an unavailable information
 review can return a point estimate and the reason the interval is withheld.
@@ -970,9 +2270,11 @@ reopens a second project with one school's shared ratings missing. An interval
 spanning zero can still include differences large enough to matter.
 
 For exploratory item checks, the worked example also requests
-`bias_requests=[dict(facet_a="SchoolRater", facet_b="Item")]`. The conditional
-cell shifts are in logits of the score predictor with the calibration held
-fixed. Use them to inspect tasks and rubric use in the shared works. The
+`bias_requests=[dict(facet_a="SchoolRater", facet_b="Item")]`. The table
+reports conditional `BiasSize` in logits on the first facet's scale. With
+the usual negative sign for SchoolRater, positive values mean stricter
+scoring than predicted by the fixed calibration. Use these shifts to inspect
+tasks and rubric use in the shared works. The
 prespecified contrast has its own severity direction and full-information
 SE. The mfrmr residual comparison instead reports differences in score units.
 [Worked example and interpretation](../validation/m5a_direct_overlap.md#公開python-apiで指定対比の点推定を再現する)
@@ -1024,29 +2326,28 @@ has a new event ID. The following assumes `RaterYear` contains labels such as
 ```python
 settings = dict(person="Recording", score="Score", rating_min=1, rating_max=5,
                 method="MML", population_prior_sd=1., quad_points=61, reltol=1e-12)
-source = mfrmpy.analyze(ratings.query("RatingYear == 'A'"), **settings,
+source = mfrmpy.fit(ratings.query("RatingYear == 'A'"), outputs="standard", **settings,
                        facets=["Rater"], noncenter_facet="Rater")
-base = mfrmpy.analyze(ratings, **settings, facets=["WorkYear", "RaterYear"],
+base = mfrmpy.fit(ratings, outputs="standard", **settings, facets=["WorkYear", "RaterYear"],
                      noncenter_facet="RaterYear", positive_facets=["WorkYear"])
 anchors = []
 for rater in ("R1", "R2"):
-    terms = mfrmpy.category_design(source, levels={"Rater": rater})["terms"]
+    terms = source.category_design(levels={"Rater": rater})["terms"]
     value = terms.loc[terms.Facet.eq("Rater"), "Estimate"].item()
     for year in ("A", "B"):
         anchors.append(dict(Facet="RaterYear", Level=f"{year}-{rater}",
                             Anchor=value, Source="Year A calibration"))
-linked = mfrmpy.with_anchor_sensitivity(
-    base, rater="RaterYear", difference=("B-R3", "A-R3"), occasion="RatingYear",
+linked = base.with_anchor_sensitivity(rater="RaterYear", difference=("B-R3", "A-R3"), occasion="RatingYear",
     intervals=True, important_difference=.5,
     scenarios={"Previous values": dict(anchors=anchors, calibration=dict(
         kind="shared", analysis=source, rating_id="Event", facet="Rater",
         level_map={f"{year}-{rater}": rater for year in ("A", "B")
                    for rater in ("R1", "R2", "R3")}))},
 )
-mfrmpy.export_out(linked, "annual.out", kind="anchor_sensitivity")
-mfrmpy.export_bundle(linked, "annual.zip", kind="anchor_sensitivity",
+linked.export("annual.out", format="out", kind="anchor_sensitivity")
+linked.export("annual.zip", format="zip", kind="anchor_sensitivity",
                      plots=["anchor_sensitivity"])
-mfrmpy.save_project("annual.mfrm", linked)
+linked.save("annual.mfrm")
 ```
 
 `calibration.facet` names the source facet. `level_map` maps **every receiving
@@ -1102,18 +2403,34 @@ calibration-propagated uncertainty appear as separate labelled rows.
 
 ```python
 # Default: individual B-R3 and A-R3 estimates and their retained intervals.
-fig = mfrmpy.plot(linked, "anchor_sensitivity")
+fig = linked.plot("anchor_sensitivity")
 
 # Explicit alternatives, independent choices of target and display form:
-delta = mfrmpy.plot(linked, "anchor_sensitivity", view="difference")
-halfeye = mfrmpy.plot(linked, "anchor_sensitivity", style="halfeye")
-three = mfrmpy.plot(linked, "anchor_sensitivity",
+delta = linked.plot("anchor_sensitivity", view="difference")
+support = linked.plot("anchor_sensitivity", view="support")
+halfeye = linked.plot("anchor_sensitivity", style="halfeye")
+three = linked.plot("anchor_sensitivity",
                     levels=["A-R1", "A-R3", "B-R3"])
-level_table = mfrmpy.tables(linked, "Anchor sensitivity levels")[0][1]
-mfrmpy.export_bundle(linked, "chosen_figures.zip", kind="anchor_sensitivity",
-    plots=[{"kind": "anchor_sensitivity"},
-           {"kind": "anchor_sensitivity", "view": "difference"}])
+level_table = linked.tables("Anchor sensitivity levels")[0][1]
+plots = [{"kind": "anchor_sensitivity", "view": view}
+         for view in ("levels", "difference", "support")]
+html = linked.report("html", plots=plots)
+linked.export("chosen_figures.zip", format="zip", kind="anchor_sensitivity", plots=plots)
 ```
+
+The support view counts shared works along one observed path between
+the two rater levels. Indirect links can overlap. Do not sum them.
+With `occasion`, the last bar counts every work observed on both occasions,
+regardless of rater. In the annual example the selected pair shares four
+recordings while the two occasions share six. Neither count establishes
+identification when occasion and scoring mode coincide.
+
+Each row gives the number of fixed levels and group-mean constraints,
+assignment support and the signed difference or a hold. The optional
+calibration columns count works in the calibration sample and how many of
+them are also in the receiving analysis. These counts are distinct from
+the shared recordings in the bars. The interval and constraint tables
+provide the uncertainty, anchor values and sources.
 
 The x-axis uses native coefficients in logits. With `FacetSign=-1`, larger
 values lower predicted scores (greater severity); with `+1`, the direction is
@@ -1159,8 +2476,8 @@ population SD.
 ```python
 import mfrmpy
 
-reference = mfrmpy.analyze(
-    mfrmpy.load_example(), person="Person", facets=["Rater", "Task", "Criterion"],
+reference = mfrmpy.fit(
+    mfrmpy.load_example(), outputs="standard", person="Person", facets=["Rater", "Task", "Criterion"],
     score="Score", rating_min=0, rating_max=5, method="MML",
 )
 fixed = [
@@ -1172,18 +2489,29 @@ mean = [
          Source="Illustrative calibration")
     for row in fixed
 ]
-analysis = mfrmpy.with_anchor_sensitivity(
-    reference, rater="Rater", difference=("R3", "R1"), scenarios={
-        "Fixed R1 and R2": dict(anchors=fixed),
-        "Remove R1": dict(anchors=fixed[1:]),
-        "Remove R2": dict(anchors=fixed[:1]),
+analysis = reference.with_anchor_sensitivity(rater="Rater", difference=("R3", "R1"), scenarios={
+        "Fixed R1 and R2": dict(anchors=fixed, leave_one_out=True),
         "Group mean": dict(group_anchors=mean),
     },
 )
-for title, frame, note in mfrmpy.tables(analysis, "anchor_sensitivity"):
+for title, frame, note in analysis.tables("anchor_sensitivity"):
     print(title, frame)
-mfrmpy.save_project("anchors.mfrm", analysis)
+analysis.save("anchors.mfrm")
 ```
+
+Set `leave_one_out=True` inside a scenario with at least two distinct
+constraints. The full scenario is followed by one alternative per constraint.
+Each alternative gets its own assignment check before fitting. One group
+mean counts as one constraint. With a shared calibration and a `level_map`,
+omitting R1 drops all fixed levels mapped to that source estimate, such as
+both A-R1 and B-R1. An independent calibration uses the covariance
+submatrix for the remaining levels, matched by label.
+
+In the first table, `FullScenario` identifies the parent and `OmittedKind`,
+`OmittedFacet` and `OmittedAnchor` identify the constraint. `ChangeFromFull`
+is the estimate after omission minus the full scenario estimate. It stays
+blank if either estimate is unavailable. This change measures sensitivity
+to the constraint. It is not a test of whether an anchor is valid.
 
 The contrast and changes from `No anchors` are in severity logits. The
 constraints table gives the native model sign, value, source and target
@@ -1199,6 +2527,32 @@ location, as in the annual example. The scenario table records that choice.
 The project stores the fitted points and design evidence for reuse in tables,
 CSV and HTML. The [annual validation report](../validation/m5b_anchor_report.md)
 also documents its separate calculations of shared-calibration uncertainty.
+
+#### Choose a group anchor and check what it identifies
+
+Use a group mean when the external evidence concerns a set of raters
+collectively. Each member gets equal weight, regardless of workload.
+Give every member of a `(Facet, Group)` the **same** target `GroupValue`,
+computed from the reference levels. Include at least two distinct levels
+per group. A level cannot also belong to another anchor group or have a
+fixed value. Use `Source` in sensitivity scenarios only. The `group` and
+`group_difference` options for an interaction contrast serve a different purpose.
+
+A single overall mean can set the origin while leaving a contrast between
+disconnected panels unidentified. Separate panel means impose an assumption
+about the difference between panels. Check `AssignmentSupport` with and
+without these assumptions, including the task and scoring mode in the design.
+If the goal is to measure annual change, give each rater a separate level
+per year and reserve shared works for an independent check on stability.
+
+To omit a member of a group, specify a new scenario with the remaining
+members and recompute their reference mean. Keep the omitted rater's
+ratings. Even consistent results across all omissions can miss a shift
+shared by the entire group. The group anchor study
+shows how such a shift affects a rater's annual change, the population
+mean and expected scores on two forms. The conversion example is a
+validation calculation. Group anchors alone do not establish that reported
+scores are interchangeable across forms.
 
 ### Compare conditional and independent-calibration intervals
 
@@ -1235,8 +2589,8 @@ ratings = pd.DataFrame([
     dict(Work=f"W{p:02}", Rater=f"R{r+1}", Task=f"T{t+1}", Score=(p+2*r+t) % 3)
     for p in range(30) for r in range(3) for t in range(2)
 ])
-reference = mfrmpy.analyze(
-    ratings, person="Work", facets=["Rater", "Task"], score="Score",
+reference = mfrmpy.fit(
+    ratings, outputs="standard", person="Work", facets=["Rater", "Task"], score="Score",
     rating_min=0, rating_max=2, method="MML", quad_points=121, reltol=1e-11,
 )
 fixed = [
@@ -1251,8 +2605,7 @@ independent = dict(
     anchors=fixed,
     calibration=dict(kind="independent", work_ids=["cal:001", "cal:002"], covariance=covariance),
 )
-analysis = mfrmpy.with_anchor_sensitivity(
-    reference, rater="Rater", difference=("R3", "R1"),
+analysis = reference.with_anchor_sensitivity(rater="Rater", difference=("R3", "R1"),
     intervals=True, important_difference=0.5,
     scenarios={
         "Independent calibration, SD 1": independent,
@@ -1260,7 +2613,7 @@ analysis = mfrmpy.with_anchor_sensitivity(
         "No anchors, SD 1.5": dict(population_prior_sd=1.5),
     },
 )
-_, table, _ = mfrmpy.tables(analysis, "Anchor sensitivity intervals")[0]
+_, table, _ = analysis.tables("Anchor sensitivity intervals")[0]
 print(table[["Scenario", "Basis", "Estimate", "SE", "Lower", "Upper", "Reason"]])
 ```
 
@@ -1297,19 +2650,18 @@ ratings for R1.
 events = ratings.assign(RatingID=["rating-" + str(i) for i in range(len(ratings))])
 settings = dict(person="Work", facets=["Rater", "Task"], score="Score",
                 rating_min=0, rating_max=2, method="MML", quad_points=121, reltol=1e-11)
-source = mfrmpy.analyze(events, **settings)
-receiving = mfrmpy.analyze(events.query("Task == 'T1' or Rater == 'R1'"), **settings)
+source = mfrmpy.fit(events, outputs="standard", **settings)
+receiving = mfrmpy.fit(events.query("Task == 'T1' or Rater == 'R1'"), outputs="standard", **settings)
 anchors = []
 for rater in ("R1", "R2"):
-    terms = mfrmpy.category_design(source, levels=dict(Rater=rater, Task="T1"))["terms"]
+    terms = source.category_design(levels=dict(Rater=rater, Task="T1"))["terms"]
     value = terms.loc[terms.Facet.eq("Rater"), "Estimate"].item()
     anchors.append(dict(Facet="Rater", Level=rater, Anchor=value, Source="Calibration sample"))
-linked = mfrmpy.with_anchor_sensitivity(
-    receiving, rater="Rater", difference=("R3", "R1"), intervals=True,
+linked = receiving.with_anchor_sensitivity(rater="Rater", difference=("R3", "R1"), intervals=True,
     scenarios={"Shared works": dict(anchors=anchors, calibration=dict(
         kind="shared", analysis=source, rating_id="RatingID"))},
 )
-_, intervals, _ = mfrmpy.tables(linked, "Anchor sensitivity intervals")[0]
+_, intervals, _ = linked.tables("Anchor sensitivity intervals")[0]
 print(intervals[["Basis", "ReusedRatings", "Estimate", "SE", "SharedCrossTerm", "Reason"]])
 ```
 
@@ -1340,18 +2692,19 @@ per requested profile.
 
 ## Models and supplementary requests
 
-`analyze` is the shared application service, not a second implementation of
-the estimators. It returns a retained-analysis dictionary and does not display
-an interface. Its MFRM settings are:
+`fit()` uses the shared application estimators and returns an `Analysis`.
+The table lists its MFRM settings.
 
 | Setting | Meaning / default |
 |---|---|
 | `person_col` (`person`), `facet_cols` (`facets`), `score_col` (`score`) | Required column names; `facet_cols` / `facets` is a list |
 | `rating_min`, `rating_max` | Required integer rubric endpoints (`int` or `numpy.integer`), minimum < maximum |
-| `model`, `method` | `"RSM"` / `"PCM"`; `"JMLE"` / `"MML"`; defaults RSM and JMLE |
+| `model`, `method` | RSM or PCM with JMLE, MML or the [FACETS comparison option](#facets-comparison-scope). Defaults to RSM and JMLE. |
+| `facets_xtreme` | Per-person total adjustment in (0, 1), below 0.5 for a single binary observation. Defaults to 0.3 for FACETS and is disabled for plain JMLE. Incompatible with MML. |
 | `step_facet` | Required for PCM; one selected facet with separate step structures |
-| `maxit`, `reltol` | Maximum iterations (400) and stopping tolerance (1e-6) |
-| `quad_points`, `population_prior_sd` | Fixed-SD MML quadrature count (default `31` for MML) and normal population SD (1.0) |
+| `maxit`, `reltol` | Maximum iterations (400) and stopping tolerance (1e-6). EM uses `maxit` outer iterations at most. Each M-step allows up to `max(50, maxit)` optimizer iterations. |
+| `population_sd` | Ordinary MML uses `"fixed"` by default. Use `"estimate"` to fit the population SD. |
+| `quad_points`, `population_prior_sd` | Quadrature count (31 by default, 61 when estimating SD), or `"auto"` to check and refine. Fixed population SD defaults to 1.0. |
 | `noncenter_facet`, `positive_facets` | Non-centered reference facet (default `"Person"`) and optional list of facets given additive `+1` leniency/easiness orientation |
 | `design` | Optional formula-style facet specification string, e.g. `"Rater + Task + Rater:Group"`; an alternative to `facet_cols` / `facet_interactions` / `dummy_facets` (specify the facet design once) |
 | `facet_interactions`, `dummy_facets` | Optional two-way interaction pairs fitted inside the JMLE model, and facets whose main effect is fixed at zero |
@@ -1360,16 +2713,24 @@ an interface. Its MFRM settings are:
 | `umean`, `uscale` | Reporting origin (0) and positive scale multiplier (1); canonical logits are retained |
 | `progress` | Optional callback receiving phase names, not percentages |
 
-Keep `keep_original=True`, `estimate_population_sd=False` and `mml_engine="EM"`.
-Other choices, bounded GPCM and latent regression are outside this initial
-public interface. A numerical termination flag alone is not evidence that
-inference is valid; the returned output qualifications also matter.
+Keep `keep_original=True`. For estimated SD the default engine is Hybrid unless using automatic quadrature.
+Use `population_sd="estimate"` in the request. The internal
+`estimate_population_sd` flag is recorded in the result. Bounded GPCM and
+latent regression remain outside this interface. Check the returned
+qualifications even when optimization converged.
+
+For MML person scores and reliability, the screening codes in
+`StatusReason` begin with `stat.mml_estimated_sd.` when the population SD
+was estimated and `stat.mml_fixed_sd.` when it was fixed. Both remain
+screening diagnostics. Reopen an rc1 project to regenerate these tables
+with the fitted setting. Existing CSV and Word exports retain their original
+labels until you export them again.
 
 Example requests, supplied **when fitting**, are:
 
 ```python
-analysis = mfrmpy.analyze(
-    data,
+analysis = mfrmpy.fit(
+    data, outputs="standard",
     person_col="Person",
     facet_cols=["Rater", "Task", "Criterion"],
     score_col="Score",
@@ -1387,11 +2748,18 @@ analysis = mfrmpy.analyze(
 ```
 
 Replace the contrast labels with levels that actually occur in your data.
-`bias_requests` estimates a score-increasing logit shift for each observed
-cell, holding person estimates, main effects and steps fixed. Its SE and
-likelihood-ratio statistic are for screening under that fixed calibration.
+`bias_requests` holds person estimates, main effects and steps fixed while
+estimating one local shift per observed cell. The displayed `BiasSize`
+uses the first facet's sign. For a negatively signed rater facet, a positive
+value indicates stricter scoring and a negative observed-minus-expected
+score residual. The SE and likelihood-ratio statistic are for screening
+under that fixed calibration. A joint interaction coefficient instead adds
+to the score predictor, so a positive coefficient raises expected scores.
+For a prespecified change in relative severity, compare the within-group
+differences using [the group contrast](#estimate-a-prespecified-two-school-rater-contrast).
+Such a change alone does not identify which rater changed.
 `joint_settings` refits main effects, steps and interaction terms together in
-a fixed-N(0,1), unit-weight model. Both `analyze()` and `diagnose()` require a
+a fixed-N(0,1), unit-weight model. Both `fit()` and `analysis.diagnose()` require a
 fixed population mean of zero and a fixed SD of one for this request.
 The example subtracts the R1 × T1 interaction
 from the R3 × T1 interaction. A positive difference means that the interaction
@@ -1400,14 +2768,81 @@ effects. Use the joint covariance to account for the uncertainty of both cells
 and all other estimated parameters. The joint table includes the target type
 and `Ratings` for each cell. With a fixed population mean and sum-to-zero
 effects, a zero-count cell can have a model-implied estimate and interval. Selected
-structural intervals require fixed-SD, unit-weight RSM/PCM and suitable
-identification, termination, boundaries, information and quadrature checks.
+structural intervals in ordinary MML require a supported unit-weight RSM/PCM
+and suitable identification, termination, boundaries, information and
+quadrature checks. When estimating the population SD, the information
+matrix includes log SD.
 They are pointwise asymptotic intervals, with no finite-sample coverage
 guarantee. Holm adjustment of joint tests does not make intervals simultaneous.
 
 Unavailable/failed interval or joint requests remain recorded with a reason;
 they do not silently erase a completed baseline fit. For details, see the
 [analysis scope](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/analysis_scope.md).
+
+### Check and refine MML quadrature
+
+Use `quad_points="auto"` for ordinary unanchored RSM or PCM fits with a
+fixed zero population mean. This option defaults to `mml_engine="Direct"`
+and `reltol=1e-11`. Explicit engine, tolerance and iteration settings still
+apply. Omit `quad_points` for the usual single fit, or set an integer for
+an explicit order. Anchors, dummy facets and joint interactions require
+their own review and cannot be combined with this automatic request.
+
+```python
+import mfrmpy
+
+fit = mfrmpy.fit(
+    mfrmpy.load_example(), person="Person", facets=["Rater", "Task", "Criterion"],
+    score="Score", rating_min=0, rating_max=5, method="MML",
+    population_sd="estimate", quad_points="auto",
+    interval_requests=[dict(facet="Rater", difference=("R1", "R2"))],
+)
+print(fit.tables("quadrature")[0][1])
+print(fit.tables("intervals")[0][1])
+```
+
+The first fit uses 31 Gauss–Hermite points for fixed SD or 61 for estimated
+SD. Each row compares the fitted order `q` with `2*q-1` **at the same
+parameters**. A row marked `refit` triggers a new optimization at the finer
+order. The last possible fit uses 241 points and compares against 481.
+The procedure changes the order of a common grid. It does not move nodes
+separately for each person.
+
+- `ScoreShift` measures the change in marginal gradient in information units.
+  `CovarianceChange` measures the largest relative change across linear
+  contrasts. When SD is estimated, both use the joint log-SD coordinate.
+- `PosteriorMeanChange` is the largest change in a person's EAP divided by
+  that person's original posterior SD. `PosteriorSDChange` is the largest
+  relative change in posterior SD. All four limits are 0.01.
+- `accepted` means the numerical checks passed. Check the requested contrast
+  separately for assignment support, scale identification and category use.
+  `stopped` retains the last fit and reports the reason. An optimizer failure,
+  structural boundary, singular information or memory limit stops refinement.
+  `order_limit` indicates remaining sensitivity at the highest fitted order.
+
+The saved settings contain the actual fitted order. The review table retains
+each attempt, including the comparison order. Reopening the project, exporting
+tables and adding ordinary diagnostics do not trigger further fitting.
+For fixed SD the saved derivatives can also support a later interval request
+when the fitted inputs, implementation and runtime still match.
+
+To concentrate the points around each person's posterior, change the call
+above to `quad_points="adaptive"`. This option uses Direct MML with a
+fixed zero population mean and either fixed or estimated population SD.
+It supports ordinary unanchored RSM and PCM fits. Start with 15 points,
+compare against 29, and if the review calls for further fits, use 29, 57,
+113 and at most 225 points with a final comparison at 449. The `Rule`
+column distinguishes adaptive and common-grid fits.
+
+At each evaluation the adaptive rule locates each posterior mode and scales
+the nodes by the inverse square root of the local negative second derivative.
+The weights include the normal-density ratio and change of variables. The
+optimizer differentiates the node movement and scale. The information review
+separately integrates complete-data scores and curvature at those nodes.
+Both rules use the same acceptance limits. The adaptive option is useful
+when the common grid misses much of the posterior mass. It can cost more
+per node. Anchor sensitivity, shared calibration and joint interactions
+require their existing common-grid procedures.
 
 ### Specify the facet design with a formula string
 
@@ -1423,8 +2858,8 @@ preflight = mfrmpy.check_design(
     rating_min=0,
     rating_max=3,
 )
-analysis = mfrmpy.analyze(
-    data,
+analysis = mfrmpy.fit(
+    data, outputs="standard",
     person_col="Person",
     design="Rater + Task + Rater:Group",
     score_col="Score",
@@ -1448,7 +2883,7 @@ design once.
 
 The preflight checks the structural rank of the predictor, including interaction
 blocks and any zero-fixed main effects. In-model interactions are fitted by JMLE
-with two-way sum-to-zero margins. Use `mfrmpy.tables(analysis, "interactions")`
+with two-way sum-to-zero margins. Use `analysis.tables("interactions")`
 to obtain the estimates and cell support. A positive `Estimate` adds to the
 linear predictor in logits and raises the expected score relative to setting
 that cell term to zero. Cell bias `BiasSize` is on FacetA's local measure scale.
@@ -1458,6 +2893,178 @@ than 10 ratings are flagged. Under MML, a `design` string that names an
 interaction raises an error pointing to `joint_settings`, the separate
 fixed-SD refit described above; the explicit `facet_interactions` setting
 is likewise JMLE-only for now.
+
+## Track rater drift on calibrated works
+
+Use `workflow="drift"` when external work locations and rating-scale steps
+are available on one stable scale. This state-space model has one
+latent severity chain per rater. At each occasion, observed scores depend on
+the current severity and known work locations. Each chain starts at a
+zero-mean normal prior with SD `initial_sd` (default 1). Increments are
+independent, zero-mean normal draws with a supplied `innovation_sd` per
+equally spaced occasion. Larger positive severity means stricter scoring.
+
+**What the network represents.** A dynamic Bayesian network (DBN) specifies
+conditional dependencies within and across occasions. A many-facet Rasch
+model (MFRM) specifies how facets affect rating probabilities. Bayesian
+estimation places priors on unknown quantities and updates them using the
+observations. A static Bayesian MFRM can have no time index. A DBN can model
+two evolving skills using fixed probability
+tables, with no rater or Rasch measurement equation.
+
+Here the transition connects successive severities, and the rating-scale
+equation connects each severity to scores at that occasion. This is one
+fixed DBN structure. The workflow conditions on the supplied calibration,
+steps and innovation SD. It does not learn network edges, estimate a
+multi-skill transition system or fit the Uto research model
+that estimates work locations, rater-specific steps and innovation SDs jointly.
+
+```python
+import pandas as pd
+import mfrmpy
+
+ratings = pd.DataFrame({
+    "Rater": ["R1"] * 4, "Year": ["A", "A", "C", "C"],
+    "Work": ["W1", "W2", "W1", "W2"], "Score": [4, 5, 2, 2],
+})
+settings = dict(
+    rater="Rater", work="Work", occasion="Year", score="Score",
+    occasions=["A", "B", "C"], calibrations={"W1": -0.5, "W2": 0.5},
+    steps=[-1, -0.35, 0.35, 1], rating_min=1,
+    initial_sd=1, innovation_sd=0.5, level=0.95,
+)
+result = mfrmpy.fit(ratings, workflow="drift", drift_settings=settings)
+print(result.tables("drift")[0][1])
+figure = result.plot(level="R1")  # requires the figures extra
+network = result.plot("drift", level="R1", view="network")
+```
+
+The network view aligns the assumed dependencies with the retained
+posterior means and pointwise credible intervals. Horizontal arrows show
+the random walk with its specified innovation SD. An arrow down to a box
+indicates observed ratings for that state. A dashed box means there are no
+local ratings. Open circles show interpolation and open triangles show
+extrapolation. The arrows are part of the model specification. Smoothing
+can use later observations, so this view cannot evaluate forecasting.
+
+Supply the chronological order explicitly, including unobserved periods.
+Each rater can score a work once per occasion. Missing scores are omitted.
+Only raters with at least one score enter the output. The score range starts
+at `rating_min` (default 1) and ends at that minimum plus the number of steps.
+For category index k starting at zero, the log weight is k times work location
+minus k times severity, less the sum of the first k step thresholds.
+
+- `Severity` and `PosteriorSD` summarize the smoothed state. `Lower` and
+  `Upper` are equal-tailed credible limits. Future scores inform earlier
+  estimates. Open markers show occasions without scores.
+- `Change`, `ChangeSD`, `ChangeLower`, `ChangeUpper` and `PStricter` use
+  the joint posterior at consecutive occasions. The last field gives the
+  probability that severity increased. These fields are blank at baseline.
+- `Ratings` and `SharedWorks` describe direct support. `ChangeSupport`
+  distinguishes shared works, disjoint calibrated panels and transitions
+  with at least one unobserved endpoint. `Status` identifies interpolation
+  and extrapolation. A spike confined to the missing year B cannot be
+  recovered from A and C. In this example B lies halfway between their
+  smoothed means.
+- A forward and backward pass on a uniform grid checks boundary mass,
+  resolution and agreement under halving of the spacing. `GridPoints`
+  records the retained size. `GridMaxChange` is the largest absolute shift
+  among the reported moments, limits and probabilities. A shift above
+  0.005 after refinement or unresolved grid limits stop the calculation.
+
+All intervals condition on the supplied calibrations, steps and prior SDs.
+Repeat the analysis over substantively plausible SDs and check observed
+support before interpreting a change. Reusing estimated calibrations as
+known inputs omits their uncertainty. A changing rubric or unstable work
+locations can mimic rater drift. These pointwise posterior probabilities
+do not provide a decision threshold for flagging raters.
+
+### Predict the next rating occasion
+
+Use `mfrmpy.drift.predict_next` to forecast scores for known raters on
+calibrated works. In the example above, withhold C before making a
+prediction. At B there are no ratings. The state advances twice from A,
+once to B and once to C. Only the history before C enters the forecast.
+
+```python
+from mfrmpy.drift import predict_next
+
+history = ratings.loc[ratings["Year"].isin(["A", "B"])]
+prediction = predict_next(
+    history, drift_settings=settings, target="C", works=["W1", "W2"],
+)
+print(prediction[["Rater", "Occasion", "Work", "Score", "Probability", "ExpectedScore"]])
+```
+
+Use the same equally spaced `occasions` and common steps as for drift.
+Include all intervening occasions and the target in chronological order.
+The function rejects scores at or after the target. It skips rows with
+missing scores and returns predictions only for raters with observed history.
+The work locations, steps and prior scales must already be available at
+the forecast date. Estimating these inputs using later ratings would leak
+future information into the prediction.
+
+- One row represents one possible score for a rater, target and work.
+  `Probability` integrates the category probability over the predictive
+  distribution of severity. `ExpectedScore` uses the original score scale.
+  It repeats across categories. The probabilities are marginal for each
+  work. Multiple future ratings can share the same latent severity.
+- `Origin` is the occasion immediately before the target. `LastObserved`
+  can be earlier. `OriginRatings` and `HistoryRatings` count actual ratings.
+  `FilteredSeverity` and `FilteredSD` describe the origin given the history.
+  The random walk carries the same mean into `ForecastSeverity` and adds
+  the squared innovation SD to its variance. `ForecastLower` and
+  `ForecastUpper` bound the central `Level` probability for target severity.
+  These limits are in logits and exclude calibration uncertainty.
+- Each call filters the supplied raw history from the initial prior.
+  When new scores arrive, append the observations once and advance the
+  target. Keep the forecasts separate from observations. No running state
+  is stored in an `Analysis` or project file. Use `fit(workflow="drift", ...)`
+  for retrospective smoothing with later observations.
+
+A transient change can make this prediction worse than a constant-severity
+model. Check forecasts against genuinely later ratings. A change in the
+recordings' calibration can mimic a change in the rater.
+
+### Score a held-out occasion
+
+After forecasting C, compare the saved probabilities with the two observed
+scores at C. Use the category probabilities from `prediction`. A Fair Average
+or an expected score alone cannot recover this distribution. The example
+requires one observed rating per forecast and the full 1–5 rubric.
+
+```python
+import numpy as np
+
+keys = ["Rater", "Occasion", "Work"]
+prob = prediction.pivot(index=keys, columns="Score", values="Probability")
+scale = np.arange(1, 6)
+actual = ratings.loc[ratings["Year"] == "C"].rename(columns={"Year": "Occasion"})
+y = actual.set_index(keys)["Score"].reindex(prob.index)
+if not prob.columns.equals(pd.Index(scale)) or prob.isna().any().any():
+    raise ValueError("Expected probabilities for every category from 1 to 5")
+if not y.isin(scale).all():
+    raise ValueError("Check the held-out scores and the full 1–5 rubric")
+
+error = prob.to_numpy() - (scale == y.to_numpy()[:, None])
+scores = pd.DataFrame({
+    "Brier": (error ** 2).sum(axis=1),
+    "NormalizedRPS": (error.cumsum(axis=1)[:, :-1] ** 2).mean(axis=1),
+}, index=prob.index)
+print(scores)
+```
+
+Smaller values indicate better predictions. The multicategory Brier score
+sums the five squared probability errors (range 0–2). Normalized ranked
+probability score (RPS) averages the squared cumulative errors across four
+boundaries (range 0–1). Predicting 1 with certainty when the rating is 5
+gives Brier 2 and normalized RPS 1. Predicting 4 gives Brier 2 and
+normalized RPS 0.25.
+
+Compare models on the same held-out ratings. If scores are missing, report
+which forecasts you could evaluate and how many were omitted. These two
+works share a rater and an occasion. They illustrate the calculation and
+cannot establish which model will forecast better in other sessions.
 
 ## G study and D study without an MFRM fit
 
@@ -1474,7 +3081,7 @@ ratings = pd.DataFrame([
      "Score": 0.4*p + 0.3*r + 0.2*t + 0.1*((p+r+t) % 3)}
     for p in range(8) for r in range(3) for t in range(2)
 ])
-gd_analysis = mfrmpy.analyze(
+gd_analysis = mfrmpy.fit(
     ratings,
     workflow="gd",
     gd_settings={
@@ -1485,7 +3092,7 @@ gd_analysis = mfrmpy.analyze(
         "selected_plan": {"Rater": 4, "Task": 2},
     },
 )
-for title, frame, note in mfrmpy.tables(gd_analysis):
+for title, frame, note in gd_analysis.tables():
     print(title, frame, note, sep="\n")
 ```
 
@@ -1575,7 +3182,7 @@ multi_ratings = ratings.assign(
     Content=ratings["Score"],
     Language=0.7*ratings["Score"] + 0.2*ratings["Rater"].astype(int),
 )
-multi = mfrmpy.analyze(
+multi = mfrmpy.fit(
     multi_ratings,
     workflow="gd",
     gd_settings={
@@ -1587,13 +3194,13 @@ multi = mfrmpy.analyze(
         "target_population": "Comparable persons, raters and tasks",
     },
 )
-print(mfrmpy.tables(multi, "gd_observed")[0][1])
-print(mfrmpy.tables(multi, "gd_covariance")[0][1])
-print(mfrmpy.tables(multi, "gd_component_diagnostics")[0][1])
-mfrmpy.save_project("multivariate.mfrm", multi)
+print(multi.tables("gd_observed")[0][1])
+print(multi.tables("gd_covariance")[0][1])
+print(multi.tables("gd_component_diagnostics")[0][1])
+multi.save("multivariate.mfrm")
 restored = mfrmpy.load_project("multivariate.mfrm")
-mfrmpy.plot(restored, "gd")                  # specified composite
-mfrmpy.plot(restored, "gd", level="Content") # retained individual outcome
+restored.plot("gd")                  # specified composite
+restored.plot("gd", level="Content") # retained individual outcome
 ```
 
 Specify `score_col` for univariate analysis or `score_cols` for multivariate
@@ -1674,11 +3281,11 @@ cfg = {
     "target_population": "Comparable persons, tasks and task-specific raters",
 }
 preflight = mfrmpy.check_design(nested, workflow="gd", gd_settings=cfg)
-analysis = mfrmpy.analyze(nested, workflow="gd", gd_settings=cfg)
-print(mfrmpy.summary(analysis))
-selected = mfrmpy.tables(analysis, "gd_selected")
-audit = mfrmpy.tables(analysis, ["gd_estimation", "gd_component_support", "gd_excluded_rows"])
-mfrmpy.save_project("nested.mfrm", analysis)
+analysis = mfrmpy.fit(nested, workflow="gd", gd_settings=cfg)
+print(analysis.summary())
+selected = analysis.tables("gd_selected")
+audit = analysis.tables(["gd_estimation", "gd_component_support", "gd_excluded_rows"])
+analysis.save("nested.mfrm")
 restored = mfrmpy.load_project("nested.mfrm")
 ```
 
@@ -1741,6 +3348,69 @@ updated reader. CSV/HTML and plots use these retained results.
 
 ## Results, plots and saved projects
 
+### Report layout and terminology
+
+Reports use English and keep the labels supplied in the input data. The text
+report groups retained tables by topic, using the
+[FACETS output table index](https://www.winsteps.com/facetman64/outputtableindex.htm)
+as a reading guide. A selection keeps its topic number even when earlier tables
+are absent.
+
+| Text heading | Related mfrmpy results |
+| --- | --- |
+| Table 2 | Design and retained ratings |
+| [Table 7](https://www.winsteps.com/facetman64/table7.htm) | Measures and fit, optional [FACETS-style person scoring](#facets-comparison-scope), [fair averages](https://www.winsteps.com/facetman64/fairaverage.htm), rescaling, separation, reliability and agreement |
+| [Table 8.1](https://www.winsteps.com/facetman64/table8_1ratingscale.htm) | Observed category use and step thresholds |
+| [Table 13](https://www.winsteps.com/facetman64/table13.htm) | Conditional bias screening with the main calibration held fixed |
+| mfrmpy results | Other retained outputs, including specified contrasts, quadrature review, group DFF, drift and G/D studies |
+
+Use the model, method, status fields and notes to interpret each result.
+The numbering identifies related subjects. It conveys no numerical equivalence
+to FACETS. For example, an MML standard error depends on the population model.
+An estimate with a withheld interval remains a point estimate.
+`tables()` and CSV exports retain their original titles, fields and ordering.
+
+HTML follows [APA table](https://apastyle.apa.org/style-grammar-guidelines/tables-figures/tables)
+and [figure](https://apastyle.apa.org/style-grammar-guidelines/tables-figures/figures)
+conventions. Tables and figures are numbered separately in display order.
+Read the title above each display and the notes below. Wide tables scroll
+horizontally on screen. Expand **Settings** or **Source** to inspect metadata.
+Check long labels and wide tables at the intended publication size.
+
+### Editable tables and vector figures
+
+For the development checkout, install `python -m pip install ".[figures,word]"`.
+Word uses the optional `python-docx` package. LaTeX export uses only core
+dependencies. Both use the same qualified rows and notes as `tables()`.
+The default `presentation="manuscript"` prints only the table body and
+column headings. Word stores the title and note in each table's alternative
+text. LaTeX keeps them in comments. For a reading copy with visible table
+numbers, panel titles and notes, use `presentation="explained"`. Include
+the applicable qualifications and any reasons for withholding values when
+assembling your manuscript. HTML and text reports keep their own headings.
+
+```python
+analysis.export("design.docx", format="docx", kind="design")
+analysis.export("design.tex", format="latex", kind="design")
+analysis.export("reading.docx", format="docx", kind="design", presentation="explained")
+analysis.export("category.svg", format="svg", kind="category")
+analysis.export("category.pdf", format="pdf", plots=[{"kind": "category"}])
+```
+
+Include the UTF-8 fragment with `\input{design.tex}` after loading
+`\usepackage{array,booktabs,longtable}`. For non-Latin labels use XeLaTeX
+or LuaLaTeX and fonts with the required glyphs. The alias `format="tex"`
+writes the same fragment. Use one-column pages for long tables. Each panel of
+a wide table repeats its first column and the row number. Table numbers
+follow the retained display order. Use CSV for further calculations.
+
+SVG and PDF each contain one Matplotlib plot. Use `kind` or one entry in
+`plots` for options such as `level` or `presentation="explained"`.
+With both omitted, the result uses the same default as `analysis.plot()`.
+Manuscript mode keeps overall captions in file metadata. Retain the
+interpretation notes when inserting the plot in a paper. Use ZIP for
+multiple figures.
+
 ### Plain-text reports and ZIP bundles
 
 For reading and sharing results, use a UTF-8 `.out` (or `.out.txt`) report and a
@@ -1751,13 +3421,13 @@ input specifications, or a claim of identical estimators. FACETS also describes
 a [text Report Output File](https://www.winsteps.com/facetman64/reportoutputfile.htm).
 
 ```python
-mfrmpy.export_out(analysis, "writing.out")
-mfrmpy.export_bundle(analysis, "writing_results.zip", plots=[
+analysis.export("writing.out", format="out")
+analysis.export("writing_results.zip", format="zip", plots=[
     "rater_severity",
     {"kind": "fair_average", "facet": "Rater", "statistic": "FairM"},
 ])
 # Optional: retain the analysis for reopening later.
-mfrmpy.save_project("writing.mfrm", analysis)
+analysis.save("writing.mfrm")
 ```
 
 The ZIP contains `report.out`, `tables/*.csv`, a CSV provenance manifest,
@@ -1769,7 +3439,12 @@ to temporary storage and the destination is replaced only after success. Parent
 directories must already exist. ZIP contents are written incrementally to disk;
 the analysis and selected tables still reside in memory.
 
-`plots=None` (the default) exports the available standard report figures,
+HTML and ZIP accept the same ordered `plots` list of plot names or dictionaries
+of `plot()` arguments. Per-figure options take precedence over report defaults.
+HTML always includes all qualified tables and requires the figures extra,
+even for `plots=[]`.
+
+For ZIP, `plots=None` (the default) exports the available standard report figures,
 including each PCM step-owner's Wright map and category curves. A list selects
 specific plots; PCM requests can specify `level`. `plots=[]` omits figures and
 needs no Matplotlib. The default figures use their usual row limits, including
@@ -1779,17 +3454,31 @@ holds. A failed plot aborts the ZIP rather than silently omitting that output.
 
 Use `kind="fair_average"`, `kind="rater_dff"` or a list of table kinds to limit
 text/CSV construction before export. Plot selection is separate from `kind`.
-`report_text(analysis, kind=...)` returns the same text as a string. No export
+`analysis.report(kind=...)` returns the same text as a string. No export
 performs a fit or automatically fills pending diagnostics; a partial fit's text
 lists its computed and pending outputs.
 
 ### Fair Average and DFF: what is available
 
+Start with the [quick start](../README.md#quick-start) MFRM fit or a reopened
+project. The default fit leaves measures pending, so its Fair Average table
+is empty. Request measures once and use the returned analysis. If you already
+have `details` from the [saved example](../README.md#inspect-or-save-the-result),
+start at the loop.
+
 ```python
-title, fair, note = mfrmpy.tables(analysis, "fair_average")[0]
-print(fair.loc[fair.Facet.eq("Rater")])
-print(note)
+details = analysis.diagnose(outputs="measures")
+for title, fair, note in details.tables("fair_average"):
+    print(title)
+    print(fair.loc[fair.Facet.eq("Person")].head().to_string(index=False))
+    print(note)
 ```
+
+Use `"Rater"` in place of `"Person"` for the four rater rows in this
+example. Read `FairMStatus`, `FairZStatus` and `StatusReason` with the
+points. Even when both raters have `point_only` predictions, their
+[requested difference may be withheld](#reading-disconnected-rating-groups).
+Subtracting the points cannot recover that contrast in logits.
 
 Fair Average is an expected rating on the original score scale. `FairM` evaluates
 the fitted level at the unweighted means of the other fitted locations; for a
@@ -1801,18 +3490,19 @@ described explicitly; numerical identity with FACETS for all designs and extreme
 scores has not been established. See [FACETS' definition and cautions](https://www.winsteps.com/facetman64/fairaverage.htm).
 
 The table retains observed means, both predictions, their availability states
-and hold reasons. Free endpoint levels are withheld. An unbounded JMLE person
+and hold reasons. A fixed benchmark contributes its specified ability to the
+reference mean even when all its scores are at an endpoint. Its fixed value
+has no estimated standard error. Free endpoint levels are withheld. An unbounded JMLE person
 mean makes nonperson FairM unavailable; FairZ may still be available and is
 labelled as a different reference. Calibration blocks withhold predictions in
-the table and plot. For a partial fit, request `diagnose(analysis,
-outputs="measures")` first. Fair Average does not establish that scoring is fair.
+the table and plot. Fair Average does not establish that scoring is fair.
 No fair-score SE/CI or explicit weighted reference-plan prediction is implemented;
 a logit measure SE is not a fair-score SE. The reference-plan/interval separation
 in mfrmr 0.3.2 was consulted, not imported as a Python capability.
 
 DFF already has a [prespecified two-group contrast workflow](#estimate-a-prespecified-two-school-rater-contrast),
 including observed shared works, score-category use, a plot and retained holds.
-Use `tables(analysis, "rater_dff")` or select that kind in the exports. It currently
+Use `analysis.tables("rater_dff")` or select that kind in the exports. It currently
 requires an unanchored RSM/MML with fixed positive population SD,
 and a negative composite group-by-rater facet. Other rubric endpoints,
 category counts and additional facets are computable subject to assignment
@@ -1825,38 +3515,64 @@ differences. Missing observed overlap cannot be supplied by a planned roster.
 
 ### Public output API
 
-The stable public surface is the names in `mfrmpy.__all__`. The bundled
-`mfrmpy._core` modules are implementation details. The distribution excludes
-the legacy `mfrm_app` namespace and unused application/research modules.
-Use the documented API; retained research scripts in the checkout can use
-source-only compatibility bridges. `mfrmpy.types` provides request/envelope
-types and the distribution includes `py.typed` and public function stubs.
+The 15 exported names in `mfrmpy.__all__` consist of 11 functions, two
+classes (`Analysis` and `RatingDesign`), the `ProjectError` exception and
+`__version__`. The package includes type stubs and `py.typed`. Internal
+modules such as `mfrmpy._core` are outside the supported API.
 
-| Function | Result |
+For [prompt-specific design checks](#can-the-plan-separate-between--and-within-prompt-differences),
+import `check_prompt_contrast` from the separately typed public module
+`mfrmpy.explanatory`. It returns a `PromptContrastCheck` dictionary.
+The same module provides [`check_prompt_separation`](#can-a-paired-comparison-have-a-finite-solution)
+for scored pairs. It returns a `PromptSeparationCheck` dictionary.
+Use [`estimate_prompt_contrast`](#how-much-does-relative-severity-change) from
+that module for point estimates. It returns a `PromptContrastEstimate`
+dictionary with the diagnostic and the requested changes.
+The two scored-pair functions accept [`steps="rater"`](#allow-rater-specific-category-steps)
+for stable differences in category use and
+[`steps="rater_feature"`](#when-category-use-changes-with-the-feature)
+for feature-dependent differences on a declared rubric. The default is `"common"`.
+All three functions accept an optional [`PromptAllocation`](#compare-allocation-and-recording-conditions)
+mapping. When supplied, the additional `allocation` entry is a
+`PromptAllocationCheck` dictionary.
+
+| Module function | Purpose |
 |---|---|
-| `check_design(data, **settings)` | Optimization-free preflight for MFRM connectivity, structural rank and category support or G/D balance. Accepts `design=` for MFRM. |
-| `generate_rating_schedule(works, *, window_sizes, ...)` | Seeded single-rater schedule with optional reference works and an exact additional presentation budget. |
-| `compare_rating_schedules(candidates, *, target, reference_budget, simulate, ...)` | Target-specific detection and false-positive counts on selection and confirmation allocations. |
-| `check_rating_schedule(schedule, **columns)` | Score-free identification checks by evaluated unit and by submitted work. |
-| `check_presentation_order(schedule, **columns)` | Score-free audit of shared speakers, replayed recordings, and task, position and window contrasts in one session. |
-| `analyze(data, **settings)` | Retained analysis dictionary, including inputs, settings, identities and qualification |
-| `summary(analysis)` | One-screen DataFrame of design counts, qualification state, hold reasons and available table/plot kinds |
-| `tables(analysis, kind=None)` | List of `(title, pandas.DataFrame, note)` tuples (optionally filtered by `kind`, e.g. `"measures"`, `"steps"`/`"thresholds"`, `"reliability"`, `"agreement"`, `"bias"`, `"intervals"`, `"joint"`, `"anchor_sensitivity"`, `"gd"`) |
-| `export_csv(analysis, directory, kind=None)` | Atomically write selected qualified CSV tables and `00_manifest.csv` (with current and saved reasons) |
-| `report_text(analysis, kind=None)` | Plain-text string of selected qualified tables, notes and availability states; no optional dependency |
-| `export_out(analysis, path, kind=None)` | Atomically write the plain-text report, typically `.out` or `.out.txt` |
-| `export_bundle(analysis, path, kind=None, plots=None)` | ZIP of the text report, CSVs, PNG/SVG figures and provenance manifest; `plots=[]` needs no plotting extra |
-| `load_example()` | A new DataFrame containing the bundled synthetic writing example |
-| `save_project(path, analysis)` | Atomically write a validated `.mfrm` archive |
-| `load_project(path)` | Validate and restore an archive without refitting; malformed archives raise `ProjectError` |
-| `plot(analysis, kind="wright", **options)` | Matplotlib Figure; requires `figures` extra |
-| `report_html(analysis, **options)` | Standalone HTML string (`facet`/`statistic` or `pathway_facet`/`pathway_statistic`); requires `figures` extra |
+| `fit(data, *, outputs=(), **settings)` | Fit a many-facet model, run a G/D study or smooth rater drift on calibrated works |
+| `load_project(path)` | Validate and reopen a saved analysis without refitting |
+| `load_example()` | Read a fresh copy of the bundled writing ratings |
+| `check_design(data, **settings)` | Check MFRM connectivity, rank and categories or G/D balance. Use `mfrmpy.types.DesignSettings` for typed keyword dictionaries. |
+| `check_rater_contrast(data, **settings)` | Check assignment evidence for a rater or group difference |
+| `paired_rater_interval(data, *, work, difference, level=.95, retention_ratio=1, additional_raters=(), cluster=None, method="conditional")` | [Compare two raters directly](#two-raters-on-the-same-works), [on repeated works](#repeated-works-by-the-same-person), [under selective omissions](#selective-omissions-on-repeated-works) or [through other raters](#a-comparison-through-other-raters) |
+| `prepare_rater_dff_data(data, *, rater, group, cell_facet)` | Copy data with composite rater-by-group levels |
+| `generate_rating_schedule(works, **settings)` | Create a seeded schedule and optional reference presentations |
+| `check_rating_schedule(schedule, **columns)` | Check identification by unit and work, including speakers and recordings |
+| `compare_rating_schedules(candidates, **settings)` | Compare detection and false positives on selection and confirmation allocations |
+| `compare_assumptions(ratings, scenarios, **settings)` | Compare posterior summaries and rating evidence across measurement assumptions |
+
+Use `print(analysis)` for a brief overview. The interactive representation
+also omits raw ratings. The following methods belong to results returned by
+`fit()` and `load_project()`. Assign the return value when adding diagnostics or
+comparisons. Reopening a file and requesting output do not refit a model.
+
+| Result method | Return value and options |
+|---|---|
+| `analysis.diagnose(outputs="standard", ...)` | Analysis with selected diagnostics or supplementary requests |
+| `analysis.with_rater_dff(**options)` | Analysis retaining the prespecified group contrast and assignment evidence |
+| `analysis.with_anchor_sensitivity(**options)` | Analysis with fits for the named anchoring scenarios |
+| `analysis.category_design(levels=..., theta=0.0, joint=False)` | Category weights and probabilities for one facet profile |
+| `analysis.summary()` | DataFrame of design counts, reporting conditions and available outputs |
+| `analysis.tables(kind=None)` | List of `(title, DataFrame, note)` tuples. Select one kind or a list such as `["measures", "steps"]`. Use `"quadrature"` for automatic MML attempts. |
+| `analysis.plot(kind=None, **options)` | Matplotlib figure. Defaults to the Wright map for MFRM and a D-study plot for standalone G/D. For PCM, choose a step owner with `level` |
+| `analysis.report(format="text", ...)` | String. Text accepts `kind`. HTML includes all tables and accepts `plots`, presentation and pathway options. HTML needs the figures extra |
+| `analysis.export(path, *, format, kind=None, plots=None)` | CSV directory (`format="csv"`) returns a list of paths. Text (`"out"`), ZIP, [Word, LaTeX, SVG and PDF](#editable-tables-and-vector-figures) each return a path. ZIP, SVG and PDF accept `plots` |
+| `analysis.save(path, compress=True)` | Atomically save a validated `.mfrm` project, returning `None` |
 
 `analysis["result"]` and `analysis["diagnostics"]` retain raw MFRM output;
 `analysis["gd_analysis"]` retains G/D results. The nested implementation
 schema is internal; use `.mfrm` files to retain analyses across sessions rather
 than serializing or modifying this dictionary yourself. For reporting, use
-`tables` or `export_csv`, keeping the notes and `SEUse`/`CIUse`/`Use`/`StatusReason`
+`analysis.tables()` or `analysis.export(..., format="csv")`, keeping the notes and `SEUse`/`CIUse`/`Use`/`StatusReason`
 fields:
 
 - **Distinct run qualification states:** `stat.jmle.identifiability_audit_size_limit`
@@ -1864,13 +3580,22 @@ fields:
   (proven structural rank deficiency / disconnected subsets), and
   `stat.estimation.optimizer_termination_unverified` (non-convergence) are reported
   separately rather than merged under one hold code.
+- **JMLE score separation** (`stat.jmle.no_finite_structural_mle`) can occur
+  even with a full-rank design. Inspect the ratings on linking works. A
+  failed separation check (`stat.jmle.separation_check_unavailable`) also
+  withholds results. Both states keep terminal values in the technical record.
 - **Exploratory SEs and intervals (`screening_only` / `SupportsFormalInference = False`):**
-  Converged JMLE (including size-limited dense audits without proven disconnection)
-  and converged fixed-SD MML display finite `ModelSE`, `RealSE = ModelSE * sqrt(max(Infit, 1))`
+  Eligible JMLE and numerically reviewed MML fits display finite
+  `ModelSE`, `RealSE = ModelSE * sqrt(max(Infit, 1))`
   and exploratory normal bands with explicit `Basis`, `SEUse = "screening_only"`,
   `CIUse = "screening_only"` and `SupportsFormalInference = False`. Non-converged,
-  structurally rank-deficient, free-SD MML, fixed-constraint and extreme-endpoint
-  rows withhold SEs and intervals (`""`, not zero).
+  structurally rank-deficient, separated, fixed-constraint and extreme-endpoint
+  rows withhold SEs and intervals (blank cells). For estimated-SD MML,
+  `Observed info (estimated-SD)` includes the fitted SD's contribution to
+  uncertainty. Older archives containing only conditional fallback errors
+  withhold those errors. Refit the original ratings with the same settings
+  to obtain the reviewed output. The same joint covariance supports requested
+  levels and contrasts after a successful estimated-SD review.
 - **Four-series reliability and counts:** `Separation and Reliability by Facet`
   reports all four combinations of `SEMode` (`model` vs `fit_adjusted`) and
   `DistributionBasis` (`sample` ddof=1 vs `population` ddof=0), alongside `Levels`,
@@ -1882,7 +3607,7 @@ fields:
   matching observed ratings. Dependence between ratings of the same work can
   make person separation and empirical EAP reliability look higher than the
   accuracy obtained on such data.
-- **Observed-score agreement:** `tables(analysis, "agreement")` reports exact
+- **Observed-score agreement:** `analysis.tables("agreement")` reports exact
   and adjacent agreement, model-expected exact agreement, ordinal, nominal
   and interval Krippendorff's alpha, and a table of shared contexts and score
   differences for each element pair. Alpha uses the pooled score distribution
@@ -1902,25 +3627,25 @@ fields:
   below 1 (where the Wilson–Hilferty approximation is unstable) or when a scope includes
   JMLE extreme-score boundary proxies; single-observation free JMLE levels
   withhold zero-d.f. mean squares (`unavailable_zero_df`); unbounded endpoint
-  facet levels, zero-count internal/boundary score categories (`stat.category.*`),
-  and disconnected MML cohorts (`stat.mml.population_assumption_linked`) withhold
-  unqualified estimates, SEs, specified intervals, joint interactions and bias;
-  and `ObservedCategories`, agreement notes and G/D metadata flag constant-score
+  facet levels and zero-count internal/boundary score categories (`stat.category.*`)
+  can restrict estimates, SEs, specified intervals, joint interactions and bias.
+  For disconnected MML cohorts, check [which locations can be compared](#reading-disconnected-rating-groups).
+  `ObservedCategories`, agreement notes and G/D metadata flag constant-score
   levels explicitly.
-- **Shared re-display and saved provenance:** `tables`, `plot`, `report_html` and
-  `export_csv` apply the same qualification rules to fresh and reopened `.mfrm`
+- **Shared re-display and saved provenance:** `tables()`, `plot()`, `report()` and
+  `export()` apply the same qualification rules to fresh and reopened `.mfrm`
   projects while retaining original archived values and save-time reasons (`Saved*`
   columns, `00_manifest.csv` and HTML archive notes).
 - **Cross-package numerical alignment (`mfrmr` 0.3.0 / `TAM` / `ConQuest`):** Fixed-SD
-  MML defaults to `quad_points=31`. Each requested interval or joint interaction has its own gradient and quadrature sensitivity checks at the fitted point. A converged fit can still have withheld intervals, including in the bundled writing example. Earlier archives retain their fitted quadrature count. `analyze` /
+  MML defaults to `quad_points=31`. Each requested interval or joint interaction has its own gradient and quadrature sensitivity checks at the fitted point. A converged fit can still have withheld intervals, including in the bundled writing example. Earlier archives retain their fitted quadrature count. `fit` /
   `check_design` accept `noncenter_facet` (e.g. `noncenter_facet="Task"` to match
   `TAM` `constraint="cases"` and `ConQuest` `lconstraints=cases`) and
-  `positive_facets`. `Step Thresholds` (`tables(analysis, "steps")`) reports centered
+  `positive_facets`. `Step Thresholds` (`analysis.tables("steps")`) reports centered
   adjacent-category thresholds, observed transition counts, disorder flags, and
   exploratory `screening_only` SEs/bands (full observed-information delta-method SEs
   including the sum-to-zero final step for MML; analytical conditional step-information
   SEs for JMLE). `Specified intervals` includes explicit `SupportsFormalInference = False`
-  and `Reason` columns, and conditional `Bias` (`tables(analysis, "bias")`) reports
+  and `Reason` columns, and conditional `Bias` (`analysis.tables("bias")`) reports
   `ObsScore`, `ExpScore`, `ObsExpAvg`, `BiasSize`, `SE`, `Z`, `LR_ChiSq`, and 1-d.f.
   conditional likelihood-ratio `LR_Prob` under `Use = "screening_only"`
   (`SupportsFormalInference = False`), withholding uncertainty under calibration or
@@ -1934,32 +3659,146 @@ fields:
   `DistributionBasis = "population"`).
 
 With the optional figures dependency installed, `plot()` returns an English-labelled
-figure with axes, units, legends and any panel labels. In version 0.3.0,
-the default is `presentation="manuscript"`. Add your own title with
+figure with axes, units, legends and any panel labels. Figures use a white
+background and sans serif text. The palette samples Matplotlib's viridis,
+the same palette family as [ggplot2 option D](https://ggplot2.tidyverse.org/reference/scale_viridis.html).
+Lines use its darker range for contrast on white. A signed heatmap uses
+two hues centered on zero. Category curves use markers and line patterns
+so that readers can distinguish them in grayscale. The default is
+`presentation="manuscript"`. Add your own title with
 `figure.suptitle("Your title")`, or use `presentation="explained"` for the
-package title and notes inside the graphic. HTML places captions below the
-graphic by default and honors an explicitly saved presentation setting.
-The bundle manifest records each figure's caption.
+package title and brief reading cues. Interval plots put the direction on
+the axis and any precision warning beside the estimate. Both modes keep
+the reason for a withheld comparison in the graphic.
+
+In HTML, open **Figure notes** below a plot to see its full caption and
+reading guide when available. HTML honors an explicitly saved presentation
+setting. SVG and PDF metadata and the ZIP manifest retain the full caption.
+
+**Pathway map.** The default horizontal coordinate is Infit mean square
+(`statistic="Infit"` or `"InfitMnSq"`), with a reference of 1. Choose
+`"Outfit"` or a standardized statistic explicitly when needed.
+
+**Bubble chart.** The legend names the variable used for marker size. If
+every displayed point has a positive exploratory `ModelSE`, size increases
+with that value. Otherwise size reflects the number of ratings used for
+fit (`N_Fit`) for every point. If those counts are incomplete, all markers
+have the same size. Sizes are scaled within a plot. The centers give the
+fit statistic and the location in logits.
+
+#### Reading disconnected rating groups
+
+When groups of raters have no common ratings or anchors linking them,
+the MML fit may still place their coefficients on one axis through the
+assumed population distribution. A point on that axis does not establish
+a comparison between unlinked groups. The development build keeps the
+warning in standalone Wright maps, rater and facet profiles, pathway maps,
+bubble charts and fair-average plots when they display these locations.
+
+Check the requested pair with `check_rater_contrast` and read the
+`Status`, `Reason` and `CIUse` columns of `analysis.tables("intervals")`.
+For `stat.mml.population_assumption_linked`, the general measures table
+can retain technical estimates while the requested difference and its
+interval are blank. Do not subtract those coefficients to replace the
+withheld difference. Check which works have scores from both groups.
+Reopening an rc2 project and exporting the figure again restores the
+warning without refitting.
+
+**Residual PCA.** With `compute_pca=True`, `plot("pca")` shows a scree plot.
+The percentages use all retained eigenvalues, including those beyond the
+15 displayed bars. `plot("pca_loadings", top_n=10)` draws a correlation
+circle inspired by [FactoMineR variable maps](https://rdrr.io/cran/FactoMineR/man/plot.PCA.html).
+The axes are the first two components of the fitted residual matrix.
+Coordinates divide each loading by the square root of the corresponding
+matrix diagonal, which can exceed one after a positive-definiteness
+correction. Arrows label the columns with the largest sum of squared
+coordinates. Gray points retain the others. Interpret angles cautiously
+when vectors are short or observations barely overlap. Axis signs are
+arbitrary. Use `view="pc1"` for the signed loading plot or `view="circle"`
+to require two components. The default falls back to PC1 when necessary.
+
+**Interaction cells.** `plot("bias")` shows descriptive conditional shifts
+in panels on the first facet's measure scale. Use `view="heatmap"` for
+the matrix. `plot("joint", style="halfeye")` shows the jointly fitted
+predictor shifts by cell. The whiskers are retained pointwise intervals.
+Shading uses a normal approximation with the retained SE and equal peak
+heights. The default `style="forest"` omits the shading. Positive joint
+shifts raise expected scores. A requested cell contrast remains available
+in `tables("joint")` and is excluded from the panels. Dedicated contrast
+plots for requested intervals, group DFF and anchor sensitivity retain
+their original estimands.
 
 ```python
 from pathlib import Path
 
 step_facet = analysis["fit_settings"].get("step_facet")
 level = str(data[step_facet].iloc[0]) if step_facet else None
-figure = mfrmpy.plot(analysis, "wright", level=level)
+figure = analysis.plot("wright", level=level)
 figure.savefig("wright.png", dpi=300)
-Path("report.html").write_text(mfrmpy.report_html(analysis), encoding="utf-8")
+Path("report.html").write_text(analysis.report("html"), encoding="utf-8")
 ```
 
 Other figure kinds include:
 - Core maps & curves: `"pathway"` (alias `"fit_pathway"`; `statistic="Infit"|"Outfit"|"InfitZSTD"|"OutfitZSTD"`), `"category"` (alias `"ccc"`), `"expected"` (alias `"tcc"`), and `"information"` (category Fisher information and conditional SE).
-- Facet & rubric profiles: `"facet"`, `"rater_severity"`, `"step"` (alias `"thresholds"`), `"bubble"`, and `"fair_average"` (`statistic="FairM"|"FairZ"`).
+- Facet & rubric profiles: `"facet"`, `"rater_severity"`, `"rater_network"`, `"step"` (alias `"thresholds"`), `"bubble"`, and `"fair_average"` (`statistic="FairM"|"FairZ"`). The rater profile uses the retained anchor comparison's rater facet or the column `Rater`. For other names specify `facet=` explicitly.
 - Residual & supplementary diagnostics: `"unexpected"`, `"residual_qq"`, `"pca"` (alias `"residual_pca"`), `"pca_loadings"`, `"bias"`, `"bias_ranked"`, `"interval"`, `"joint"`, and `"gd"`.
 
 PCM Wright maps and category curves require `level` (a step-facet level), while `"step"`, `"expected"`, and `"information"` accept `level` for a single step-facet level or `level=None` to overlay all step-facet levels; supplementary requests use their
 zero-based `index`. Retained results are reused; plotting and reopening must
 not recompute estimation. Unsupported requests can produce a reason-bearing
 figure rather than a numerical result.
+
+#### Rating networks, peer assignments and group effects
+
+For a fitted MFRM, use `analysis.plot("rater_network", facet="Rater")`.
+Each edge counts distinct combinations of the person and **all** remaining
+modeled facets scored by both raters. For example, two raters may share
+a writer but score different tasks and thus have no edge. The usual rater
+facet can be omitted. Use the actual facet name for a custom column.
+
+To choose a different key or inspect a planned assignment before fitting,
+pass a DataFrame to `mfrmpy.plots`. Each function returns a Matplotlib
+figure and uses the same `presentation` options as `Analysis.plot`.
+
+```python
+import pandas as pd
+from mfrmpy import plots
+
+roster = pd.DataFrame({
+    "Rater": ["A", "B", "C", "A"], "Speaker": ["C", "C", "A", "B"],
+    "Performance": ["C1", "C1", "A1", "B1"], "Item": ["Content"] * 4,
+    "Panel": [1, 1, 2, 1], "Score": [3, 4, 2, None],
+})
+options = dict(rater="Rater", units=["Performance", "Item"], group="Panel")
+network = plots.rater_network(roster, **options)
+matrix = plots.peer_matrix(roster, target="Speaker", **options)
+observed = plots.peer_matrix(roster, target="Speaker", score="Score", **options)
+network.savefig("network.svg", bbox_inches="tight")
+
+estimates = pd.DataFrame({"Team": ["G1", "G2"], "Estimate": [.2, -.3],
+                          "Lower": [-.2, -.7], "Upper": [.6, .1]})
+effects = plots.group_effects(estimates, group="Team", estimate="Estimate",
+                              lower="Lower", upper="Upper")
+```
+
+- Omit `score` to count assignments. Supply it to exclude missing scores.
+  Repeated ratings count once per unit. Include an occasion in `units`
+  when occasions should count separately. Provide one home group per
+  rater for grouped layouts. Dashed edges cross groups. A connected graph
+  alone cannot establish identification or precision for a contrast.
+- In the matrix, rows give and columns receive ratings. Both axes share
+  the same person IDs. Blanks mean no matching record. A and B both
+  rate C in the example, yielding one undirected edge and two directed
+  cells. A's planned rating of B disappears when `score` is supplied.
+- For group effects, supply one estimate per group or one per group
+  and `method`. Optional `lower` and `upper` columns give actual interval
+  endpoints. Describe their construction in the caption. Omit both for
+  points alone. Use `reference` for a known value per group in a simulation
+  and `xlim` for a shared range across figures. All series must use the same
+  scale and target. The plot fits no model. A shared effect cannot identify
+  an individual student's contribution.
+
+#### Saved analysis files
 
 Saved `.mfrm` projects use the existing desktop/Web archive schema with
 deterministic outer gzip compression (`\x1f\x8b`) by default; `load_project`
@@ -1973,16 +3812,16 @@ The package API version and the shared engine version are distinct.
 
 ## API and compatibility policy
 
-The supported API is the exported functions documented above, `ProjectError`
-and `__version__`. `analyze` accepts the settings and workflows documented in
+The supported API includes the functions and methods above, `Analysis`, `RatingDesign`, `ProjectError`
+and `__version__`. `fit` accepts the settings and workflows documented in
 this guide. `ProjectError` is a `ValueError` subclass for invalid/unsupported
 project contents; filesystem errors such as a missing file remain normal
 Python I/O errors.
 
-Within **0.3.x**, patch releases preserve these public names, documented
+Within **0.4.x**, patch releases preserve these public names, documented
 arguments and return types. Additive options and bug fixes are allowed. Before
 1.0, an incompatible public API change requires a new minor release, such as
-0.3.0, with migration instructions in the changelog. Private `mfrmpy._core` helpers,
+0.4.0, with migration instructions in the changelog. Private `mfrmpy._core` helpers,
 nested raw-result fields, table display order and exact wording are outside
 this compatibility promise. Keep interpretation notes with exported results.
 
@@ -1997,11 +3836,18 @@ or withhold an output; such changes belong in the changelog. For reproducible
 research, retain the original `.mfrm` file and record the package, source and
 dependency versions. Reopening preserves archived estimates and applies current reporting rules.
 When a legacy fit used different score categories or different `score_k` facet IDs than the retained input, loading warns and `summary()` explains how to refit. Numerical tables, figures and exports from such a fit require a new analysis.
+Use the numeric `Estimate`, `SE`, `Lower` and `Upper` columns of available
+specified intervals for calculations. The compact `Interval` text is for
+reading. Keep `IntervalLevel`, `CIEligible`, `CoverageQualified` and `Reason`
+with the results. Numerical eligibility gives no assurance of finite-sample
+coverage. Extremely small or large levels that collapse a two-sided normal
+quantile to the midpoint or endpoint in floating point are rejected.
+
 Stored specified intervals and joint interactions verify their numerical source and runtime; a mismatch withholds the corresponding output. For an older unavailable G/D result with zero object variance, rerun the G/D study to obtain the corrected coefficients.
 
 Cell density counts unique person-by-facet cells. Repeated ratings count toward the total number of ratings. A size-limited rank check reports unknown nullity. In designs with disjoint rater pools, fixing one rater anchors only estimable levels; a group mean supplies one constraint. Inspect the status of the requested level or contrast.
 
-For a CSV export, read `00_manifest.csv` and resolve each `File` relative to its directory. The manifest identifies the analysis, archived content, exporting version, and SHA-256 of each table. A table keeps its original column names and values when an export metadata name collides with a data column. The manifest always supplies `AnalysisID`, `ContentFingerprint`, `Title` and `Note`. Its `CIEligible` flag records whether any row of that table presents an interval. `CoverageQualified` records the separate coverage assessment. Re-export switches the manifest after all new tables have been written. If the selection contains no tables, `export_csv` returns `[]` and preserves the previous export. Files added by the user are preserved.
+For a CSV export, read `00_manifest.csv` and resolve each `File` relative to its directory. The manifest identifies the analysis, archived content, exporting version, and SHA-256 of each table. A table keeps its original column names and values when an export metadata name collides with a data column. The manifest always supplies `AnalysisID`, `ContentFingerprint`, `Title` and `Note`. Its `CIEligible` flag records whether any row of that table presents an interval. `CoverageQualified` records the separate coverage assessment. Re-export switches the manifest after all new tables have been written. If the selection contains no tables, `analysis.export(..., format="csv")` returns `[]` and preserves the previous export. Files added by the user are preserved.
 
 ## Privacy, license and citation
 

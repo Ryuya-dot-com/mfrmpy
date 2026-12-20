@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="description" content="Wright map, category probabilities, fit diagnostics and rater severity for 960 synthetic ratings in a many-facet Rasch writing assessment.">
+<link rel="icon" href="data:,">
+<title>Writing assessment | mfrmpy</title>
+<style>
+:root {
+  --ink: #182c39;
+  --secondary: #495c65;
+  --link: #155d68;
+  --line: #c1cdd0;
+  --serif: Georgia, "Times New Roman", serif;
+  --sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+  color: var(--ink);
+  font: 100%/1.5 var(--sans);
+  background: white;
+}
+* { box-sizing: border-box }
+body { max-width: 75rem; margin: 0 auto; padding: 0 1.5rem 2rem }
+header, nav, .probe, footer { display: flex; align-items: baseline; flex-wrap: wrap; gap: .5rem 1.5rem }
+header, footer { justify-content: space-between }
+header { padding: 1rem 0 .65rem; border-bottom: 1px solid var(--ink) }
+header p, figure, p { margin: 0 }
+header p { font: italic 1.05rem var(--serif) }
+header strong { margin-right: 1rem; font: bold 1.55rem var(--serif); letter-spacing: -.045em }
+nav, button, footer, .probe, caption a, summary { font: .875rem/1.5 var(--sans) }
+button { border: 0; background: none; cursor: pointer; padding: 0 }
+button, a { color: var(--link); text-underline-offset: .22em; text-decoration: underline; text-decoration-thickness: 1px }
+a:hover, button:hover { color: var(--ink); text-decoration-thickness: 2px }
+:focus-visible { outline: 2px solid #166b92; outline-offset: 3px }
+[hidden] { display: none !important }
+#download svg { vertical-align: -.14em; margin-right: .35em }
+h1, h2 { font-family: var(--serif); font-weight: normal; text-wrap: balance }
+h1 { font-size: clamp(1.85rem, 3.2vw, 2.4rem); line-height: 1.14; margin: 1.25rem 0 .45rem; letter-spacing: -.02em }
+h2 { font-size: 1.38rem; line-height: 1.3; margin: 0 0 .4rem }
+.lead, figcaption, section p { font: 1.07rem/1.52 var(--serif) }
+.lead { color: #334952; margin-bottom: 1rem }
+.controls {
+  display: grid;
+  grid-template-columns: 1.12fr 1fr 1fr .92fr 1.05fr 1fr 1.05fr auto;
+  align-items: end;
+  gap: .8rem 1.3rem;
+  border-block: 1px solid var(--line);
+  padding: .65rem 0 .85rem;
+}
+label { color: var(--secondary); font-size: .81rem; display: block; min-width: 0 }
+select {
+  display: block;
+  width: 100%;
+  min-height: 2rem;
+  font: 500 .94rem var(--sans);
+  border: 0;
+  border-bottom: 1px solid #869ba4;
+  border-radius: 0;
+  padding: .2rem 0;
+  color: var(--ink);
+  background: white;
+  cursor: pointer;
+}
+select:hover { border-color: var(--link) }
+#restore { min-height: 2rem }
+#pan, #settings { display: none }
+#hist-logit-axis { pointer-events: none }
+#panel { overflow-x: auto; margin: .35rem 0 0; padding: 0 0 .15rem }
+#chart { min-width: 960px }
+#chart svg { display: block; width: 100%; height: auto }
+#chart g[id^="point-"] { cursor: pointer; outline: none }
+#chart g[id^="point-"]:focus-visible use { stroke: #17272e !important; stroke-width: 2 !important }
+.probe {
+  border-block: 1px solid var(--line);
+  padding: .45rem 0;
+  min-height: 3.1rem;
+  gap: .25rem 1.2rem;
+  color: var(--secondary);
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.probe label { display: flex; align-items: baseline; gap: .65rem; font-size: inherit; color: var(--ink) }
+.probe select { width: 6.4rem; font-size: inherit; min-height: 1.85rem }
+#selection { display: flex; gap: .1rem 1.4rem; flex-wrap: wrap }
+#selection strong { color: var(--ink) }
+#reset { margin-left: auto }
+figcaption { margin: 1rem 0 1.25rem; max-width: 68em }
+figcaption b { font: bold .92rem var(--sans); margin-right: .4rem }
+#methods, #tables { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem 3rem }
+#methods, #estimates, footer { padding-top: 1.1rem; border-top: 1px solid var(--line) }
+section { margin: 0 0 1.5rem; scroll-margin-top: 1rem }
+section p + p { margin-top: .6rem }
+summary { cursor: pointer; color: var(--link); padding: .35rem 0; width: fit-content }
+.table-wrap { min-width: 0; overflow: auto }
+table { border-collapse: collapse; width: 100%; font: .875rem/1.35 var(--sans); font-variant-numeric: tabular-nums }
+caption { font: 1.12rem var(--serif); padding: .85rem 0 .6rem; text-align: left }
+caption a { margin-left: .65rem }
+td, th { text-align: left; white-space: nowrap; padding: .35rem .55rem; border-bottom: 1px solid #dae0e2 }
+tbody th { font-weight: normal }
+td:last-child, th:last-child { text-align: right }
+thead th { border-block: 1px solid var(--ink) }
+footer { color: var(--secondary); font-size: .81rem }
+@media (max-width: 71rem) {
+  .controls { grid-template-columns: repeat(4, minmax(0,1fr)) }
+}
+@media screen and (max-width: 1008px) {
+  #pan { display: flex; flex-wrap: wrap; gap: .35rem 1rem; margin-top: .9rem; font-size: .875rem }
+  #pan button { min-height: 1.8rem }
+}
+@media (max-width: 53rem) {
+  #methods, #tables { grid-template-columns: minmax(0,1fr) }
+  body { padding-inline: 1rem }
+  header p { font-size: .94rem }
+  header strong { margin-right: .65rem }
+  nav { gap: 1.1rem }
+}
+@media (max-width: 36rem) {
+  .controls { grid-template-columns: 1fr 1fr; gap: .5rem 1.15rem }
+  header { padding-top: .65rem }
+  header p span { display: none }
+  header strong { font-size: 1.35rem; margin-right: 0 }
+  nav, nav button { font-size: .81rem }
+  nav { gap: .85rem }
+  h1 { margin-top: 1rem }
+  .lead, figcaption, section p { font-size: 1rem }
+  select { font-size: 1rem }
+  .probe { gap: .6rem 1rem }
+  #selection { width: 100%; order: 3; gap: .1rem .8rem }
+  td, th { padding-inline: .3rem }
+  #pan { justify-content: space-between; gap: .5rem }
+}
+@media screen and (max-width: 53rem) {
+  #settings { display: block; width: 100%; text-align: left; border-top: 1px solid var(--line);
+              padding: .6rem 0; text-decoration: none; font-weight: 600 }
+  #settings::before { content: "▸"; display: inline-block; width: 1.1rem }
+  #settings[aria-expanded="true"]::before { content: "▾" }
+  #settings[aria-expanded="false"] + .controls { display: none }
+  #pan { margin-top: 0; padding-top: .4rem; border-top: 1px solid var(--line) }
+}
+@media print {
+  @page { size: landscape; margin: 10mm 12mm }
+  body { max-width: none; padding: 0 }
+  header { padding-top: 0 }
+  nav, .controls, .probe, #pan, #estimates, footer, #cursor, #target, noscript { display: none !important }
+  #panel { overflow: visible }
+  #chart { min-width: 0; max-width: 235mm; margin: auto }
+  #hist-logit-axis { transform: none !important }
+  h1 { margin-top: .45rem; font-size: 18pt }
+  header strong { font-size: 14pt }
+  .lead, figcaption, section p { font-size: 10.5pt; line-height: 1.3 }
+  .lead { margin-bottom: 0 }
+  figcaption { margin: .35rem 0 .6rem; max-width: none }
+  #methods { display: block; padding-top: .55rem; margin: 0 }
+  #methods h2, #methods .detail { display: none }
+  #methods p { display: inline }
+}
+#figures { display: flex; flex-wrap: wrap; column-gap: 2rem; row-gap: 0; border-bottom: 1px solid var(--line) }
+#figures a { padding: .68rem 0 .53rem; text-decoration: none; color: var(--secondary); border-bottom: 2px solid transparent }
+#figures a:hover { color: var(--link); border-color: var(--line) }
+#figures a[aria-current] { color: var(--ink); font-weight: 600; border-color: var(--ink) }
+article + article { border-top: 1px solid var(--ink) }
+html.interactive article { border: 0; scroll-margin-top: 15rem }
+.tools { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem 1.4rem; border-block: 1px solid var(--line); padding: .65rem 0 .85rem }
+.tools label { flex: 1 1 7rem }
+.tools label:first-child { flex-grow: 1.4 }
+.tools .slider { flex: 2 1 12rem }
+.slider output { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; float: right }
+input[type="range"] { accent-color: var(--link); height: 2rem; display: block; width: 100%; margin: 0 }
+.tools button { min-height: 2rem }
+.diagram { display: grid; grid-template-columns: minmax(0, 1fr) 17rem; align-items: center; gap: 1.7rem; padding: .8rem 0 .5rem }
+.graph { overflow-x: auto; min-width: 0 }
+.graph svg { display: block; width: 100%; height: auto; min-width: 620px }
+#category .graph { cursor: crosshair }
+#fit .graph g[role=button], #severity .graph g[role=button] { cursor: pointer; outline: none }
+.graph g[role=button]:focus-visible use { stroke: #17272e !important; stroke-width: 2 !important }
+.readout { font-variant-numeric: tabular-nums }
+.readout h2 { font-size: 1.17rem; margin-bottom: .75rem }
+.readout p { color: var(--secondary); font: .91rem/1.5 var(--sans); margin-top: .85rem }
+.readout table { font-size: .91rem }
+.readout th, .readout td { padding: .48rem .1rem }
+.readout tr.emphasis { color: var(--link) }
+.readout .emphasis :is(th,td) { font-weight: bold }
+.readout .bar { width: 50%; vertical-align: middle }
+.bar span { display: block; height: .55rem }
+article:not(#wright) figcaption { padding-top: .85rem; border-top: 1px solid var(--line) }
+.notes { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 1.4rem 3rem; padding-top: 1.1rem; border-top: 1px solid var(--line) }
+.fig-data { border-top: 1px solid var(--line); padding-top: 1rem }
+.fig-data table :is(td,th) { text-align: right }
+.fig-data :is(td,th):first-child, .fig-data:not(#category-estimates) :is(td,th):nth-child(2) { text-align: left }
+.fig-data .table-wrap { max-height: 28rem }
+.fig-data thead th { position: sticky; top: 0; background: white }
+@media screen and (max-width: 61rem) {
+  .diagram { grid-template-columns: 1fr; gap: .2rem }
+  .readout { display: grid; gap: .5rem 1rem; grid-template-columns: 2fr 3fr; align-items: start }
+  .readout h2 { margin-top: .6rem }
+  .readout table { grid-column: 2; grid-row: 1 / 3 }
+  .readout p { margin-top: 0 }
+}
+@media screen and (max-width: 43rem) {
+  #figures { column-gap: 1rem; justify-content: space-between; font-size: .82rem }
+  #figures a { padding-block: .48rem .33rem }
+  .tools { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .45rem 1.1rem }
+  .tools .slider { grid-column: 1 / -1; grid-row: 1 }
+  .notes { grid-template-columns: 1fr }
+  .readout { display: block }
+  .readout p { margin-top: .7rem }
+  .readout th, .readout td { padding-block: .31rem }
+  .graph svg { min-width: 560px }
+  .graph.compact svg { min-width: 0 }
+  .graph { padding-bottom: .45rem }
+}
+@media screen and (max-width: 32rem) {
+  #figures { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem }
+  #figures a { width: max-content; max-width: 100% }
+}
+@media print {
+  article { border: 0 !important }
+  article:not([hidden]) ~ article { break-before: page }
+  .tools, .fig-data, #figures { display: none }
+  .diagram { grid-template-columns: minmax(0, 1fr) 55mm; gap: 6mm; padding: .2rem 0 }
+  .graph { overflow: visible }
+  .graph svg { min-width: 0 }
+  .readout table, .readout p { font-size: 9pt }
+  .readout th, .readout td { padding-block: .2rem }
+  .readout h2 { font-size: 11pt }
+  .readout p { margin-top: .4rem }
+  .notes { padding-top: .4rem; gap: 1.5rem; margin: 0 }
+  .notes h2 { font-size: 11pt; margin: 0 }
+}
+</style>
+</head>
+<body>
+<header id="top">
+  <p><strong>mfrmpy</strong><span>Many-facet Rasch measurement</span></p>
+  <nav aria-label="Page sections and figure download">
+    <a href="#methods" id="method-link">Methods</a>
+    <a href="#estimates" id="estimate-link">Estimates</a>
+    <button id="download" hidden><svg width="14" height="15" viewBox="0 0 14 15" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M7 0v10M3 6l4 4 4-4M1 10v4h12v-4"/></svg>Save SVG</button>
+  </nav>
+</header>
+<nav id="figures" aria-label="Figures">
+  <a href="#wright">Wright map</a>
+  <a href="#category">Category probabilities</a>
+  <a href="#fit">Fit diagnostics</a>
+  <a href="#severity">Rater severity</a>
+</nav>
+<main>
+<article id="wright">
+<h1>Wright map for a writing assessment</h1>
+<p class="lead">Each of 30 examinees wrote two essays. Four raters scored each essay on four criteria, giving 960 ratings in this synthetic data set.</p>
+<figure aria-labelledby="caption">
+  <button id="settings" aria-controls="controls" aria-expanded="false" hidden>Figure settings</button>
+  <form id="controls" class="controls" aria-label="Figure settings" hidden>
+    <label>Color and shape<select id="color">
+      <option>School</option><option>Format</option><option>Year</option>
+    </select></label>
+    <label>Columns<select id="split">
+      <option value="all">One group</option><option>School</option><option selected>Format</option><option>Year</option>
+    </select></label>
+    <label>Highlight<select id="focus"><option value="">None</option></select></label>
+    <label>Palette<select id="palette">
+      <option value="viridis">Viridis</option><option value="cividis">Cividis</option><option value="magma">Magma</option><option value="plasma">Plasma</option><option value="classic">Classic</option>
+    </select></label>
+    <label>Histogram<select id="scale">
+      <option value="count">Count</option><option value="density">Density</option>
+    </select></label>
+    <label>Bin width<select id="width">
+      <option value="0.25">0.25 logits</option><option value="0.5" selected>0.50 logits</option><option value="1">1.00 logit</option>
+    </select></label>
+    <label>KDE bandwidth<select id="adjust">
+      <option value="0">No curve</option><option value="0.6">0.6 × Scott</option><option value="1" selected>Scott’s rule</option><option value="1.6">1.6 × Scott</option>
+    </select></label>
+    <button type="button" id="restore">Reset</button>
+  </form>
+  <div id="pan" hidden role="group" aria-label="Scroll to a part of the map">
+    <button data-panel="distribution">Distribution</button>
+    <button data-panel="persons">Examinees</button>
+    <button data-panel="facets">Facets and steps</button>
+  </div>
+  <noscript><p>JavaScript is off. The figure shows all examinees by school and format. The estimates and CSV files are available below.</p></noscript>
+  <div id="panel" role="region" aria-label="Wright map on a shared logit scale" tabindex="0">
+    <div id="chart">__FIGURE__</div>
+  </div>
+  <div class="probe" id="probe" hidden>
+    <label>Examinee<select id="person"><option value="">Select ID</option></select></label>
+    <div id="selection" role="status" aria-atomic="true"></div>
+    <button id="reset" hidden>Clear selection</button>
+  </div>
+  <figcaption id="caption"><b>Figure 1.</b> Each point represents one examinee. Higher positions indicate greater writing proficiency, stricter raters or more demanding tasks and criteria. The rightmost column gives the common step offsets between adjacent scores on the 0–5 scale.</figcaption>
+</figure>
+<section id="methods" aria-label="Methods">
+  <div>
+    <h2>Model and data</h2>
+    <p>The analysis uses a many-facet Rasch rating scale model (RSM) fitted by marginal maximum likelihood with adaptive quadrature. The model assumes a common normal distribution of proficiency and estimates its standard deviation.</p>
+    <p class="detail">Each point is a posterior mean. School, instructional format and year are fictional attributes assigned independently of the scores. They play no part in estimation. Highlighting a group leaves all 30 examinees in the histogram and the column counts.</p>
+  </div>
+  <div>
+    <h2>Distribution of examinee measures</h2>
+    <p id="explanation">The bars count examinees in bins of 0.50 logits. Multiplying the density by 30 × 0.50 = 15 puts the curve on the count scale.</p>
+    <p class="detail">The Gaussian kernel density estimate (KDE) describes the spread of the posterior means. It does not recover the underlying proficiency distribution. Scott’s rule sets the bandwidth to the sample standard deviation times 30<sup>−1/5</sup>.</p>
+  </div>
+</section>
+<section id="estimates" aria-labelledby="estimates-title">
+  <h2 id="estimates-title">Estimates</h2>
+  <p>__SUMMARY__</p>
+  <details id="values">
+    <summary>View estimates and download CSV files</summary>
+    <div id="tables">__TABLES__</div>
+  </details>
+</section>
+</article>
+<article id="category">
+<h1>Category probability curves</h1>
+<p class="lead">For each position on the logit scale, the model assigns a probability to each score from 0 to 5. The six probabilities sum to one.</p>
+<figure aria-labelledby="category-caption">
+  <form id="curve-tools" class="tools" aria-label="Rating scale settings" hidden>
+    <label>Curve<select id="curve-kind">
+      <option value="category">Probabilities</option>
+      <option value="expected">Expected score</option>
+      <option value="information">Fisher information</option>
+    </select></label>
+    <label>Emphasize<select id="score"><option value="all">All scores</option></select></label>
+    <label class="slider">Net predictor <output id="eta-label" for="eta"></output>
+      <input id="eta" aria-label="Net predictor in logits" type="range" min="0" max="200" value="100" step="1">
+    </label>
+    <label>Palette<select id="category-palette" class="palette"></select></label>
+    <button type="button" data-reset="category">Reset</button>
+  </form>
+  <div class="diagram">
+    <div class="graph" tabindex="0" aria-label="Rating scale curves" role="region">
+      <div id="plot-category">__CATEGORY_SVG__</div>
+      <div id="plot-expected" hidden>__EXPECTED_SVG__</div>
+      <div id="plot-information" hidden>__INFORMATION_SVG__</div>
+    </div>
+    <div class="readout" id="curve-reading" aria-live="polite" aria-atomic="true">
+      <h2>Score probabilities</h2>
+      <p>The dotted vertical lines mark the five step offsets. Adjacent scores are equally probable at their shared step.</p>
+    </div>
+  </div>
+  <figcaption id="category-caption"><b>Figure 2.</b> <span>Each curve gives the probability of one score. Dotted vertical lines mark the five step offsets, where adjacent scores have equal probability.</span></figcaption>
+</figure>
+<section id="category-methods" class="notes" aria-label="Methods">
+  <div><h2>Net predictor</h2>
+    <p>Subtract rater severity, task difficulty and criterion difficulty from the examinee’s proficiency. The model uses this difference, in logits, to predict the score for one rating.</p></div>
+  <div><h2>Interpreting the curves</h2>
+    <p>The expected score is the probability-weighted mean of the six scores. With the calibration held fixed, the score variance gives the Fisher information for one rating in this model.</p></div>
+</section>
+<section id="category-estimates" class="fig-data">
+  <h2>Predictions</h2>
+  <p>The table gives probabilities for scores 0–5, the expected score and information at 201 equally spaced positions. The model uses the common step offsets shown on the Wright map.</p>
+  <details><summary>View predictions and download CSV</summary>__CURVE_TABLE__</details>
+</section>
+</article>
+
+<article id="fit">
+<h1>Fit diagnostics</h1>
+<p class="lead">The pathway map pairs each measure with a fit statistic. Switching between Infit and Outfit preserves the vertical positions of all 40 points.</p>
+<figure aria-labelledby="fit-caption">
+  <form id="fit-tools" class="tools" aria-label="Fit settings" hidden>
+    <label>Statistic<select id="statistic"><option value="infit">Infit</option><option value="outfit">Outfit</option></select></label>
+    <label>Highlight<select id="facet"><option value="all">All facets</option><option>Person</option><option>Rater</option><option>Task</option><option>Criterion</option></select></label>
+    <label>Level<select id="level"></select></label>
+    <label>Palette<select id="fit-palette" class="palette"></select></label>
+    <button type="button" data-reset="fit">Reset</button>
+  </form>
+  <div class="diagram">
+    <div class="graph" role="region" tabindex="0" aria-label="Fit mean square by measure">
+      <div id="plot-infit">__INFIT_SVG__</div>
+      <div id="plot-outfit" hidden>__OUTFIT_SVG__</div>
+    </div>
+    <div class="readout" id="fit-reading" aria-live="polite" aria-atomic="true">
+      <h2>Infit mean square</h2><p>The map includes 30 examinees, four raters, two tasks and four criteria.</p>
+    </div>
+  </div>
+  <figcaption id="fit-caption"><b>Figure 3.</b> <span>Mean squares above the reference value of 1 indicate more residual variation than predicted. Values below 1 indicate less.</span></figcaption>
+</figure>
+<section id="fit-methods" class="notes" aria-label="Methods">
+  <div><h2>Infit and Outfit</h2>
+    <p>Infit weights squared standardized residuals by the model variance of each rating. Outfit gives each rating equal weight here, so an unexpected score at an extreme predictor can have a larger effect.</p></div>
+  <div><h2>Scope of the comparison</h2>
+    <p>These descriptive statistics use individual posterior means. The reference line is a guide. Review the rating count and the responses behind a point before drawing conclusions about an examinee or a rater.</p></div>
+</section>
+<section id="fit-estimates" class="fig-data">
+  <h2>Fit by level</h2>
+  <p>Each row reports a location in logits, the number of ratings, the observed mean score and both mean squares. Each rating contributes once within each facet.</p>
+  <details><summary>View fit statistics and download CSV</summary>__FIT_TABLE__</details>
+</section>
+</article>
+
+<article id="severity">
+<h1>Rater severity</h1>
+<p class="lead">Each of the four raters scored the same 60 essays on four criteria. A higher severity estimate implies a lower expected score for the same work.</p>
+<figure aria-labelledby="severity-caption">
+  <form id="severity-tools" class="tools" aria-label="Rater comparison settings" hidden>
+    <label>Rater<select id="rater"></select></label>
+    <label>Compare with<select id="reference"></select></label>
+    <label>Palette<select id="severity-palette" class="palette"></select></label>
+    <button type="button" data-reset="severity">Reset</button>
+  </form>
+  <div class="diagram">
+    <div class="graph" role="region" tabindex="0" aria-label="Four rater severity estimates in logits">
+      <div id="plot-severity">__SEVERITY_SVG__</div>
+    </div>
+    <div class="readout" id="severity-reading" aria-live="polite" aria-atomic="true">
+      <h2>Rater measures</h2><p>Each estimate uses 240 ratings. The dashed line marks zero on the severity scale.</p>
+    </div>
+  </div>
+  <figcaption id="severity-caption"><b>Figure 4.</b> <span>The dashed line marks the origin of the severity scale. Each segment extends from zero to a point estimate.</span></figcaption>
+</figure>
+<section id="severity-methods" class="notes" aria-label="Methods">
+  <div><h2>Severity and fit</h2>
+    <p>Severity describes a rater’s tendency to award lower or higher scores after accounting for the other facets. The fit statistics describe variation around the predicted scores.</p></div>
+  <div><h2>Reading a difference</h2>
+    <p>Subtract the second rater’s estimate from the first. A positive difference indicates greater estimated severity for the first rater. These descriptive comparisons provide no interval or significance test.</p></div>
+</section>
+<section id="severity-estimates" class="fig-data">
+  <h2>Rater estimates</h2>
+  <p>The observed mean uses the original 0–5 score scale. Severity is expressed in logits.</p>
+  <details><summary>View rater estimates and download CSV</summary>__RATER_TABLE__</details>
+</section>
+</article>
+</main>
+<footer>
+  <span>Synthetic writing data from <code>mfrmpy.load_example()</code>, version __VERSION__.</span>
+  <a href="#top">Back to top</a>
+</footer>
+<script id="example" type="application/json">__DEMO__</script>
+<script>
+"use strict";
+const {people, views, distributions, palettes, series} = JSON.parse(document.getElementById("example").textContent);
+const $ = id => document.getElementById(id);
+const color=$("color"), split=$("split"), focusBy=$("focus"), chart=$("chart"), selection=$("selection");
+const svgNS="http://www.w3.org/2000/svg";
+const person=$("person"), panel=$("panel");
+let pinned=null;
+function currentView(){
+  const key=[$("scale").value,$("width").value,$("adjust").value].join("-");
+  const colors=palettes[$("palette").value];
+  const full=views[color.value+"-"+split.value].replace("</svg>",distributions[key]+"</svg>");
+  return full.replace(/#[0-9a-f]{6}\b/g, hex=>colors[hex]||hex);
+}
+function bounds(svg){
+  const boxes=Array.from(svg.querySelectorAll("clipPath rect"));
+  return [Math.min(...boxes.map(box=>+box.getAttribute("x"))),
+          Math.max(...boxes.map(box=>+box.getAttribute("x")+ +box.getAttribute("width")))];
+}
+function emphasize(svg){
+  const [field,label]=focusBy.value.split("/");
+  let count=0;
+  people.forEach((row,i)=>{
+    const match=!field||row[field]===label;
+    if(match)count++;
+    svg.querySelector("#point-"+i).setAttribute("opacity",match?"1":".17");
+  });
+  svg.querySelector("#focus-note")?.remove();
+  if(field){
+    const note=document.createElementNS(svgNS,"text");
+    note.setAttribute("id","focus-note");
+    note.setAttribute("x",bounds(svg)[1]);
+    note.setAttribute("y",svg.viewBox.baseVal.height-17);
+    note.setAttribute("text-anchor","end");
+    note.setAttribute("font-family","sans-serif");
+    note.setAttribute("font-size","9");
+    note.setAttribute("fill","#046963");
+    note.textContent="Highlighted group · "+label+"  (n = "+count+")";
+    svg.appendChild(note);
+  }
+}
+function show(i){
+  $("cursor")?.remove();
+  $("target")?.remove();
+  $("reset").hidden=pinned===null;
+  person.value=pinned===null?"":String(pinned);
+  for(const node of chart.querySelectorAll('g[role="button"]')){
+    node.setAttribute("aria-pressed",String(node.id==="point-"+pinned));
+  }
+  if(i===null){
+    selection.textContent="Select a point or an ID to follow one examinee. On the map, use the arrow keys to move between IDs.";
+    return;
+  }
+  const row=people[i], use=$("point-"+i).querySelector("use"), y=use.getAttribute("y");
+  const [left,right]=bounds(chart);
+  function guide(tag,attrs){
+    const node=document.createElementNS(svgNS,tag);
+    for(const [k,v] of Object.entries(attrs))node.setAttribute(k,v);
+    node.setAttribute("pointer-events","none");
+    node.setAttribute("aria-hidden","true");
+    chart.querySelector("svg").appendChild(node);
+  }
+  guide("line",{id:"cursor",x1:left,x2:right,y1:y,y2:y,stroke:"#155d68","stroke-dasharray":"3 3","stroke-width":.9});
+  guide("circle",{id:"target",cx:use.getAttribute("x"),cy:y,r:6.6,fill:"none",stroke:"#182c39","stroke-width":1.1});
+  alignAxis();
+  const measure=document.createElement("strong");
+  measure.textContent=(pinned===null?row.Person+"  ":"")+row.Estimate.toFixed(3)+" logits";
+  const values=[row.School,row.Format,row.Year];
+  selection.replaceChildren(measure,...values.map(value=>{
+    const span=document.createElement("span");
+    span.textContent=value;
+    return span;
+  }));
+}
+function revealPoint(i){
+  if(i===null || panel.scrollWidth<=panel.clientWidth)return;
+  const rect=$("point-"+i).getBoundingClientRect(), frame=panel.getBoundingClientRect();
+  if(rect.left<frame.left+axisWidth()+9 || rect.right>frame.right-9){
+    panel.scrollLeft+=rect.left-frame.left-panel.clientWidth/2;
+  }
+}
+// The source SVG and the exported figure keep their original coordinates.
+function pixelsPerUnit(){
+  return (chart.clientWidth||960)/chart.querySelector("svg").viewBox.baseVal.width;
+}
+function axisWidth(){
+  return bounds(chart)[0]*pixelsPerUnit();
+}
+function alignAxis(){
+  const axis=$("hist-logit-axis");
+  const shift=panel.scrollLeft/pixelsPerUnit();
+  if(axis)axis.setAttribute("transform","translate("+shift+" 0)");
+  if($("cursor"))$("cursor").setAttribute("x1",bounds(chart)[0]+shift);
+}
+function pinAxis(plot){
+  const axis=$("hist-logit-axis");
+  const paper=document.createElementNS(svgNS,"rect");
+  paper.setAttribute("width",bounds(plot)[0]-.5);
+  paper.setAttribute("height","100%");
+  paper.setAttribute("fill","white");
+  axis.prepend(paper);
+  plot.appendChild(axis);
+  alignAxis();
+}
+panel.addEventListener("scroll",alignAxis,{passive:true});
+window.addEventListener("resize",alignAxis);
+function choose(i){
+  pinned=i;
+  show(i);
+  revealPoint(i);
+}
+function focusOptions(){
+  const previous=focusBy.value;
+  focusBy.replaceChildren(new Option("None",""));
+  for(const field of color.options){
+    if([color.value,split.value].includes(field.value))continue;
+    const group=document.createElement("optgroup");
+    group.label=field.textContent;
+    for(const label of [...new Set(people.map(p=>p[field.value]))].sort()){
+      group.appendChild(new Option(label,field.value+"/"+label));
+    }
+    focusBy.appendChild(group);
+  }
+  if([...focusBy.options].some(o=>o.value===previous))focusBy.value=previous;
+}
+function describe(){
+  const width=Number($("width").value), factor=people.length*width;
+  const bins=width===1?"1 logit":width.toFixed(2)+" logits";
+  let text;
+  const smooth=$("adjust").value!=="0";
+  if($("scale").value==="count"){
+    text="The bars count examinees in bins of "+bins+".";
+    if(smooth)text+=" Multiplying the density by "+people.length+" × "+width+" = "+factor+" puts the curve on the count scale.";
+  }else{
+    text="The bars span "+bins+". Dividing each count by "+people.length+" × "+width+" = "+factor+" gives bars with a total area of one.";
+    if(smooth)text+=" The curve shows probability density.";
+  }
+  $("explanation").textContent=text;
+  return text;
+}
+function draw(){
+  focusOptions();
+  chart.innerHTML=currentView();
+  const plot=chart.querySelector("svg");
+  pinAxis(plot);
+  plot.setAttribute("aria-label","Examinee measures, facet locations and step offsets. "+describe());
+  plot.setAttribute("role","group");
+  for(const [i,row] of people.entries()){
+    const node=$("point-"+i);
+    node.setAttribute("tabindex",i===(pinned??0)?"0":"-1");
+    node.setAttribute("role","button");
+    node.setAttribute("aria-label",[row.Person,row.School,row.Format,row.Year,row.Estimate.toFixed(3)+" logits"].join(", "));
+    node.onpointerenter=()=>{if(pinned===null)show(i)};
+    node.onfocus=()=>{
+      chart.querySelector('[role="button"][tabindex="0"]')?.setAttribute("tabindex","-1");
+      node.setAttribute("tabindex","0");
+      revealPoint(i);
+      if(pinned===null)show(i);
+    };
+    node.onpointerleave=node.onblur=()=>show(pinned);
+    node.onclick=()=>choose(pinned===i?null:i);
+    node.onkeydown=e=>{
+      if(["Enter"," "].includes(e.key)){e.preventDefault();node.onclick()}
+      const offset={ArrowRight:1,ArrowLeft:-1,ArrowDown:1,ArrowUp:-1}[e.key];
+      if(offset){
+        e.preventDefault();
+        $("point-"+((i+offset+people.length)%people.length)).focus();
+      }
+    };
+  }
+  emphasize(plot);
+  choose(pinned);
+}
+let oldColor=color.value,oldSplit=split.value;
+function update(changed){
+  if(color.value===split.value){
+    if(changed===color)split.value=oldColor;
+    else color.value=oldSplit==="all"?[...color.options].find(o=>o.value!==split.value).value:oldSplit;
+  }
+  oldColor=color.value;oldSplit=split.value;draw();
+}
+color.onchange=()=>update(color);
+split.onchange=()=>update(split);
+for(const id of ["scale","width","adjust"])$(id).onchange=draw;
+focusBy.onchange=()=>{emphasize(chart.querySelector("svg"));show(pinned)};
+people.forEach((p,i)=>person.add(new Option(p.Person,String(i))));
+person.onchange=()=>choose(person.value===""?null:Number(person.value));
+$("reset").onclick=()=>{choose(null);person.focus()};
+$("restore").onclick=()=>{
+  $("controls").reset();
+  syncPalette("viridis");
+  focusBy.value="";
+  oldColor=color.value;
+  oldSplit=split.value;
+  pinned=null;
+  panel.scrollLeft=0;
+  draw();
+};
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("wright").hidden)choose(null)});
+$("settings").onclick=()=>{
+  const open=$("settings").getAttribute("aria-expanded")==="true";
+  $("settings").setAttribute("aria-expanded",String(!open));
+};
+for(const button of $("pan").querySelectorAll("button")){
+  button.onclick=()=>{
+    const part=button.dataset.panel;
+    if(part==="distribution"){panel.scrollLeft=0;return}
+    const heading=part==="persons"?"Persons":"Facet locations";
+    const anchor=[...chart.querySelectorAll("text")].find(t=>t.textContent.startsWith(heading));
+    if(anchor){
+      const left=anchor.getBoundingClientRect().left-chart.getBoundingClientRect().left;
+      panel.scrollLeft=left-axisWidth()-6;
+    }
+  };
+}
+function saveWright(){
+  const name=[color.value,split.value,$("palette").value,$("scale").value,$("width").value,$("adjust").value].join("-");
+  const svg=new DOMParser().parseFromString(currentView(),"image/svg+xml").documentElement;
+  emphasize(svg);
+  const suffix=focusBy.value?"-"+focusBy.value.replace(/[ /]/g,"-"):"";
+  saveDiagram(svg,"wright-"+name+suffix,$("caption").textContent+" "+$("explanation").textContent);
+}
+function saveDiagram(svg,name,description){
+  const title=document.createElementNS(svgNS,"title");
+  title.textContent=document.querySelector("article:not([hidden]) h1").textContent;
+  const desc=document.createElementNS(svgNS,"desc");
+  desc.textContent="Synthetic data from mfrmpy __VERSION__. "+description;
+  svg.prepend(title,desc);
+  const source=new XMLSerializer().serializeToString(svg);
+  const href=URL.createObjectURL(new Blob([source],{type:"image/svg+xml"}));
+  const link=document.createElement("a");link.href=href;link.download=name+".svg";link.click();setTimeout(()=>URL.revokeObjectURL(href),1500);
+};
+draw();
+for(const id of ["settings","controls","download","pan","probe"])$(id).hidden=false;
+__COMPANION_JS__
+</script>
+</body>
+</html>

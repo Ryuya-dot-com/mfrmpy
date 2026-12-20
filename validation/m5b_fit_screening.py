@@ -73,7 +73,7 @@ def evaluate(replicate):
     for condition, rows in cases_at(replicate):
         if condition not in CONDITIONS:
             continue
-        fit = mfrmpy.analyze(rows, person="Recording", facets=["WorkYear", "RaterYear"], score="Score",
+        fit = mfrmpy.fit(rows, outputs="standard", person="Recording", facets=["WorkYear", "RaterYear"], score="Score",
             model="RSM", method="MML", noncenter_facet="RaterYear", positive_facets=["WorkYear"],
             rating_min=1, rating_max=5, quad_points=len(NODES), reltol=1e-12)
         measures = fit["diagnostics"]["measures"]

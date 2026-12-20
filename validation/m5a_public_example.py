@@ -15,8 +15,8 @@ DFF["cell_facet"] = "SchoolRater"
 
 def fit_example(ratings):
     prepared = mfrmpy.prepare_rater_dff_data(ratings, rater="Rater", group="School", cell_facet="SchoolRater")
-    return mfrmpy.analyze(
-        prepared,
+    return mfrmpy.fit(
+        prepared, outputs="standard",
         person="Person", facets=["Item", "SchoolRater"], score="Score",
         rating_min=1, rating_max=5, method="MML", model="RSM", noncenter_facet="SchoolRater",
         population_prior_sd=1., quad_points=61, reltol=1e-12,
@@ -34,16 +34,16 @@ def main():
     audit = mfrmpy.check_rater_contrast(ratings, **AUDIT)
     if audit["status"] != "observed":
         raise SystemExit(f"Assignment support: {audit['status']}")
-    analysis = mfrmpy.with_rater_dff(fit_example(ratings), **DFF)
-    tables = mfrmpy.tables(analysis, "rater_dff")
+    analysis = fit_example(ratings).with_rater_dff(**DFF)
+    tables = analysis.tables("rater_dff")
     for title, frame, note in tables:
         print(title)
         print(frame.to_string(index=False))
         print(note)
     if args.project is not None:
-        mfrmpy.save_project(args.project, analysis)
+        analysis.save(args.project)
         restored = mfrmpy.load_project(args.project)
-        for (_, before, _), (_, after, _) in zip(tables, mfrmpy.tables(restored, "rater_dff"), strict=True):
+        for (_, before, _), (_, after, _) in zip(tables, restored.tables("rater_dff"), strict=True):
             pd.testing.assert_frame_equal(before, after)
 
 

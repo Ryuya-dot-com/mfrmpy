@@ -102,8 +102,8 @@ def test_parse_rejections(design, message):
 
 @pytest.fixture(scope="module")
 def mains_pair():
-    explicit = mfrmpy.analyze(ratings(), facet_cols=["Rater", "Task"], **settings())
-    formula = mfrmpy.analyze(ratings(), design="Rater + Task", **settings())
+    explicit = mfrmpy.fit(ratings(), outputs="standard", facet_cols=["Rater", "Task"], **settings())
+    formula = mfrmpy.fit(ratings(), outputs="standard", design="Rater + Task", **settings())
     return formula, explicit
 
 
@@ -146,11 +146,11 @@ def test_check_design_matches_main_effect_columns(monkeypatch):
 
 @pytest.fixture(scope="module")
 def interaction_pair():
-    explicit = mfrmpy.analyze(
-        ratings(), facet_cols=["Rater", "Task"],
+    explicit = mfrmpy.fit(
+        ratings(), outputs="standard", facet_cols=["Rater", "Task"],
         facet_interactions=[("Rater", "Task")], **settings())
-    formula = mfrmpy.analyze(
-        ratings(), design="~ Rater + Task + Rater:Task", **settings())
+    formula = mfrmpy.fit(
+        ratings(), outputs="standard", design="~ Rater + Task + Rater:Task", **settings())
     return formula, explicit
 
 
@@ -165,12 +165,12 @@ def test_interaction_equivalence(interaction_pair):
 
 @pytest.fixture(scope="module")
 def headline_pair():
-    explicit = mfrmpy.analyze(
-        ratings(with_group=True), facet_cols=["Rater", "Task", "Group"],
+    explicit = mfrmpy.fit(
+        ratings(with_group=True), outputs="standard", facet_cols=["Rater", "Task", "Group"],
         facet_interactions=[("Rater", "Group")], dummy_facets=["Group"],
         **settings())
-    formula = mfrmpy.analyze(
-        ratings(with_group=True), design="~ Rater + Task + Rater:Group",
+    formula = mfrmpy.fit(
+        ratings(with_group=True), outputs="standard", design="~ Rater + Task + Rater:Group",
         **settings())
     return formula, explicit
 
@@ -192,7 +192,7 @@ def test_interaction_only_facet_fits_as_dummy(headline_pair):
 def test_design_fit_survives_save_load(mains_pair, tmp_path):
     formula, _ = mains_pair
     path = tmp_path / "design.mfrm"
-    mfrmpy.save_project(path, formula)
+    formula.save(path)
     loaded = mfrmpy.load_project(path)
     assert loaded["fit_settings"]["design"] == "Rater + Task"
     assert loaded["fit_settings"]["design_terms"]["facets"] == ["Rater", "Task"]
@@ -202,13 +202,13 @@ def test_design_fit_survives_save_load(mains_pair, tmp_path):
 
 def test_design_interaction_under_mml_points_to_joint_settings():
     with pytest.raises(ValueError, match="JMLE-only.*joint_settings"):
-        mfrmpy.analyze(ratings(), design="Rater + Task + Rater:Task",
+        mfrmpy.fit(ratings(), outputs="standard", design="Rater + Task + Rater:Task",
                        **settings(method="MML"))
 
 
 def test_multiple_interactions_fit_in_model():
-    analysis = mfrmpy.analyze(
-        ratings(with_group=True),
+    analysis = mfrmpy.fit(
+        ratings(with_group=True), outputs="standard",
         design="Rater + Task + Group + Rater:Task + Rater:Group",
         **settings())
     interactions = analysis["result"]["params"]["interactions"]
@@ -219,7 +219,7 @@ def test_multiple_interactions_fit_in_model():
 
 def test_unknown_design_facet_is_named():
     with pytest.raises(ValueError, match="design facet 'Judge' is not a column"):
-        mfrmpy.analyze(ratings(), design="Judge + Task", **settings())
+        mfrmpy.fit(ratings(), outputs="standard", design="Judge + Task", **settings())
 
 
 @pytest.mark.parametrize("explicit", [
@@ -228,24 +228,24 @@ def test_unknown_design_facet_is_named():
 ])
 def test_design_conflicts_with_explicit_facets(explicit):
     with pytest.raises(ValueError, match="Specify the facet design once"):
-        mfrmpy.analyze(ratings(), design="Rater + Task", **explicit, **settings())
+        mfrmpy.fit(ratings(), outputs="standard", design="Rater + Task", **explicit, **settings())
 
 
 def test_design_conflicts_with_explicit_joint_settings():
     with pytest.raises(ValueError, match="Specify the facet design once"):
-        mfrmpy.analyze(ratings(), design="Rater + Task + Rater:Task",
+        mfrmpy.fit(ratings(), outputs="standard", design="Rater + Task + Rater:Task",
                        joint_settings=dict(facet_a="Rater", facet_b="Task"),
                        **settings(method="MML"))
 
 
 def test_design_conflicts_with_explicit_facet_interactions():
     with pytest.raises(ValueError, match="Specify the facet design once"):
-        mfrmpy.analyze(ratings(), design="Rater + Task + Rater:Task",
+        mfrmpy.fit(ratings(), outputs="standard", design="Rater + Task + Rater:Task",
                        facet_interactions=[("Rater", "Task")], **settings())
 
 
 def test_design_conflicts_with_explicit_dummy_facets():
     with pytest.raises(ValueError, match="Specify the facet design once"):
-        mfrmpy.analyze(ratings(with_group=True),
+        mfrmpy.fit(ratings(with_group=True), outputs="standard",
                        design="Rater + Task + Rater:Group",
                        dummy_facets=["Group"], **settings())

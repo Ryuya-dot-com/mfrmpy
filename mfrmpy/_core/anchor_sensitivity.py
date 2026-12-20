@@ -5,8 +5,8 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
-from . import anchor_intervals, anchor_levels, basic_analysis, engine, output_qualification, project, shared_calibration
-from .rater_contrast import check_rater_contrast
+from . import anchor_intervals, anchor_levels, basic_analysis, output_qualification, project, shared_calibration
+from .rater_contrast import _finite, check_rater_contrast, interval_landmarks
 
 
 TITLE = "Anchor sensitivity"
@@ -60,13 +60,6 @@ def _point(result, audit):
     return (float(point), "") if np.isfinite(point) else (None, "Nonfinite contrast estimate")
 
 
-def _finite(value, label):
-    if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating))
-            or not np.isfinite(value)):
-        raise ValueError(f"{label} must be a finite number")
-    return float(value)
-
-
 def _occasion_info(analysis, rater, difference, column):
     if not isinstance(column, str) or column not in analysis["input_data"]:
         raise ValueError("occasion must name an input column")
@@ -90,6 +83,27 @@ def _occasion_info(analysis, rater, difference, column):
                 shared_works=sorted(work_sets[0] & work_sets[1]))
 
 
+def _anchor_units(fixed, means, calibration):
+    """One unit per fixed value, shared calibration level or whole group constraint."""
+    source = (calibration or {}).get("source", {})
+    if "level_map" in source:
+        units = [("calibration", source["facet"], source["level_map"][a["Level"]]) for a in fixed]
+    else:
+        units = [("fixed", a["Facet"], a["Level"]) for a in fixed]
+    return units + [("group_mean", a["Facet"], a["Group"]) for a in means]
+
+
+def _omit_anchor(fixed, means, calibration, units, omit):
+    keep = [i for i in range(len(fixed)) if units[i] != omit]
+    fixed_out = [fixed[i] for i in keep]
+    means_out = [item for item, key in zip(means, units[len(fixed):], strict=True) if key != omit]
+    if calibration is not None:
+        calibration = dict(calibration, levels=[item["Level"] for item in fixed_out])
+        if (covariance := calibration["covariance"]) is not None:
+            calibration["covariance"] = np.asarray(covariance)[np.ix_(keep, keep)].tolist()
+    return fixed_out, means_out, calibration
+
+
 def with_anchor_sensitivity(analysis, *, rater, difference, scenarios, intervals=False, important_difference=None,
                             occasion=None):
     """Compare a severity contrast with explicit alternate anchor constraints.
@@ -104,10 +118,14 @@ def with_anchor_sensitivity(analysis, *, rater, difference, scenarios, intervals
     A calibration facet and level_map can map the same source estimate to
     multiple receiving levels. occasion labels the selected levels' occasions
     and records overlap across all works, separately from calibration overlap.
+    Set leave_one_out=True inside a scenario to remove each constraint
+    in turn. Reused source levels and group means are each one unit.
     Supported alternatives are fitted once. Displays reuse the retained results.
     """
     project.validate_analysis(analysis)
     fit = analysis.get("fit_settings", {})
+    if fit.get("adaptive_quadrature"):
+        raise ValueError("Anchor sensitivity requires a common quadrature grid")
     if ((fit.get("model"), fit.get("method")) != ("RSM", "MML")
             or analysis["result"]["config"].get("estimate_population_sd", False)
             or fit.get("anchors") or fit.get("group_anchors")):
@@ -132,11 +150,15 @@ def with_anchor_sensitivity(analysis, *, rater, difference, scenarios, intervals
     names = {REFERENCE}
     prepared = [(REFERENCE, reference, [], [], reference_sd, None, origin)]
     sources = {}
+    omissions = {}
     for name, scenario in scenarios.items():
         if (not isinstance(name, str) or not name.strip() or name.strip() in names
                 or not isinstance(scenario, dict)
-                or scenario.keys() - {"anchors", "group_anchors", "noncenter_facet", "population_prior_sd", "calibration"}):
+                or scenario.keys() - {"anchors", "group_anchors", "noncenter_facet", "population_prior_sd",
+                                      "calibration", "leave_one_out"}):
             raise ValueError("Use distinct nonblank scenario names and anchor settings")
+        if not isinstance(scenario.get("leave_one_out", False), bool):
+            raise ValueError("leave_one_out must be True or False")
         name = name.strip()
         names.add(name)
         fixed, means = scenario.get("anchors", []), scenario.get("group_anchors", [])
@@ -172,6 +194,24 @@ def with_anchor_sensitivity(analysis, *, rater, difference, scenarios, intervals
             if source_record is not None:
                 calibration["source"] = source_record
         prepared.append((name, audit, sourced_fixed, sourced_means, sd, calibration, scenario_origin))
+        if scenario.get("leave_one_out"):
+            units = _anchor_units(sourced_fixed, sourced_means, calibration)
+            unique = dict.fromkeys(units)
+            if len(unique) < 2:
+                raise ValueError("leave_one_out requires at least two distinct anchor constraints")
+            for unit in unique:
+                kind, facet, label = unit
+                child = f"{name} · omit {facet} {'mean ' if kind == 'group_mean' else ''}{label}"
+                if child in names:
+                    raise ValueError(f"Duplicate scenario name: {child}")
+                names.add(child)
+                subset, groups, cal = _omit_anchor(sourced_fixed, sourced_means, calibration, units, unit)
+                check = check_rater_contrast(data, **args, noncenter_facet="Person",
+                                             anchors=_without_sources(subset), group_anchors=_without_sources(groups))
+                prepared.append((child, check, subset, groups, sd, cal, scenario_origin))
+                omissions[child] = dict(parent=name, kind=kind, facet=facet, label=label)
+                if name in sources:
+                    sources[child] = sources[name]
 
     # The stored formula is provenance. Its resolved facets are already in the fit options.
     refit_settings = {k: v for k, v in fit.items() if k not in {"design", "design_terms"}}
@@ -184,6 +224,8 @@ def with_anchor_sensitivity(analysis, *, rater, difference, scenarios, intervals
                    support=status, observation_estimable=None if fixed_by_model else audit["observation_estimable"],
                    population_prior_sd=sd, calibration=calibration,
                    estimate=None, reason=_HOLD.get(status, ""), fit_id=None)
+        if name in omissions:
+            row["omission"] = omissions[name]
         labels = analysis["result"]["config"]["facet_levels"][rater]
         level_info = dict(labels=list(labels), estimates=None, covariance=None,
                           propagated_covariance=None, sensitivity=None,
@@ -267,7 +309,7 @@ def validate_entry(analysis, entry):
             raise project.ProjectError("Invalid occasion overlap: " + str(exc)) from exc
         if info != expected:
             raise project.ProjectError("Occasion overlap disagrees with the fitted ratings")
-    names = set()
+    names = {}
     roles = dict(person_col=fit["person_col"], facet_cols=fit["facet_cols"])
     for number, row in enumerate(entry["scenarios"]):
         if (not isinstance(row, dict) or not isinstance(row.get("name"), str) or not row["name"].strip()
@@ -280,7 +322,7 @@ def validate_entry(analysis, entry):
         if row["support"] == "fixed_by_model" and (entry["rater"] not in fit.get("dummy_facets", ())
                 or row["observation_estimable"] is not None or row["fit_id"] is not None):
             raise project.ProjectError("A model-fixed contrast must identify a zero-fixed facet and withhold estimation")
-        names.add(row["name"])
+        names[row["name"]] = row
         if row.get("population_mean", "fixed_zero") not in ("fixed_zero", "estimate"):
             raise project.ProjectError("Invalid anchor population-mean specification")
         fixed = _without_sources(row.get("anchors"))
@@ -302,6 +344,21 @@ def validate_entry(analysis, entry):
             raise project.ProjectError("An anchor scenario must retain a supported estimate or a reason")
         _validate_intervals(analysis, entry, row)
         anchor_levels.validate(analysis, entry, row)
+        if "omission" in row:
+            info = row["omission"]
+            if (not isinstance(info, dict) or set(info) != {"parent", "kind", "facet", "label"}
+                    or not all(isinstance(v, str) for v in info.values())):
+                raise project.ProjectError("Invalid anchor omission")
+            parent = names.get(info["parent"])
+            if (not parent or "omission" in parent or parent.get("population_prior_sd", baseline_sd) != sd
+                    or ("interval" in parent) != ("interval" in row)):
+                raise project.ProjectError("Missing or inconsistent full anchor scenario")
+            original = parent["anchors"], parent["group_anchors"], parent.get("calibration")
+            units = _anchor_units(*original)
+            omitted = info["kind"], info["facet"], info["label"]
+            if (omitted not in units or _omit_anchor(*original, units, omitted) !=
+                    (row["anchors"], row["group_anchors"], row.get("calibration"))):
+                raise project.ProjectError("Omitted anchor disagrees with the retained constraints or calibration")
 
 
 def _validate_intervals(analysis, entry, row):
@@ -468,6 +525,7 @@ def tables(analysis, *, include):
     tables = []
     if TITLE in selected:
         reference = scenarios[0]["estimate"]
+        estimates = {s["name"]: s["estimate"] for s in scenarios}
         rows = []
         for row in scenarios:
             estimate = row["estimate"]
@@ -479,9 +537,18 @@ def tables(analysis, *, include):
                              ObservationEstimable=row["observation_estimable"], Estimate=estimate,
                              ChangeFromNoAnchors=(estimate-reference if estimate is not None and reference is not None else None),
                              FitID=row["fit_id"], Reason=row["reason"], SupportsFormalInference=False))
-        tables.append((TITLE, pd.DataFrame(rows), "Severity of the first level minus the second, in logits. "
+            if "omission" in row:
+                omission = row["omission"]
+                full = estimates[omission["parent"]]
+                rows[-1].update(FullScenario=omission["parent"], OmittedKind=omission["kind"],
+                                OmittedFacet=omission["facet"], OmittedAnchor=omission["label"],
+                                ChangeFromFull=estimate-full if estimate is not None and full is not None else None)
+        note = ("Severity of the first level minus the second, in logits. "
             "A positive difference means the first level lowers expected scores more. The ratings are common "
-            "to all scenarios. Review the location constraint and anchor values together."))
+            "to all scenarios. Review the location constraint and anchor values together.")
+        if any("FullScenario" in row for row in rows):
+            note += " ChangeFromFull is the estimate after omission minus the full scenario, when both are available."
+        tables.append((TITLE, pd.DataFrame(rows), note))
     if CONSTRAINTS in selected:
         signs = {"Person": 1, **analysis["result"]["config"]["facet_signs"]}
         constraints = _constraint_rows(scenarios, signs)
@@ -553,9 +620,7 @@ def _interval_rows(row, sd, threshold):
                          AnchorCovariance=json.dumps(calibration["covariance"]) if uses_covariance else None,
                          AnchorSensitivity=json.dumps(info["sensitivity"]) if (uses_covariance or shared) and info["sensitivity"] is not None else None,
                          Estimate=estimate, SE=se, Lower=low, Upper=high, Width=width, CILevel=.95,
-                         IncludesZero=(low <= 0 <= high) if low is not None else None,
-                         ImportantDifference=threshold,
-                         IncludesImportantDifference=(low <= threshold <= high) if low is not None and threshold is not None else None,
+                         **interval_landmarks(low, high, threshold),
                          Status="model_approximation" if se is not None else "withheld", Reason=reason,
                          CoverageQualified=False, SupportsFormalInference=False))
     return rows

@@ -1,0 +1,282 @@
+"""Public result API and its boundary with the portable dictionary format."""
+import inspect
+
+import pandas as pd
+import pytest
+
+import mfrmpy as mf
+from mfrmpy._core import desktop_analysis, engine, project
+from mfrmpy.types import AnalysisSettings, DesignSettings, FitSettings
+
+
+def ratings():
+    return pd.DataFrame([(f"private-{p}", f"R{r}", (p+r) % 3)
+                         for p in range(12) for r in range(3)],
+                        columns=["Work", "Rater", "Score"])
+
+
+SETTINGS = dict(person="Work", facets=["Rater"], score="Score", rating_min=0, rating_max=2)
+GD = dict(object_facet="Work", random_facets=["Rater"])
+
+
+def test_public_result_methods_have_no_module_aliases():
+    methods = {"diagnose", "category_design", "with_rater_dff", "with_anchor_sensitivity",
+               "summary", "tables", "plot", "save", "report", "export"}
+    assert {k for k, v in vars(mf.Analysis).items() if not k.startswith("_") and callable(v)} == methods
+    removed = {"analyze", "check_presentation_order", "report_text", "report_html", "export_csv", "export_out",
+               "export_bundle", "save_project"} | methods
+    assert not removed.intersection(vars(mf))
+    functions = {k for k in mf.__all__ if inspect.isfunction(getattr(mf, k))}
+    assert functions == {"fit", "load_project", "load_example", "check_design", "check_rater_contrast",
+                         "prepare_rater_dff_data", "generate_rating_schedule", "check_rating_schedule",
+                         "compare_rating_schedules", "compare_assumptions", "paired_rater_interval"}
+    assert set(mf.__all__) - functions == {"Analysis", "ProjectError", "RatingDesign", "__version__"}
+
+
+def test_public_signatures_match_shipped_type_stubs():
+    """Check names, required parameters and calling conventions without importing stub code."""
+    import ast
+    from pathlib import Path
+
+    module = ast.parse(Path(mf.__file__).with_suffix(".pyi").read_text(encoding="utf-8"))
+    cls, = [n for n in module.body if isinstance(n, ast.ClassDef) and n.name == "Analysis"]
+    reexports = {alias.asname for n in module.body if isinstance(n, ast.ImportFrom)
+                 for alias in n.names if alias.asname == alias.name}
+    functions = {name for name in mf.__all__ if inspect.isfunction(getattr(mf, name))}
+    methods = {k for k, v in vars(mf.Analysis).items() if not k.startswith("_") and callable(v)}
+    assert {n.name for n in module.body if isinstance(n, ast.FunctionDef)} | reexports == (
+        functions | {"RatingDesign", "ProjectError"})
+    assert {n.name for n in cls.body if isinstance(n, ast.FunctionDef)} == methods
+
+    for owner, nodes in [(mf, module.body), (mf.Analysis, cls.body)]:
+        for node in nodes:
+            if not isinstance(node, ast.FunctionDef):
+                continue
+            args = node.args
+            params = list(inspect.signature(getattr(owner, node.name)).parameters.values())
+            # The first argument of a bound method is supplied by Python.
+            start = int(owner is mf.Analysis)
+            positional = [p for p in params[start:] if p.kind == p.POSITIONAL_OR_KEYWORD]
+            assert [p.name for p in positional] == [a.arg for a in args.args[start:]], node.name
+            expected = {p.name for p in params if p.kind == p.KEYWORD_ONLY}
+            given = {a.arg for a in args.kwonlyargs}
+            if node.name == "check_design":
+                assert args.kwarg and ast.unparse(args.kwarg.annotation) == "Unpack[DesignSettings]"
+                assert not given and not DesignSettings.__required_keys__
+                given = DesignSettings.__optional_keys__
+            elif node.name == "fit":
+                assert args.kwarg and ast.unparse(args.kwarg.annotation) == "Unpack[AnalysisSettings]"
+                assert not AnalysisSettings.__required_keys__
+                assert given.isdisjoint(AnalysisSettings.__optional_keys__)
+            if node.name == "report":
+                assert given & {"kind", "plots"}
+            elif node.name == "export":
+                assert "format" in given <= expected
+            else:
+                assert given == expected, node.name
+            required = {p.name for p in params[start:] if p.default is p.empty
+                        and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)}
+            declared = {a.arg for a in args.args[start:len(args.args) - len(args.defaults)]}
+            declared.update(a.arg for a, d in zip(args.kwonlyargs, args.kw_defaults) if d is None)
+            # The HTML overload needs the explicit format argument.
+            if node.name == "report" and "plots" in given:
+                required.add("format")
+            assert declared == required, node.name
+
+
+def test_fit_keywords_match_the_workflow_and_calibration_layers(monkeypatch):
+    """Every typed option must reach a known layer, without leaking private flags."""
+    def keywords(func):
+        return {p.name for p in inspect.signature(func).parameters.values() if p.kind == p.KEYWORD_ONLY}
+
+    workflow = keywords(desktop_analysis.run_analysis) - {"outputs"}
+    calibration = keywords(desktop_analysis.basic.run_basic_analysis) - {
+        "outputs", "progress", "_joint_requested",
+    }
+    aliases = {"person", "facets", "score"}
+    assert FitSettings.__optional_keys__ == calibration | aliases
+    assert AnalysisSettings.__optional_keys__ == workflow | calibration | aliases
+    assert DesignSettings.__optional_keys__ <= AnalysisSettings.__optional_keys__
+
+    # Isolate argument routing from the validation of individual option values.
+    received = {}
+
+    def capture(data, **kwargs):
+        received.update(kwargs)
+        return {}
+
+    monkeypatch.setattr(desktop_analysis, "run_analysis", capture)
+    for name in AnalysisSettings.__optional_keys__:
+        value = object()
+        received.clear()
+        mf.fit(ratings(), **{name: value})
+        assert received == {"outputs": (), name: value}
+    received.clear()
+    with pytest.raises(TypeError, match="_joint_requested"):
+        mf.fit(ratings(), **{"_joint_requested": True})
+    assert not received
+
+
+def test_check_design_accepts_both_naming_styles_and_rejects_misspellings():
+    data = ratings()
+    columns: DesignSettings = {"person": "Work", "facets": ["Rater"], "score": "Score"}
+    short = mf.check_design(data, **columns)
+    long = mf.check_design(data, person_col="Work", facet_cols=["Rater"], score_col="Score")
+    formula = mf.check_design(data, person="Work", design="~ Rater", score="Score")
+    assert short["ok"] and long["ok"] and formula["ok"]
+    assert short["summary"] == long["summary"] == formula["summary"]
+    with pytest.raises(TypeError, match="scroe"):
+        mf.check_design(data, **{"scroe": "Score"})
+    with pytest.raises(ValueError, match="either score or score_col"):
+        mf.check_design(data, **columns, score_col="Score")
+
+
+def test_fit_diagnose_save_and_reopen_preserve_the_result_api(tmp_path, monkeypatch, capsys):
+    fitted = mf.fit(ratings(), **SETTINGS)
+    standard = mf.fit(ratings(), outputs="standard", **SETTINGS)
+    assert isinstance(fitted, mf.Analysis) and isinstance(fitted, dict)
+    assert fitted["computed_outputs"] == []
+    monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **kw: pytest.fail("unexpected refit"))
+    print(fitted)
+    text = capsys.readouterr().out.strip()
+    assert text == repr(fitted) and "12 persons" in text and "36 ratings" in text
+    assert "private-" not in text and "input_data" not in text and "Exploratory" in text
+    assert fitted["computed_outputs"] == []
+    assert project.serialize_project(fitted) == project.serialize_project(dict(fitted))
+    path = tmp_path / "partial.mfrm"
+    fitted.save(path, compress=False)
+    restored = mf.load_project(path)
+    assert isinstance(restored, mf.Analysis) and restored["content_fingerprint"] == fitted["content_fingerprint"]
+    complete = restored.diagnose()
+    assert isinstance(complete, mf.Analysis) and complete.diagnose() is complete
+    assert restored["computed_outputs"] == []
+    assert complete["analysis_id"] == standard["analysis_id"]
+    for kind in ("measures", "agreement", "steps"):
+        for first, second in zip(complete.tables(kind), standard.tables(kind), strict=True):
+            pd.testing.assert_frame_equal(first[1], second[1])
+    assert complete.report() == complete.report("text")
+    complete["input_data"].loc[0, "Score"] = 99
+    assert "withheld" in repr(complete)
+    with pytest.raises(mf.ProjectError, match="content changed"):
+        str(complete)
+
+
+def test_formats_reject_mismatched_options_before_writing(tmp_path):
+    a = mf.fit(ratings(), **SETTINGS)
+    target = tmp_path / "keep.txt"
+    target.write_text("original")
+    for kwargs in (dict(format="unknown"), dict(format="out", plots=[]), dict(format="csv", plots=[])):
+        with pytest.raises(ValueError):
+            a.export(target, **kwargs)
+    assert target.read_text() == "original"
+    with pytest.raises(ValueError, match="format"):
+        a.report("csv")
+    with pytest.raises(ValueError, match="kind"):
+        a.report("html", kind="steps")
+    with pytest.raises(TypeError):
+        a.report("text", facet="Rater")
+
+
+@pytest.mark.figures
+def test_default_plot_dispatch_and_gd_display(tmp_path):
+    mfrm = mf.fit(ratings(), **SETTINGS)
+    assert mfrm.plot().axes
+    for data in (ratings(), ratings().iloc[1:]):
+        gd = mf.fit(data, workflow="gd", gd_settings=GD)
+        gd.save(tmp_path / "gd.mfrm")
+        saved = mf.load_project(tmp_path / "gd.mfrm")
+        assert str(saved) == str(gd) and "G/D" in repr(gd)
+        if len(data) == 36:
+            assert "G =" in str(gd) and "Phi =" in str(gd)
+        else:
+            assert "missing_cells" in str(gd) and "G =" not in str(gd)
+        assert saved.plot().axes and gd.plot("gd").axes
+
+
+def test_missing_settings_use_public_names(monkeypatch):
+    monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **kw: pytest.fail("unexpected fit"))
+    with pytest.raises(TypeError, match="fit.*unexpected keyword argument 'methd'"):
+        mf.fit(ratings(), **SETTINGS, methd="MML")
+    with pytest.raises(ValueError, match="Unknown output 'table'.*measures"):
+        mf.fit(ratings(), **SETTINGS, outputs="table")
+    with pytest.raises(TypeError) as error:
+        mf.fit(ratings())
+    message = str(error.value)
+    assert "fit()" in message and "run_basic_analysis" not in message and "_col" not in message
+    for name in ("person", "facets", "design", "score", "rating_min", "rating_max"):
+        assert name in message
+    with pytest.raises(TypeError, match=r"^fit\(\) requires rating_max\.$"):
+        mf.fit(ratings(), person_col="Work", design="~ Rater", score_col="Score", rating_min=0)
+    with pytest.raises(ValueError, match="Unknown method 'Mml'.*JMLE.*MML.*FACETS"):
+        mf.fit(ratings(), method="Mml", **SETTINGS)
+
+
+@pytest.mark.parametrize("change, fragment", [
+    (dict(facets=["rater"]), "Unknown column 'rater'"),
+    (dict(score="Score "), "Unknown column 'Score '"),
+    (dict(person="ID", score="Points"), "Unknown columns 'ID', 'Points'"),
+    (dict(facets="Rater"), "facets=['Rater']"),
+])
+def test_selection_errors_match_before_any_fit(change, fragment, monkeypatch):
+    monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **kw: pytest.fail("unexpected fit"))
+    # A bare string must not silently select the five single-letter columns.
+    data = ratings().assign(**{c: 1 for c in "Rater"})
+    args = SETTINGS | change
+    check = mf.check_design(data, **args)
+    assert not check["ok"] and check["status"] == "incomplete_selection"
+    with pytest.raises(ValueError) as error:
+        mf.fit(data, **args, interval_requests=[dict(facet="Rater", difference=("R1", "R0"))])
+    message = str(error.value)
+    assert message == check["summary"] and fragment in message and "private-" not in message
+    if "Unknown" in message:
+        assert "'Work', 'Rater', 'Score'" in message and "…" in message
+
+
+def test_check_design_distinguishes_missing_scores_from_disconnected_groups():
+    data = ratings()
+    connected = mf.check_design(data, **SETTINGS)
+    assert connected["ok"] and "✓" not in connected["summary"]
+    gap = data.loc[~(data.Rater.eq("R2") & data.Score.eq(2))]
+    local = mf.check_design(gap, **SETTINGS, step_facet="Rater")
+    assert local["unused_categories"] == [] and local["step_owner_gaps"] == {"R2": [2]}
+    assert "Score 2 was never observed for Rater R2." in local["summary"]
+    assert "[]" not in local["summary"] and "R2" in local["summary_ja"]
+    both = mf.check_design(gap, **(SETTINGS | dict(rating_max=3)), step_facet="Rater")
+    assert both["unused_categories"] == [3] and both["step_owner_gaps"]["R2"] == [2, 3]
+    assert both["summary"].count("Score 3 was never observed.") == 1
+    assert "Score 2 was never observed for Rater R2." in both["summary"]
+    split = data.loc[data.Work.isin(data.Work.unique()[:6]) == data.Rater.eq("R2")]
+    check = mf.check_design(split, **SETTINGS)
+    assert check["status"] == "disconnected" and check["nullity"] > 0
+    assert "across groups" in check["summary"] and " tab" not in check["summary"]
+    assert "タブ" not in check["summary_ja"]
+
+
+def test_interval_selection_names_only_fitted_levels(tmp_path):
+    data = ratings()
+    data.loc[len(data)] = ["private-0", "unscored", None]
+    fitted = mf.fit(data, **SETTINGS)
+    with pytest.raises(ValueError, match="Unknown facet 'rater'.*'Rater'"):
+        fitted.diagnose(outputs=[], interval_requests=[dict(facet="rater", difference=("R0", "R1"))])
+    pair = dict(facet="Rater", difference=("R1", "R9"))
+    for request in (pair, dict(facet="Rater", contrasts={"A": {"R1": 1, "R9": -1}})):
+        with pytest.raises(ValueError) as error:
+            fitted.diagnose(outputs=[], interval_requests=[request])
+        assert str(error.value) == "Unknown Rater level 'R9'. Fitted levels are 'R0', 'R1', 'R2'."
+    with pytest.raises(ValueError, match="AvailableTables"):
+        fitted.tables("measure")
+    fixed = mf.fit(data, method="MML", **SETTINGS, interval_requests=[pair])
+    fixed.save(tmp_path / "missing.mfrm")
+    reopened = mf.load_project(tmp_path / "missing.mfrm")
+    assert reopened["interval_analyses"][0]["status"] == "unavailable"
+    assert "Interval withheld. Unknown Rater level 'R9'." in str(reopened)
+
+
+@pytest.mark.figures
+def test_plot_selection_explains_available_names():
+    pytest.importorskip("matplotlib")
+    fitted = mf.fit(ratings(), **SETTINGS)
+    with pytest.raises(ValueError, match="AvailablePlots"):
+        fitted.plot("unknown")
+    with pytest.raises(ValueError, match=r"plot\('interval'\)"):
+        fitted.plot("intervals")

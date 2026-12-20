@@ -8,7 +8,7 @@ restricted or removed from the core workflow. Consult
 using a result. Complete source changes remain in Git history; scientific
 methods and validation findings belong in their dedicated technical records.
 
-## mfrmpy 0.4.0rc3.dev0 (local development)
+## mfrmpy 0.4.0rc3 (private release candidate)
 
 - While measures are pending, `summary()` shows how to add Fair Average
   and reliability. Use the returned analysis for tables and plots.

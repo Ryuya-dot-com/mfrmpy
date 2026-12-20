@@ -4,9 +4,9 @@
 notebooks. It uses the same Python engine as the existing MFRM Web and desktop
 applications. It does not require R, FACETS, Streamlit or Tkinter for analysis.
 
-Version **0.4.0rc3.dev0** uses a single fitting function and an `Analysis` result.
+Version **0.4.0rc3** uses a single fitting function and an `Analysis` result.
 Read the [migration table](../CHANGELOG.md#migrating-from-03x) for every
-removed function and its replacement. The examples here use the development build.
+removed function and its replacement. The examples here use the private release candidate.
 
 The package checks for score separation across panels, restores reviewed
 facet and step uncertainty when estimating the population SD, and handles fixed
@@ -64,7 +64,7 @@ source distribution also includes the package guides, tests and selected example
 
 ### Choose dependencies for your analysis
 
-The development build targets Python 3.11–3.14. Use Python 3.12–3.14
+The release candidate targets Python 3.11–3.14. Use Python 3.12–3.14
 if you plan to fit a PyMC model. The requirements below are lower bounds.
 Individual dependencies may require a newer Python or NumPy version.
 
@@ -88,16 +88,16 @@ From the source directory run `python -m pip install ".[figures,word]"`.
 If using a locally built wheel, run the following commands beside it.
 
 ```bash
-python -m pip install "./mfrmpy-0.4.0rc3.dev0-py3-none-any.whl[figures,word]"
+python -m pip install "./mfrmpy-0.4.0rc3-py3-none-any.whl[figures,word]"
 python -m pip check
-python -I -c "import mfrmpy as mf; assert mf.__version__ == '0.4.0rc3.dev0'; print(mf.__file__)"
+python -I -c "import mfrmpy as mf; assert mf.__version__ == '0.4.0rc3'; print(mf.__file__)"
 ```
 
 For core analysis, omit `[figures,word]`. For Bayesian models, use
 `[figures,word,pymc]` and verify the same interpreter can load the extras.
 
 ```bash
-python -m pip install "./mfrmpy-0.4.0rc3.dev0-py3-none-any.whl[figures,word,pymc]"
+python -m pip install "./mfrmpy-0.4.0rc3-py3-none-any.whl[figures,word,pymc]"
 python -m pip check
 python -I -c "import sys, docx, matplotlib, pymc, pytensor, arviz_stats; print(sys.executable)"
 ```
@@ -3734,7 +3734,7 @@ fit statistic and the location in logits.
 When groups of raters have no common ratings or anchors linking them,
 the MML fit may still place their coefficients on one axis through the
 assumed population distribution. A point on that axis does not establish
-a comparison between unlinked groups. The development build keeps the
+a comparison between unlinked groups. The release candidate keeps the
 warning in standalone Wright maps, rater and facet profiles, pathway maps,
 bubble charts and fair-average plots when they display these locations.
 

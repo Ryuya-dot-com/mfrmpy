@@ -3,7 +3,7 @@
 Use fit() or load_project() to obtain an Analysis. Inspect or export results
 through its methods. Retained raw values do not override reporting limits.
 """
-__version__ = "0.4.0rc3.dev0"
+__version__ = "0.4.0rc3"
 
 from importlib.resources import files as _files
 from pathlib import Path as _Path

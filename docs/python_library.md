@@ -3411,6 +3411,24 @@ Manuscript mode keeps overall captions in file metadata. Retain the
 interpretation notes when inserting the plot in a paper. Use ZIP for
 multiple figures.
 
+#### Japanese labels in figures
+
+Install a Japanese font on the computer that **generates** the figure.
+For Ubuntu, one option is `sudo apt-get install fonts-ipafont-gothic`.
+Restart Python after installation. Matplotlib must be able to find one
+of Yu Gothic, Meiryo, Arial Unicode MS, Hiragino Sans, Noto Sans CJK JP,
+Noto Sans JP, IPAexGothic or IPAGothic. The library uses DejaVu Sans for
+Latin text and falls back to the installed font for Japanese characters.
+It does not download fonts or change global Matplotlib settings.
+
+If a plot shows boxes or raises a missing-glyph warning, check the fonts
+visible to the current Python environment with
+`from matplotlib import font_manager` and
+`print(sorted({f.name for f in font_manager.fontManager.ttflist}))`.
+Reopen the saved project and export the figure again after correcting
+the font setup. No refit is needed. Check the labels in the exported file,
+including any names that use rare characters.
+
 ### Plain-text reports and ZIP bundles
 
 For reading and sharing results, use a UTF-8 `.out` (or `.out.txt`) report and a

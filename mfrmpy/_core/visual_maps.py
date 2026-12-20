@@ -255,7 +255,9 @@ def _font_family():
     # User-provided Japanese labels should survive native drawing and SVG export.
     from matplotlib import font_manager
     available = {font.name for font in font_manager.fontManager.ttflist}
-    return next((name for name in ("Yu Gothic", "Meiryo", "Arial Unicode MS", "Hiragino Sans", "Noto Sans CJK JP") if name in available), "DejaVu Sans")
+    families = ("Yu Gothic", "Meiryo", "Arial Unicode MS", "Hiragino Sans",
+                "Noto Sans CJK JP", "Noto Sans JP", "IPAexGothic", "IPAGothic")
+    return next((name for name in families if name in available), "DejaVu Sans")
 
 
 def style_figure(figure):

@@ -75,6 +75,7 @@ jobs:
         shell: bash
     env:
       MPLBACKEND: Agg
+      PYTEST_ADDOPTS: "-W error:Glyph:UserWarning"
       OPENBLAS_NUM_THREADS: "1"
     steps:
       - uses: actions/checkout@v6.0.2
@@ -107,6 +108,11 @@ jobs:
       - name: Reopen and resave the 0.3.0 archive without refitting
         if: matrix.python == '3.12'
         run: python -I .github/scripts/check_upgrade.py reopen "$RUNNER_TEMP/upgrade"
+      - name: Provide Japanese glyphs for exported plots
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-ipafont-gothic
       - name: Install the wheel's figures and word extras
         run: |
           wheels=(dist/*.whl)

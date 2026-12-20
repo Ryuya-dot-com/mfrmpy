@@ -10,6 +10,43 @@ import mfrmpy as mf
 from mfrmpy._core import engine
 
 
+@pytest.mark.figures
+@pytest.mark.parametrize("family", ["Noto Sans JP", "IPAexGothic", "IPAGothic"])
+def test_japanese_font_selection(monkeypatch, family):
+    font_manager = pytest.importorskip("matplotlib.font_manager")
+    from mfrmpy._core.visual_maps import _font_family
+
+    fonts = [font_manager.FontEntry(name="DejaVu Sans")]
+    monkeypatch.setattr(font_manager.fontManager, "ttflist", fonts)
+    assert _font_family() == "DejaVu Sans"
+    fonts.append(font_manager.FontEntry(name=family))
+    assert _font_family() == family
+
+
+@pytest.mark.figures
+@pytest.mark.filterwarnings("error:Glyph .*missing:UserWarning")
+def test_japanese_labels_render_with_distinct_outlines(tmp_path):
+    mpl = pytest.importorskip("matplotlib")
+    from mfrmpy import plots
+    from mfrmpy._core.visual_maps import _font_family
+
+    if _font_family() == "DejaVu Sans":
+        pytest.skip("Install a supported Japanese font to verify exported glyphs")
+    data = pd.DataFrame({"所属": ["中央", "北", "南"], "Estimate": [.2, 0, -.15]})
+    label = "受験者"
+    fig = plots.group_effects(data, group="所属", estimate="Estimate", xlabel=label)
+    fig.axes[0].xaxis.label.set_gid("japanese-label")
+    with mpl.rc_context({"svg.fonttype": "path", "pdf.fonttype": 42}):
+        for ext in ("png", "pdf", "svg"):
+            fig.savefig(tmp_path / f"groups.{ext}")
+    # A text comment can survive even when the renderer draws the same box three times.
+    svg = ElementTree.parse(tmp_path / "groups.svg")
+    paths = {"#" + p.get("id"): p.get("d") for p in svg.iterfind(".//{*}path[@id]")}
+    uses = svg.findall(".//{*}g[@id='japanese-label']//{*}use")
+    outlines = [paths[u.get("{http://www.w3.org/1999/xlink}href")] for u in uses]
+    assert all(outlines) and len(set(outlines)) == len(outlines) == len(label)
+
+
 @pytest.fixture(scope="module")
 def analysis():
     data = pd.DataFrame([(f"Work {p}", f"R{j}", (p+j) % 3)

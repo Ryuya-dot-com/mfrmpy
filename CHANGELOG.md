@@ -10,6 +10,10 @@ methods and validation findings belong in their dedicated technical records.
 
 ## mfrmpy 0.4.0rc3.dev0 (local development)
 
+- Figures can use locally installed Noto Sans JP, IPAexGothic and IPAGothic
+  for [Japanese labels](docs/python_library.md#japanese-labels-in-figures).
+  Reopen a saved project and export the figures again to use a newly
+  installed font.
 - Type checkers can flag unknown `check_design()` keywords. For dictionary
   expansion, annotate the dictionary with `mfrmpy.types.DesignSettings`.
   Existing column aliases and runtime behavior are unchanged.

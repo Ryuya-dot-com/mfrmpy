@@ -1812,6 +1812,8 @@ def contrast_summary(analysis, *, common_gap=""):
                 lines.append(f"{label} = {_brief_number(row.Estimate)} logits · Fixed by constraints")
             else:
                 detail = "" if common_gap and row.Reason == common_gap else " " + row.Reason
+                if pd.isna(row.Estimate):
+                    detail = " The point estimate is also withheld." + detail
                 lines.append(f"{label} · Interval withheld." + detail)
     if count > 3:
         details = [f'Showing 3 of {count} comparisons', 'See tables("intervals")']

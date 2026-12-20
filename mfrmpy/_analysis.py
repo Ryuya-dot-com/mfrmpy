@@ -179,6 +179,8 @@ class Analysis(dict):
             lines.append("General uncertainty withheld · " + detail)
         elif state["state"] in {"disconnected_mml_cohorts", "audit_size_limit_unverified"}:
             lines.append(state["formal_hold_message"].split(". ")[0])
+        if state["state"] == "disconnected_mml_cohorts":
+            lines.append("Do not compare unlinked groups using coefficients or Fair Average scores.")
         lines.append("Exploratory use only")
         if "rater_dff" in self:
             row, _ = rater_dff.report(self)
@@ -234,9 +236,10 @@ class Analysis(dict):
                  gd_settings=None, progress=None):
         """Return an analysis with selected outputs added; keep the source intact.
 
-        Choose measures, agreement, scorefile or pca. The standard selection
-        includes the first three and any explicitly requested PCA. Already
-        computed sections are reused.
+        Choose measures, agreement, scorefile or pca. For Fair Average and
+        reliability, use the result of ``diagnose(outputs="measures")``.
+        The standard selection includes the first three and any explicitly
+        requested PCA. Already computed sections are reused.
         For interval_requests give a facet and either a difference pair or a
         contrasts mapping of names to zero-sum severity weights. Select the
         resulting tables with kind="intervals" and plots with kind="interval".
@@ -252,6 +255,8 @@ class Analysis(dict):
     def tables(self, kind=None):
         """Return (title, DataFrame, interpretation note) tuples without refitting.
 
+        A pending section returns an empty list. For example, use
+        ``analysis.diagnose(outputs="measures").tables("fair_average")``.
         Pass ``kind`` (e.g. ``"measures"``, ``"steps"``, ``"reliability"``,
         ``"agreement"``, ``"categories"``, ``"design"``, ``"facets"``, ``"quadrature"``, ``"bias"``, ``"intervals"``,
         ``"interactions"``, ``"joint"``, ``"rater_dff"``, ``"anchor_sensitivity"``,
@@ -428,6 +433,8 @@ class Analysis(dict):
                 ("ComputedOutputs", ", ".join(self["computed_outputs"]) or "none"),
                 ("PendingOutputs", ", ".join(sorted({"measures", "agreement", "scorefile", "pca"} - set(self["computed_outputs"])))),
             ])
+            if "measures" not in self["computed_outputs"]:
+                rows.append(("MeasuresHint", "details = analysis.diagnose(outputs='measures')  # fair_average, reliability"))
         return pd.DataFrame(rows, columns=["Field", "Value"])
 
     @jmle_boundary.reuse_calibration_rank

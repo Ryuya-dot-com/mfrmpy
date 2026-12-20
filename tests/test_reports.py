@@ -240,6 +240,10 @@ def test_disconnected_mml_warning_stays_in_standalone_figures(tmp_path, monkeypa
     fit.save(tmp_path / "split.mfrm")
     monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("unexpected refit"))
     restored = mfrmpy.load_project(tmp_path / "split.mfrm")
+    compared = restored.diagnose(outputs=[], interval_requests=[dict(facet="Rater", difference=("R1", "R2"))])
+    assert pd.isna(compared.tables("interval")[0][1].Estimate.iloc[-1])
+    assert "Interval withheld. The point estimate is also withheld." in str(compared)
+    assert "Do not compare unlinked groups" in str(compared)
     for kind in ("wright", "facet", "rater_severity", "pathway", "fit_pathway", "bubble", "fair_average"):
         fig = restored.plot(kind)
         explained = fit.plot(kind, presentation="explained")

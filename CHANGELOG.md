@@ -10,6 +10,14 @@ methods and validation findings belong in their dedicated technical records.
 
 ## mfrmpy 0.4.0rc3.dev0 (local development)
 
+- While measures are pending, `summary()` shows how to add Fair Average
+  and reliability. Use the returned analysis for tables and plots.
+  Short comparison summaries distinguish a missing point estimate from
+  an unavailable interval and warn against comparing unlinked groups.
+  Estimates, eligibility rules and saved projects are unchanged.
+- [Check conditional bias](docs/python_library.md#check-a-rater-on-a-particular-task)
+  on a saved fit or [fit joint interactions](docs/python_library.md#fit-a-joint-interaction-model)
+  with the example's task labels.
 - Figures can use locally installed Noto Sans JP, IPAexGothic and IPAGothic
   for [Japanese labels](docs/python_library.md#japanese-labels-in-figures).
   Reopen a saved project and export the figures again to use a newly

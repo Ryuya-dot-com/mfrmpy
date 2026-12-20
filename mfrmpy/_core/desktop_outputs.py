@@ -1610,7 +1610,8 @@ def analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statisti
                              units=["Person", *(f for f in facets if f != name)],
                              presentation=presentation)
     if pending := _pending_output(analysis, canonical):
-        raise ValueError(f"Output not computed. Use analysis.diagnose(outputs='{pending}') first.")
+        raise ValueError(f"Output not computed. Use details = analysis.diagnose(outputs='{pending}'), "
+                         "then plot from details.")
     fig = _analysis_figure(analysis, canonical, level=level, index=index, facet=facet, statistic=statistic, gd_swap=gd_swap, top_n=top_n, view=view, style=style, levels=levels, presentation=presentation)
     return matplotlib_figure(fig, presentation)
 
@@ -1867,7 +1868,7 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
         figure_note(fig, "Percentages use all retained eigenvalues. Inspect opposite poles alongside missingness overlap.")
     else:
         if kind == "intervals":
-            raise ValueError("Use plot('interval') for the figure and tables('intervals') for the table.")
+            raise ValueError("Use plot('interval') for the figure and tables('interval') for the table.")
         raise ValueError(f"Unknown plot {kind!r}. See AvailablePlots in analysis.summary().")
     return maps.style_figure(fig)
 

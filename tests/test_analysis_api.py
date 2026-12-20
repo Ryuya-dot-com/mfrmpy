@@ -193,6 +193,23 @@ def test_default_plot_dispatch_and_gd_display(tmp_path):
         assert saved.plot().axes and gd.plot("gd").axes
 
 
+def test_pending_measure_tables_explain_how_to_read_them(tmp_path, monkeypatch):
+    fit = mf.fit(ratings(), **SETTINGS)
+    fit.save(tmp_path / "pending.mfrm")
+    monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **kw: pytest.fail("unexpected refit"))
+    saved = mf.load_project(tmp_path / "pending.mfrm")
+    hint = saved.summary().set_index("Field").Value.MeasuresHint
+    assert "details = analysis.diagnose(outputs='measures')" in hint
+    for kind in ("fair_average", "reliability"):
+        assert kind in hint and saved.tables(kind) == []
+        with pytest.raises(ValueError, match=rf"outputs='measures'.*tables\('{kind}'\)"):
+            saved.diagnose(outputs=kind)
+    details = saved.diagnose(outputs="measures")
+    assert details.tables("fair_average") and details.tables("reliability")
+    assert "MeasuresHint" not in details.summary().Field.values
+    assert saved.tables("fair_average") == []
+
+
 def test_missing_settings_use_public_names(monkeypatch):
     monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **kw: pytest.fail("unexpected fit"))
     with pytest.raises(TypeError, match="fit.*unexpected keyword argument 'methd'"):
@@ -278,5 +295,7 @@ def test_plot_selection_explains_available_names():
     fitted = mf.fit(ratings(), **SETTINGS)
     with pytest.raises(ValueError, match="AvailablePlots"):
         fitted.plot("unknown")
-    with pytest.raises(ValueError, match=r"plot\('interval'\)"):
+    with pytest.raises(ValueError, match=r"plot\('interval'\).*tables\('interval'\)"):
         fitted.plot("intervals")
+    with pytest.raises(ValueError, match=r"details = analysis.diagnose.*plot from details"):
+        fitted.plot("fair_average")

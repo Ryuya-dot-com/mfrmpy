@@ -45,8 +45,9 @@ come from a common population and estimates its standard deviation.
 import mfrmpy as mf
 
 data = mf.load_example()
+rater, pair = "Rater", ("R1", "R2")
 columns = dict(
-    person="Person", facets=["Rater", "Task", "Criterion"],
+    person="Person", facets=[rater, "Task", "Criterion"],
     score="Score", rating_min=0, rating_max=5,
 )
 check = mf.check_design(data, **columns)
@@ -55,7 +56,7 @@ print(check["summary"])
 analysis = mf.fit(
     data, **columns,
     method="MML", population_sd="estimate", quad_points="adaptive",
-    interval_requests=[dict(facet="Rater", difference=("R1", "R2"))],
+    interval_requests=[dict(facet=rater, difference=pair)],
 )
 print(analysis)
 ```
@@ -72,8 +73,11 @@ The difference is R1 minus R2. With the default coding, higher rater
 coefficients mean stricter scoring. Here R1 was less strict by an estimated
 0.614 logits. The interval is exploratory.
 
-For your own data, use the exact column names and the full score range of
-the rubric. [Check the design](docs/python_library.md#first-analysis) before
+For a CSV, replace `mf.load_example()` with
+`pd.read_csv("ratings.csv", dtype={"Person": str, "Rater": str})` after
+`import pandas as pd`. Match the ID columns, `rater`, `pair` and `columns`
+to your file. Use the full score range of the rubric, even if some scores
+never occur. [Check the design](docs/python_library.md#first-analysis) before
 interpreting a difference. To see whether the pair shares ratings directly
 or through another rater, [inspect the links](docs/python_library.md#which-ratings-support-a-rater-comparison).
 If the interval is withheld,
@@ -84,8 +88,9 @@ before comparing raters.
 
 ## Inspect or save the result
 
-If you have a saved project, start with `analysis = mf.load_project("writing.mfrm")`
-after importing mfrmpy. Check the run status and look for `AvailableTables`
+If you have a saved project, run `import mfrmpy as mf`, then
+`analysis = mf.load_project("writing.mfrm")`. Set `rater` to the original
+rater column name, for example `rater = "Rater"`. Check the run status and look for `AvailableTables`
 and `AvailablePlots`. You can also call `analysis.tables()` for all current tables.
 
 ```python
@@ -100,7 +105,7 @@ Keep the status, reason and permitted use with the numbers.
 ```python
 for title, frame, note in analysis.tables("interval"):
     print(title)
-    print(frame[["Target", "Estimate", "Interval", "Status", "Reason", "CIUse"]].to_string(index=False))
+    print(frame.filter(items=["Target", "Estimate", "Interval", "Use", "Status", "Reason", "CIUse"]).to_string(index=False))
     print(note)
 ```
 
@@ -114,7 +119,8 @@ figure
 
 To add measures listed under `PendingOutputs`, you can save now and
 continue later. Reopening the file and adding measures reuse the fitted
-model. The original analysis stays unchanged.
+model. Choose an unused filename. If you already loaded a saved project,
+skip the save and reload lines and use `restored = analysis`.
 
 ```python
 analysis.save("writing.mfrm")
@@ -126,9 +132,21 @@ for title, frame, note in details.tables("measures"):
     print(note)
 ```
 
-The same `details` result includes the [Fair Average table](docs/python_library.md#fair-average-and-dff-what-is-available)
-in rating points. If the requested comparison was withheld, keep that
-decision even when both raters have predicted scores.
+To see what each rater would give under reference conditions, read
+[Fair Average](docs/python_library.md#fair-average-and-dff-what-is-available)
+from the same `details` result. Use the rater column name from your data.
+
+```python
+for title, fair, note in details.tables("fair_average"):
+    print(fair.loc[fair.Facet.eq(rater)].to_string(index=False))
+    print(note)
+```
+
+These are rating points. A higher expected rating means more generous
+scoring under the same reference conditions. A higher default rater
+coefficient means stricter scoring. Keep a withheld difference withheld
+even when both raters have predicted scores. For a particular task,
+[check conditional bias](docs/python_library.md#check-a-rater-on-a-particular-task).
 
 ### Export files
 

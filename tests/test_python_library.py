@@ -1953,6 +1953,8 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
     assert (disc_mf["StatusReason"] == "stat.mml.population_assumption_linked").all()
     disc_iv, disc_iv_note = disc_tbls["Specified intervals: Rater"]
     assert disc_iv["Use"].eq("Withheld").all()
+    assert "Do not compare unlinked groups" in str(disc_mml)
+    assert ("The point estimate is also withheld." in str(disc_mml)) == pd.isna(disc_iv.Estimate.iloc[-1])
     assert "person_facet_connectivity" in disc_iv_note
     assert disc_tbls["Joint interaction: Rater × Task"][0]["Use"].eq("Withheld").all()
     assert disc_tbls["Bias: Rater × Task"][0]["Use"].eq("Unavailable").all()

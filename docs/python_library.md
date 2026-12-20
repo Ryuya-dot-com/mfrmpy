@@ -35,6 +35,7 @@ force. Availability on PyPI is not statistical validation or certification.
 | Question | Start here | What to report |
 |---|---|---|
 | How much stricter is one rater than another? | [Request the difference](../README.md#quick-start) and [inspect the links](#which-ratings-support-a-rater-comparison). | Signed difference in logits, interval status and permitted use. If the comparison is withheld, keep the reason. |
+| Did a rater score a task differently from the fitted model's expectation? | [Screen rater-by-task cells](#check-a-rater-on-a-particular-task) using the existing fit. | Observed minus expected rating in points and the conditional shift in logits. Keep the calibration and sign convention explicit. |
 | What rating would this person receive under reference conditions? | [Read Fair Average](#fair-average-and-dff-what-is-available) from the fitted analysis. | Expected points at mean or zero reference locations. State which reference you chose. |
 | What might a particular rater give this calibrated work next time? | [Predict the next occasion](#predict-the-next-rating-occasion) from earlier ratings. | Probabilities for every category and an expected rating. [Check the forecast](#score-a-held-out-occasion) once the ratings arrive. |
 | Would changing the number of raters improve score dependability? | [Plan a D study](#g-study-and-d-study-without-an-mfrm-fit) from observed scores. | Specify the facets to resample and whether the decision is relative or absolute. |
@@ -299,8 +300,9 @@ The same column settings work for JMLE and for a design check without fitting.
 import mfrmpy
 
 data = mfrmpy.load_example()
+rater, pair = "Rater", ("R1", "R2")
 columns = dict(
-    person="Person", facets=["Rater", "Task", "Criterion"],
+    person="Person", facets=[rater, "Task", "Criterion"],
     score="Score", rating_min=0, rating_max=5,
 )
 preflight = mfrmpy.check_design(data, **columns)
@@ -327,7 +329,7 @@ including when the source codes are numeric.
 ```python
 analysis = mfrmpy.fit(
     data, **columns, method="JMLE", reltol=1e-11,
-    interval_requests=[dict(facet="Rater", difference=("R1", "R2"))],
+    interval_requests=[dict(facet=rater, difference=pair)],
 )
 print(analysis)
 ```
@@ -429,7 +431,8 @@ The `"standard"` selection includes measures, agreement and scorefile, plus
 PCA if `compute_pca=True`. This is the default for `analysis.diagnose()`.
 Use `outputs=[]` to request only a supplementary analysis.
 The analysis retains computed sections, and `summary()` lists computed and
-pending outputs. Table/CSV/HTML output uses available sections; requesting a
+pending outputs. While measures are pending, `MeasuresHint` shows how to
+obtain the Fair Average and reliability tables. Table/CSV/HTML output uses available sections; requesting a
 figure requiring a pending section explains which calculation is needed.
 `analysis.tables("measures")` builds that table without constructing step,
 agreement or supplementary tables. Neither output selection nor completing
@@ -954,7 +957,7 @@ you take a subset. Here R1 and R2 both scored all 30 writers.
 ```python
 import mfrmpy as mf
 
-support = mf.check_rater_contrast(data, **columns, rater="Rater", difference=("R1", "R2"))
+support = mf.check_rater_contrast(data, **columns, rater=rater, difference=pair)
 print(support["status"], support["overlap"][0]["kind"])
 print(support["overlap"][0]["path"])
 ```
@@ -2726,25 +2729,46 @@ screening diagnostics. Reopen an rc1 project to regenerate these tables
 with the fitted setting. Existing CSV and Word exports retain their original
 labels until you export them again.
 
-Example requests, supplied **when fitting**, are:
+### Check a rater on a particular task
+
+Start with the [quick start](../README.md#quick-start) or reopen its saved
+project as `analysis`. To check whether the fitted main effects explain
+each rater's scores on each task, keep the calibration fixed and estimate
+only the local shifts. Use your own facet names in the request.
 
 ```python
-analysis = mfrmpy.fit(
-    data, outputs="standard",
-    person_col="Person",
-    facet_cols=["Rater", "Task", "Criterion"],
-    score_col="Score",
-    rating_min=0,
-    rating_max=5,
-    model="PCM",
-    step_facet="Criterion",
-    method="MML",
-    population_prior_sd=1.0,
-    bias_requests=[{"facet_a": "Rater", "facet_b": "Task"}],
-    interval_requests=[{"facet": "Rater", "difference": ["R1", "R2"], "level": 0.95}],
-    joint_settings={"facet_a": "Rater", "facet_b": "Task",
-                    "difference": [["R3", "T1"], ["R1", "T1"]]},
+screen = analysis.diagnose(
+    outputs=[], bias_requests=[dict(facet_a="Rater", facet_b="Task")]
 )
+for title, cells, note in screen.tables("bias"):
+    print(title)
+    print(cells.to_string(index=False))
+    print(note)
+```
+
+Read `Use` before interpreting a cell. With the default rater coding,
+positive `BiasSize` means stricter scoring in logits and a negative
+`ObsExpAvg` means fewer points than expected. A flagged cell alone
+cannot establish why a rater scored that way. To estimate interactions
+and the main effects together, fit a separate model.
+
+### Fit a joint interaction model
+
+This example starts a new PCM fit with a fixed population SD of one.
+Inspect the joint result's own status and reason before using any interval.
+
+```python
+import mfrmpy as mf
+
+joint = mf.fit(
+    mf.load_example(), person="Person", facets=["Rater", "Task", "Criterion"],
+    score="Score", rating_min=0, rating_max=5,
+    model="PCM", step_facet="Criterion", method="MML", population_prior_sd=1.0,
+    joint_settings={"facet_a": "Rater", "facet_b": "Task",
+                    "difference": [["R3", "Task1"], ["R1", "Task1"]]},
+)
+for title, table, note in joint.tables("joint"):
+    print(title, table.to_string(index=False), note, sep="\n")
 ```
 
 Replace the contrast labels with levels that actually occur in your data.
@@ -2761,9 +2785,9 @@ Such a change alone does not identify which rater changed.
 `joint_settings` refits main effects, steps and interaction terms together in
 a fixed-N(0,1), unit-weight model. Both `fit()` and `analysis.diagnose()` require a
 fixed population mean of zero and a fixed SD of one for this request.
-The example subtracts the R1 × T1 interaction
-from the R3 × T1 interaction. A positive difference means that the interaction
-raises R3's expected score on T1 more than R1's, relative to their own main
+The example subtracts the R1 × Task1 interaction
+from the R3 × Task1 interaction. A positive difference means that the interaction
+raises R3's expected score on Task1 more than R1's, relative to their own main
 effects. Use the joint covariance to account for the uncertainty of both cells
 and all other estimated parameters. The joint table includes the target type
 and `Ratings` for each cell. With a fixed population mean and sum-to-zero
@@ -3492,8 +3516,9 @@ for title, fair, note in details.tables("fair_average"):
     print(note)
 ```
 
-Use `"Rater"` in place of `"Person"` for the four rater rows in this
-example. Read `FairMStatus`, `FairZStatus` and `StatusReason` with the
+For rater rows, replace `"Person"` with the exact facet name, such as
+`"Rater"` or `"Judge"`. Check `fair.Facet.unique()` if the filter returns
+no rows. Read `FairMStatus`, `FairZStatus` and `StatusReason` with the
 points. Even when both raters have `point_only` predictions, their
 [requested difference may be withheld](#reading-disconnected-rating-groups).
 Subtracting the points cannot recover that contrast in logits.

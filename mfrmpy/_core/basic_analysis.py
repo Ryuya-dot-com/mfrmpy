@@ -242,6 +242,9 @@ def standard_outputs(settings):
 def _output_names(outputs):
     names = [outputs] if isinstance(outputs, str) else list(outputs)
     for name in names:
+        if isinstance(name, str) and name in {"fair_average", "reliability"}:
+            raise ValueError(f"{name!r} is a table. Use outputs='measures', then call "
+                             f".tables({name!r}) on the returned analysis.")
         if not isinstance(name, str) or name not in {"measures", "agreement", "scorefile", "pca"}:
             raise ValueError(f"Unknown output {name!r}. Use 'measures', 'agreement', 'scorefile' or 'pca'.")
     return names

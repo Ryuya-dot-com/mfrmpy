@@ -1,6 +1,8 @@
 """Desktop calculation requests and retained results, independent of either UI."""
 from copy import deepcopy
 from datetime import datetime, timezone
+from decimal import Decimal
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -11,11 +13,17 @@ from mfrmpy._core import basic_analysis as basic, bias_analysis as bias, engine,
 from mfrmpy._core import generalizability as gd, gd_intervals, multivariate_gd, unbalanced_gd, project, structural_intervals as intervals, joint_interaction as joint
 from mfrmpy._core import anchor_sensitivity, contrast_intervals, design_formula, interval_precision, jmle_boundary, rater_dff
 from mfrmpy._core._resources import metric_note
-from mfrmpy._core._selection import column_issue, names
+from mfrmpy._core._selection import (
+    WEIGHT_NOTE, WEIGHT_NOTE_JA, column_issue, ignored_weight, names, outside_rubric, rating_frame,
+)
 
 
 IN_MODEL_INTERACTIONS = "In-model Interaction Estimates"
 IN_MODEL_INTERACTION_SUPPORT = "In-model Interaction Support"
+
+
+def _bias_pair(settings):
+    return frozenset((settings.get("facet_a"), settings.get("facet_b")))
 
 
 def _bias_requests(requests, facets):
@@ -24,12 +32,12 @@ def _bias_requests(requests, facets):
         if not isinstance(request, dict) or set(request) - {"facet_a", "facet_b", "max_abs", "omit_extreme"}:
             raise ValueError("Unknown bias request fields")
         a, b = request.get("facet_a"), request.get("facet_b")
-        if a not in facets or b not in facets or a == b or frozenset((a, b)) in seen:
+        if a not in facets or b not in facets or a == b or _bias_pair(request) in seen:
             raise ValueError("Select each distinct fitted bias facet pair once")
         bound, omit = request.get("max_abs", 10.), request.get("omit_extreme", True)
         if isinstance(bound, (bool, np.bool_)) or not np.isfinite(bound) or bound <= 0 or not isinstance(omit, (bool, np.bool_)):
             raise ValueError("Bias search bound must be positive and extreme-level handling explicit")
-        seen.add(frozenset((a, b)))
+        seen.add(_bias_pair(request))
         out.append(dict(facet_a=a, facet_b=b, max_abs=float(bound), omit_extreme=bool(omit)))
     return out
 
@@ -162,6 +170,21 @@ def _gd_settings(settings):
     return out
 
 
+def _split_interaction(connectivity, specs):
+    """Mirror the fit's observed-link rule using the existing connectivity summary.
+
+    A facet nested in Person (one level per person) can be crossed with
+    its partner. The rank audit still checks that design.
+    """
+    split = {r.Facet: r.Components for r in connectivity.itertuples(index=False)
+             if r.Components > 1 and r.MaximumRatersOrLevelsPerPerson > 1}
+    for key, spec in specs.items():
+        for facet in (spec["facet_a"], spec["facet_b"]):
+            if facet in split:
+                return key, facet, split[facet]
+    return None
+
+
 def preview_mfrm_connectivity(
     data,
     *,
@@ -183,17 +206,28 @@ def preview_mfrm_connectivity(
             summary_ja="データを読み込んでください。",
             summary_en="Load a rating dataset first.",
         )
-    if issue := column_issue(data.columns, person_col, facet_cols, score_col):
+    if issue := column_issue(data.columns, person_col, facet_cols, score_col, calibration_bounds):
         return dict(
             ok=False, status="incomplete_selection", nullity=None, density_pct=0.0, disconnected_facets=[],
             summary_en=issue[0], summary_ja=issue[1],
         )
     facet_cols = list(facet_cols)
+    try:
+        data = rating_frame(data, score_col)
+    except ValueError as exc:
+        return dict(ok=False, status="invalid_input", nullity=None, density_pct=0.0,
+                    disconnected_facets=[], summary_en=str(exc), summary_ja=f"得点列を確認してください。{exc}")
     audit = engine.build_response_data_audit(data, person_col=person_col, facet_cols=facet_cols, score_col=score_col)
     retained_mask = audit["rows"]["IncludedInLikelihood"].to_numpy(dtype=bool)
     retained = data.loc[retained_mask]
     excluded = len(audit["excluded_rows"])
     invalid_scores = audit["rows"]["ScoreNonFinite"].any() or audit["rows"]["ScoreFractional"].any()
+    if not invalid_scores and calibration_bounds and outside_rubric(retained[score_col], calibration_bounds):
+        lo, hi = calibration_bounds
+        return dict(ok=False, status="score_out_of_range", nullity=None, density_pct=0.0,
+                    disconnected_facets=[], included=len(retained), excluded=excluded,
+                    summary_en=f"Scores fall outside the declared rubric range ({lo}–{hi}).",
+                    summary_ja=f"採点基準の範囲（{lo}〜{hi}）外の得点があります。")
     if not invalid_scores and (retained.empty or pd.to_numeric(retained[score_col], errors="coerce").round().nunique() < 2):
         return dict(
             ok=False, status="insufficient_data", nullity=None, density_pct=0.0, disconnected_facets=[],
@@ -208,6 +242,11 @@ def preview_mfrm_connectivity(
     omitted_facets = list(rep_audit["omitted_facets"])
     rep_note_en = f" {rep_audit['warning_en']}" if rep_rows > 0 else ""
     rep_note_ja = f" {rep_audit['warning_ja']}" if rep_rows > 0 else ""
+    if calibration_bounds is None and not invalid_scores:
+        # Connectivity uses assignments only. Arbitrarily spaced score codes
+        # must not allocate an inferred ladder when no rubric was requested.
+        data = data.copy(deep=False)
+        data[score_col] = pd.to_numeric(data[score_col], errors="coerce").round().rank(method="dense")
     try:
         prep = engine.prepare_mfrm_data(data, person_col=person_col, facet_cols=facet_cols,
                                         score_col=score_col, keep_original=True)
@@ -282,8 +321,9 @@ def preview_mfrm_connectivity(
     }
     if facet_interactions:
         try:
+            pairs = engine.normalize_facet_interactions(facet_interactions, cfg_check["facet_names"])
             cfg_check["interaction_specs"] = engine.build_interaction_specs(
-                facet_interactions, cfg_check["facet_levels"], cfg_check["facet_signs"])
+                pairs, cfg_check["facet_levels"], cfg_check["facet_signs"])
         except ValueError as exc:
             return dict(ok=False, status="invalid_input", nullity=None, density_pct=density,
                         disconnected_facets=disconnected_names, included=len(retained), excluded=excluded,
@@ -338,6 +378,21 @@ def preview_mfrm_connectivity(
             ),
         )
 
+    if disconnected_names and facet_interactions:
+        split = _split_interaction(conn, cfg_check["interaction_specs"])
+        if split:
+            key, facet, count = split
+            return dict(
+                ok=False, status="disconnected", nullity=0, included=n_inc, excluded=excluded,
+                density_pct=density, component_counts=comp_counts, disconnected_facets=disconnected_names,
+                repeated_cell_rows=rep_rows, omitted_facet_candidates=omitted_facets,
+                summary_en=f"The predictor design has full rank. Fitting interaction {key!r} requires "
+                           f"observed links across the {count} groups in {facet}. Add linking observations "
+                           f"or remove the interaction.{rep_note_en}",
+                summary_ja=f"設計はフルランクですが、交互作用 {key} の推定には {facet} の{count}群をつなぐ"
+                           f"共通採点が必要です。共通採点を追加するか交互作用を外してください。{rep_note_ja}",
+            )
+
     calibration = None
     if calibration_bounds is not None:
         lo, hi = calibration_bounds
@@ -346,7 +401,8 @@ def preview_mfrm_connectivity(
             if calibration is None:
                 calibration = dict(omitted_persons=0, ratings=n_inc, nullity=0)
 
-    if disconnected_names and not anch_count and set(disconnected_names).issubset(dummy_facets or ()):
+    dummy_only = bool(disconnected_names) and set(disconnected_names).issubset(dummy_facets or ())
+    if dummy_only and not anch_count:
         return dict(ok=True, status="ok", nullity=0, included=n_inc, excluded=excluded,
                     jmle_calibration=calibration,
                     density_pct=density, component_counts=comp_counts, disconnected_facets=disconnected_names,
@@ -356,13 +412,17 @@ def preview_mfrm_connectivity(
 
     if disconnected_names or anch_count > 0:
         obs_note_ja = (
-            f"観測上は分かれている群（{', '.join(disconnected_names)}）をアンカーで同じ尺度に置いています。"
+            f"観測上は群が分かれています（{', '.join(disconnected_names)}）。指定した制約の下で設計はフルランクです。"
             if disconnected_names else "すべての相が連結しています。"
         )
         obs_note_en = (
-            f"Anchors link the separate rating groups in {', '.join(disconnected_names)}."
+            f"Observed ratings are disconnected for {', '.join(disconnected_names)}. "
+            "The predictor design has full rank under the specified constraints."
             if disconnected_names else "All facets are connected."
         )
+        if dummy_only:
+            obs_note_ja += "ダミー相の主効果は0に固定しています。"
+            obs_note_en += " Dummy-facet main effects are fixed at zero."
         return dict(
             ok=True,
             status="anchored_ok",
@@ -1263,6 +1323,8 @@ def check_design(
     both rubric endpoints supplied and a full-rank assignment, also check
     JMLE rank after removing unconstrained persons at extreme totals.
     The assignment counts and connectivity still use all valid ratings.
+    For G/D, reuse the same gd_settings as in fit(). Its column choices
+    take precedence over separate arguments. Conflicting choices warn.
     """
     if workflow not in {"mfrm", "gd"}:
         raise ValueError("Choose the MFRM or observed-score G/D workflow")
@@ -1279,10 +1341,21 @@ def check_design(
 
     if workflow == "gd":
         cfg = dict(gd_settings or {})
-        cfg.setdefault("object_facet", p_col)
-        cfg.setdefault("random_facets", f_cols)
-        if "score_cols" not in cfg:
-            cfg.setdefault("score_col", s_col if s_col is not None else "Score")
+        columns = (
+            ("person" if person is not None else "person_col", "object_facet", p_col),
+            ("facets" if facets is not None else "facet_cols", "random_facets", f_cols),
+            ("score" if score is not None else "score_col", "score_cols" if "score_cols" in cfg else "score_col", s_col),
+        )
+        for arg, key, value in columns:
+            if key not in cfg:
+                cfg[key] = "Score" if key == "score_col" and value is None else value
+            elif value is not None:
+                selected = cfg[key]
+                if key == "random_facets" and isinstance(value, (list, tuple)) and isinstance(selected, (list, tuple)):
+                    value, selected = tuple(value), tuple(selected)
+                if key == "score_cols" or value != selected:
+                    warnings.warn(f"G/D uses gd_settings[{key!r}] and ignores {arg}={value!r}. "
+                                  "Supply the column selection once.", UserWarning, stacklevel=2)
         if any(k in cfg for k in ("method", "missing", "nesting", "score_cols")):
             cfg = _gd_settings(cfg)
         if cfg.get("method") == "minque0":
@@ -1340,6 +1413,14 @@ def check_design(
             summary_ja=str(prev["summary_ja"]),
         )
 
+    bounds = None
+    if (rating_min is None) != (rating_max is None):
+        raise ValueError("Specify both rating_min and rating_max together, or omit both")
+    if rating_min is not None:
+        if not basic._is_int(rating_min) or not basic._is_int(rating_max) or int(rating_min) >= int(rating_max):
+            raise ValueError("Specify integer minimum/maximum scores with minimum < maximum")
+        bounds = (int(rating_min), int(rating_max))
+
     f_cols_list = list(f_cols or [])
     norm_nc, norm_pos = "Person", []
     if p_col and f_cols_list and isinstance(data, pd.DataFrame) and all(c in data.columns for c in [p_col, *f_cols_list]):
@@ -1361,11 +1442,10 @@ def check_design(
         positive_facets=norm_pos,
         facet_interactions=resolved.get("facet_interactions"),
         dummy_facets=resolved.get("dummy_facets"),
-        calibration_bounds=((int(rating_min), int(rating_max))
-                            if basic._is_int(rating_min) and basic._is_int(rating_max) else None),
+        calibration_bounds=bounds,
     )
     conn_ok = bool(prev["ok"])
-    can_check_categories = prev["status"] not in {"missing_data", "incomplete_selection", "invalid_input"}
+    can_check_categories = prev["status"] not in {"missing_data", "incomplete_selection", "invalid_input", "score_out_of_range"}
     cat_ok = can_check_categories and prev["status"] != "insufficient_data"
     unused_cats: list[int] = []
     unsupported_internal: list[int] = []
@@ -1378,57 +1458,51 @@ def check_design(
 
     if can_check_categories:
         f_list = list(f_cols or [])
+        data = rating_frame(data, s_col)
+        if ignored_weight(data, p_col, f_list, s_col):
+            summary_en += " " + WEIGHT_NOTE
+            summary_ja += " " + WEIGHT_NOTE_JA
         audit = engine.build_response_data_audit(data, person_col=p_col, facet_cols=f_list, score_col=s_col)
         retained = data.loc[audit["rows"]["IncludedInLikelihood"].to_numpy(dtype=bool)]
-        scores = pd.to_numeric(retained[s_col], errors="coerce").dropna().round().astype(int)
+        scores = pd.to_numeric(retained[s_col], errors="coerce").dropna().round()
         for col_label, col_name in [("Person", p_col), *[(f, f) for f in f_list]]:
             nunq = scores.groupby(retained[col_name].astype(str).str.strip(), observed=True).nunique()
             ones = sorted(str(lv) for lv, cnt in nunq.items() if int(cnt) == 1)
             if ones:
                 single_cat_levels[str(col_label)] = ones
 
-        if (rating_min is None) != (rating_max is None):
-            raise ValueError("Specify both rating_min and rating_max together, or omit both")
-        if rating_min is not None and rating_max is not None:
-            if not basic._is_int(rating_min) or not basic._is_int(rating_max) or int(rating_min) >= int(rating_max):
-                raise ValueError("Specify integer minimum/maximum scores with minimum < maximum")
-            rmin, rmax = int(rating_min), int(rating_max)
-            if (scores < rmin).any() or (scores > rmax).any():
+        if bounds is not None:
+            rmin, rmax = bounds
+            vc = scores.value_counts()
+            unused_cats = [c for c in range(rmin, rmax + 1) if int(vc.get(c, 0)) == 0]
+            unsupported_internal = [c for c in range(rmin + 1, rmax) if int(vc.get(c, 0)) == 0]
+            unobserved_boundary = [c for c in (rmin, rmax) if int(vc.get(c, 0)) == 0]
+            if step_facet is not None:
+                if step_facet not in f_list:
+                    raise ValueError("PCM step_facet must be one of the selected facet columns")
+                sf_s = retained[step_facet].astype(str).str.strip()
+                for lv in sorted(sf_s.unique()):
+                    lvc = scores.loc[sf_s.eq(lv)].value_counts()
+                    missing_lv = [c for c in range(rmin, rmax + 1) if int(lvc.get(c, 0)) == 0]
+                    if missing_lv or int((lvc > 0).sum()) < 2:
+                        step_owner_gaps[str(lv)] = missing_lv
+            if unsupported_internal or unobserved_boundary or step_owner_gaps:
                 cat_ok = False
-                status = "score_out_of_range"
-                summary_en += f" Scores fall outside the declared rubric range ({rmin}–{rmax})."
-            else:
-                vc = scores.value_counts()
-                unused_cats = [c for c in range(rmin, rmax + 1) if int(vc.get(c, 0)) == 0]
-                unsupported_internal = [c for c in range(rmin + 1, rmax) if int(vc.get(c, 0)) == 0]
-                unobserved_boundary = [c for c in (rmin, rmax) if int(vc.get(c, 0)) == 0]
-                if step_facet is not None:
-                    if step_facet not in f_list:
-                        raise ValueError("PCM step_facet must be one of the selected facet columns")
-                    sf_s = retained[step_facet].astype(str).str.strip()
-                    for lv in sorted(sf_s.unique()):
-                        lvc = scores.loc[sf_s.eq(lv)].value_counts()
-                        missing_lv = [c for c in range(rmin, rmax + 1) if int(lvc.get(c, 0)) == 0]
-                        if missing_lv or int((lvc > 0).sum()) < 2:
-                            step_owner_gaps[str(lv)] = missing_lv
-                if unsupported_internal or unobserved_boundary or step_owner_gaps:
-                    cat_ok = False
-                    if conn_ok:
-                        status = "unsupported_categories"
-                    if unused_cats:
-                        summary_en += " " + _missing_score_message(unused_cats)
-                        summary_ja += f"全体で使われていない評点は {names(unused_cats)} です。"
-                    # Do not list a globally unused score again for every step owner.
-                    unused = set(unused_cats)
-                    local = {lv: [c for c in gap if c not in unused]
-                             for lv, gap in step_owner_gaps.items() if len(gap) > len(unused)}
-                    if local:
-                        lv, scores = next(iter(local.items()))
-                        summary_en += " " + _missing_score_message(scores, (step_facet, lv), len(local) - 1)
-                        summary_ja += f"{step_facet} {lv} で使われていない評点は {names(scores)} です。"
-                        if len(local) > 1:
-                            summary_ja += f"ほかに {len(local) - 1} 水準で未使用の評点があります。"
-
+                if conn_ok:
+                    status = "unsupported_categories"
+                if unused_cats:
+                    summary_en += " " + _missing_score_message(unused_cats)
+                    summary_ja += f"全体で使われていない評点は {names(unused_cats)} です。"
+                # Do not list a globally unused score again for every step owner.
+                unused = set(unused_cats)
+                local = {lv: [c for c in gap if c not in unused]
+                         for lv, gap in step_owner_gaps.items() if len(gap) > len(unused)}
+                if local:
+                    lv, scores = next(iter(local.items()))
+                    summary_en += " " + _missing_score_message(scores, (step_facet, lv), len(local) - 1)
+                    summary_ja += f"{step_facet} {lv} で使われていない評点は {names(scores)} です。"
+                    if len(local) > 1:
+                        summary_ja += f"ほかに {len(local) - 1} 水準で未使用の評点があります。"
     calibration = prev.get("jmle_calibration")
     calibration_ok = calibration is None or calibration["nullity"] == 0
     if not calibration_ok:
@@ -1512,8 +1586,9 @@ def run_analysis(data, *, workflow="mfrm", bias_requests=None, interval_requests
         if missing:
             raise TypeError(f"fit() requires {', '.join(missing)}.")
         if isinstance(data, pd.DataFrame) and not data.empty:
+            bounds = (fit_settings["rating_min"], fit_settings["rating_max"])
             issue = column_issue(data.columns, fit_settings["person_col"], fit_settings["facet_cols"],
-                                 fit_settings["score_col"])
+                                 fit_settings["score_col"], bounds if all(map(basic._is_int, bounds)) else None)
             if issue:
                 raise ValueError(issue[0])
         if fit_settings.get("method") == "FACETS":
@@ -1568,6 +1643,18 @@ def complete_requests(analysis, *, bias_requests=None, interval_requests=None,
     facets = cfg["facet_names"]
     biases = _bias_requests(bias_requests, ["Person", *facets])
     requested_intervals = _interval_requests(interval_requests, facets, cfg["method"])
+    # Keep the last occurrence within this call. A later call can recheck saved evidence.
+    unique = []
+    for request in reversed(requested_intervals):
+        if request not in unique:
+            unique.append(request)
+    unique.reverse()
+    derived = contrast_intervals.derived(cfg)
+    # Reject invalid contrasts before starting diagnostics or separate bias fits.
+    # A fixed-SD pair can instead retain an explicit unavailable result.
+    for request in unique:
+        if derived or "contrasts" in request:
+            contrast_intervals.validate_request(cfg, request)
     joint_settings = joint.settings(joint_settings, facets, cfg["method"])
     if joint_settings is not None:
         if cfg.get("adaptive_quadrature"):
@@ -1586,26 +1673,27 @@ def complete_requests(analysis, *, bias_requests=None, interval_requests=None,
     if analysis["kind"] == "basic-rsm-jmle-v1":
         analysis["kind"] = "mfrm-analysis-v2"
     diagnostics = dict(analysis.get("diagnostics", {}))
-    if cfg["method"] == "MML" and (biases or (requested_intervals and contrast_intervals.derived(cfg))):
+    if cfg["method"] == "MML" and (biases or (unique and derived)):
         from . import numerical_qualification
-        if numerical_qualification.valid_record(analysis["result"]) is None:
+        if numerical_qualification.retained_record(analysis["result"]) is None:
             progress("numerical_review")
             analysis["result"] = dict(analysis["result"], numerical_review=numerical_qualification.compute(analysis["result"]))
-    if biases and "obs" not in diagnostics:
-        diagnostics["obs"] = engine.compute_obs_table(analysis["result"])
+    if biases:
+        if "obs" not in diagnostics:
+            diagnostics["obs"] = engine.compute_obs_table(analysis["result"])
+        pairs = {_bias_pair(s) for s in biases}
+        analysis["bias_analyses"] = [e for e in analysis["bias_analyses"] if _bias_pair(e["settings"]) not in pairs]
     for settings in biases:
         progress("bias")
         output = bias.estimate_bias_interaction(analysis["result"], diagnostics, **settings)
-        analysis["bias_analyses"] = [e for e in analysis["bias_analyses"] if e["settings"] != settings]
         analysis["bias_analyses"].append(dict(analysis_id=analysis["analysis_id"], settings=settings, result=output))
     analysis["scope"]["bias_refits"] = bool(analysis["bias_analyses"])
     precision_cache = {}
     comparison_cache = {}
-    for settings in requested_intervals:
+    analysis["interval_analyses"] = [e for e in analysis["interval_analyses"] if e["settings"] not in unique]
+    for settings in unique:
         progress("intervals")
-        if contrast_intervals.derived(cfg) or "contrasts" in settings:
-            contrast_intervals.validate_request(cfg, settings)
-        if contrast_intervals.derived(cfg):
+        if derived:
             entry = dict(record=None, status="derived", reason="")
         else:
             try:
@@ -1619,7 +1707,6 @@ def complete_requests(analysis, *, bias_requests=None, interval_requests=None,
                 entry = dict(record=None, status="failed", reason=f"{type(exc).__name__}: {exc}")
         if cfg["method"] == "MML" and (settings.get("difference") or settings.get("contrasts")):
             entry["precision_notices"] = interval_precision.check(analysis["result"], settings, entry, precision_cache)
-        analysis["interval_analyses"] = [e for e in analysis["interval_analyses"] if e["settings"] != settings]
         analysis["interval_analyses"].append(dict(analysis_id=analysis["analysis_id"], settings=settings, **entry))
     comparison_cache.clear()  # Release any cached exception tracebacks and their fit data.
     if joint_settings is not None:
@@ -1671,16 +1758,18 @@ def category_gap(result):
     output_qualification.audit_boundary_and_support(result, missing_scores=missing)
     if not missing:
         return ""
-    key, scores = next(iter(missing.items()))
-    return _missing_score_message(scores, key, len(missing) - 1)
+    key, (scores, count) = next(iter(missing.items()))
+    return _missing_score_message(scores, key, len(missing) - 1, count=count)
 
 
-def _missing_score_message(scores, key=None, n=0):
+def _missing_score_message(scores, key=None, n=0, *, count=None):
+    if count is None:
+        count = len(scores)
     where = " for " + " ".join(key) if key else ""
     numbers = ", ".join(map(str, scores[:3]))
-    if len(scores) > 3:
-        numbers += f" and {len(scores)-3} more"
-    if len(scores) == 1:
+    if count > 3:
+        numbers += f" and {count-3} more"
+    if count == 1:
         message = f"Score {numbers} was never observed{where}."
     else:
         message = f"Scores {numbers} were never observed{where}."
@@ -1702,6 +1791,11 @@ def _interval_table(analysis, entry, *, extended=False, display=False, common_ga
                 table, note = contrast_intervals.table(analysis, entry["settings"], structural=raw_iv)
             else:
                 table, note = intervals.publication_table(analysis["result"], entry["record"])
+                # Format the caption here. Editing the numerical module would invalidate
+                # the source fingerprint of every saved fixed-SD interval.
+                _, separator, detail = note.partition("%: ")
+                if separator:
+                    note = _interval_percent(entry["settings"]["level"]) + separator + detail
                 raw_iv = pd.DataFrame(entry["record"]["table"])
                 for col in ("Estimate", "SE", "Lower", "Upper"):
                     table[col] = raw_iv[col].astype(float)
@@ -1717,11 +1811,21 @@ def _interval_table(analysis, entry, *, extended=False, display=False, common_ga
                 table, note = contrast_intervals.table(analysis, entry["settings"], hold_reason=str(exc))
                 table["Interval"] = _interval_labels(table)
             else:
-                row = dict(Use="Withheld", Reason=str(exc))
+                # No numerical record exists. Recover only the requested labels,
+                # in subtraction order, or each fitted level for a facet request.
+                settings = entry["settings"]
+                facet, pair = settings["facet"], settings.get("difference")
+                targets = [" − ".join(pair)] if pair else analysis["result"]["config"]["facet_levels"][facet]
+                table = pd.DataFrame(dict(Target=targets, Facet=facet, IntervalLevel=settings["level"],
+                                          Use="Withheld", Reason=str(exc), CIEligible=False, CoverageQualified=False))
                 if extended:
-                    row["SupportsFormalInference"] = False
-                table, note = pd.DataFrame([row]), intervals.CAUTION
-    if entry["settings"].get("difference") and "Target" in table:
+                    table["SupportsFormalInference"] = False
+                pct = _interval_percent(settings["level"])
+                note = f"Requested level {pct}%. The fixed-SD MML interval check was unavailable."
+            if explanation := _anchor_interval_hold(analysis, str(exc)):
+                note = explanation + " " + note
+    note += contrast_intervals.assignment_support(analysis["result"], entry["settings"], table)
+    if entry["settings"].get("difference"):
         facet = entry["settings"]["facet"]
         positive = analysis["result"]["config"]["facet_signs"][facet] > 0
         direction = "higher" if positive else "lower"
@@ -1737,7 +1841,7 @@ def _interval_table(analysis, entry, *, extended=False, display=False, common_ga
         held = table.Use.eq("Withheld")
         if held.any():
             table.loc[held, "Reason"] = table.loc[held, "Reason"].map(
-                lambda r: gap if gap and _category_hold(r) else _brief_hold(r))
+                lambda r: gap if gap and _category_hold(r) else _brief_hold(analysis, r))
     for item in interval_precision.notices(analysis["result"], entry, table):
         note += f" {item['target']}. " + interval_precision.warning(item, detail=True)
     return table, note
@@ -1753,11 +1857,23 @@ def _brief_interval(row):
 
 
 def _interval_percent(level):
-    pct = f"{100*level:g}"
-    return str(100*level) if pct == "100" else pct
+    # Preserve the requested decimal level without rounding it up to 100%.
+    return format(Decimal(str(level)), "%").removesuffix("%")
 
 
-def _brief_hold(reason):
+def _anchor_interval_hold(analysis, reason):
+    if reason == "Reference excludes regression, dummy facets and penalties":
+        model = analysis["result"]["config"].get("population_model", {})
+        settings = analysis["fit_settings"]
+        if (model.get("enabled") and model.get("intercept") and not model.get("terms")
+                and (settings.get("anchors") or settings.get("group_anchors"))):
+            return "This fit uses anchors and estimates the population mean. The interval check excludes both."
+    return ""
+
+
+def _brief_hold(analysis, reason, *, fallback='See tables("intervals") for the reason.'):
+    if explanation := _anchor_interval_hold(analysis, reason):
+        return explanation
     if reason == contrast_intervals.REASONS["stationarity_unverified"]:
         return "The interval convergence check failed. Refit with a smaller reltol."
     if reason == output_qualification.MML_DISCONNECTED_HOLD_REASON:
@@ -1768,13 +1884,61 @@ def _brief_hold(reason):
         return "The fit did not pass the convergence check."
     if reason and ("_" not in reason and len(reason) < 100):
         return reason
-    return 'See tables("intervals") for the reason.'
+    return fallback
+
+
+def interval_overview(analysis, frames=None):
+    """Summarize the requested targets using the same current checks as tables()."""
+    entries = contrast_intervals.entries(analysis)
+    if not entries:
+        return []
+    if frames is None:
+        frames = (_interval_table(analysis, entry)[0] for entry in entries)
+    labels = {"Withheld": "withheld", "Approximate": "exploratory", "Fixed": "fixed"}
+    counts = dict.fromkeys(labels, 0)
+    reasons, cautions, details = set(), set(), []
+    for entry, table in zip(entries, frames, strict=True):
+        settings = entry["settings"]
+        pair = settings.get("difference")
+        facet = settings["facet"]
+        # Pair tables also contain the component levels in MML. Labels can collide.
+        requested = table.tail(1) if pair else table
+        if len(entries) == 1 and len(requested) == 1:
+            row = requested.iloc[0]
+            target = row.Target
+            if target:
+                details.append(("IntervalTarget", f"{facet} · {target}"))
+            if row.Use == "Withheld":
+                point = "retained" if pd.notna(row.get("Estimate")) else "withheld"
+                details.append(("IntervalPointEstimate", point))
+        for row in requested.itertuples():
+            counts[row.Use] += 1
+            if row.Use == "Withheld":
+                reasons.add(row.Reason)
+            support = getattr(row, "AssignmentSupport", "")
+            if support in contrast_intervals.ASSIGNMENT_WARNINGS:
+                cautions.add(contrast_intervals.ASSIGNMENT_WARNINGS[support])
+        for item in interval_precision.notices(analysis["result"], entry, requested):
+            cautions.add(interval_precision.warning(item))
+    description = ", ".join(f"{count} {labels[key]}" for key, count in counts.items() if count)
+    rows = [("RequestedIntervals", description), *details]
+    if reasons:
+        reason = (_brief_hold(analysis, next(iter(reasons))) if len(reasons) == 1
+                  else 'Multiple reasons. See tables("intervals").')
+        rows.append(("IntervalHoldReason", reason))
+    if cautions:
+        warning = " ".join(sorted(cautions))
+        if sum(counts.values()) > 1:
+            warning = warning.replace("This comparison", "At least one comparison")
+        rows.append(("IntervalCaution", warning))
+    return rows
 
 
 def contrast_summary(analysis, *, common_gap=""):
     """Show explicitly requested comparisons without listing every fitted level."""
     lines = []
     count = held = sensitive = 0
+    assignment_warnings = set()
     for entry in contrast_intervals.entries(analysis):
         settings = entry["settings"]
         if not (settings.get("difference") or settings.get("contrasts")):
@@ -1782,20 +1946,15 @@ def contrast_summary(analysis, *, common_gap=""):
         table, _ = _interval_table(analysis, entry, display=True, common_gap=common_gap)
         scale = "severity" if "contrasts" in settings else "coefficient"
         prefix = f'{settings["facet"]} {scale}'
-        if "Target" not in table:
-            count += 1
-            if count > 3:
-                held += 1
-            else:
-                target = " − ".join(settings["difference"])
-                lines.append(f"{prefix} · {target} · Interval withheld. " + table.Reason.iloc[0])
-            continue
         # Only the last row of a pair request is the comparison. A level name
         # can itself be identical to the generated comparison label.
         requested = table.tail(1) if settings.get("difference") else table
         notices = {item["target"]: item for item in interval_precision.notices(
             analysis["result"], entry, requested)}
         for row in requested.itertuples():
+            status = getattr(row, "AssignmentSupport", "")
+            if status in contrast_intervals.ASSIGNMENT_WARNINGS:
+                assignment_warnings.add(status)
             count += 1
             if count > 3:
                 held += int(row.Use == "Withheld")
@@ -1812,9 +1971,10 @@ def contrast_summary(analysis, *, common_gap=""):
                 lines.append(f"{label} = {_brief_number(row.Estimate)} logits · Fixed by constraints")
             else:
                 detail = "" if common_gap and row.Reason == common_gap else " " + row.Reason
-                if pd.isna(row.Estimate):
+                if "Estimate" in table and pd.isna(row.Estimate):
                     detail = " The point estimate is also withheld." + detail
-                lines.append(f"{label} · Interval withheld." + detail)
+                pct = _interval_percent(row.IntervalLevel)
+                lines.append(f"{label} · Interval withheld.{detail} Requested level {pct}%.")
     if count > 3:
         details = [f'Showing 3 of {count} comparisons', 'See tables("intervals")']
         if held:
@@ -1822,6 +1982,9 @@ def contrast_summary(analysis, *, common_gap=""):
         if sensitive:
             details.append(f"Check {sensitive} more for numerical sensitivity near zero")
         lines.append(" · ".join(details))
+    for status, warning in contrast_intervals.ASSIGNMENT_WARNINGS.items():
+        if status in assignment_warnings:
+            lines.append(warning if count == 1 else warning.replace("This comparison", "At least one comparison"))
     return lines
 
 
@@ -1839,7 +2002,7 @@ def current_additional_tables(analysis, *, extended: bool = False, include=None,
             continue
         if extended:
             table = bias.bias_screening_table({pair: result}, analysis["result"])
-            note = bias.bias_screening_caption(model_name, analysis["result"])
+            note = bias.bias_screening_caption(model_name, analysis["result"], (settings["facet_a"], settings["facet_b"]))
             if table is None:
                 table = pd.DataFrame([dict(
                     Use="Unavailable",
@@ -1907,6 +2070,9 @@ def current_additional_tables(analysis, *, extended: bool = False, include=None,
             table.insert(1, 'Kind', [target['Kind'] for target in targets])
             table.insert(2, 'Ratings', pd.array([target['Ratings'] for target in targets], dtype='Int64'))
             note += ' Ratings counts observations per cell. An estimate for a zero-count cell depends on the fitted constraints.'
+            pair = entry['settings'].get('difference')
+            if pair and any(t['Ratings'] == 0 and [t['LevelA'], t['LevelB']] in pair for t in targets):
+                note += ' The requested difference includes a cell with no ratings. Check the assignment and missingness before interpreting it.'
         except ValueError as exc:
             table, note = pd.DataFrame([dict(Use='Withheld', Reason=str(exc))]), joint.CAUTION
         tables.append(('Joint interaction: '+entry['settings']['facet_a']+' × '+entry['settings']['facet_b'], table, note))
@@ -1947,6 +2113,9 @@ def _in_model_interaction_table(result):
     if rank_status != "eta_identified":
         estimates["Estimate"] = np.nan
         note += f" Estimates are withheld because full structural rank was not confirmed ({rank_status or 'audit unavailable'})."
+    elif reason := output_qualification.boundary_and_support_hold_reason(result):
+        estimates["Estimate"] = np.nan
+        note += " Estimates withheld. " + output_qualification.boundary_and_support_hold_message(reason)
     elif not output_qualification.optimizer_termination_established(result):
         note += " Optimizer termination was unverified. Estimates are technical terminal-point values."
     return IN_MODEL_INTERACTIONS, estimates, note

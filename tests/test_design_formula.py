@@ -175,6 +175,43 @@ def headline_pair():
     return formula, explicit
 
 
+@pytest.mark.parametrize("constraint", ["anchors", "group_anchors", "dummy"])
+def test_interaction_needs_observed_links_even_at_full_rank(constraint):
+    data = pd.DataFrame([
+        (str(i), r, t, (i + j + k) % 2)
+        for i in range(4) for j, r in enumerate("AB" if i < 2 else "CD") for k, t in enumerate("XY")
+    ], columns=["Work", "Rater", "Task", "Score"])
+    options = dict(person="Work", score="Score", rating_min=0, rating_max=1)
+    if constraint == "anchors":
+        options["anchors"] = [dict(Facet="Rater", Level=r, Anchor=0.) for r in "AC"]
+    elif constraint == "group_anchors":
+        options["group_anchors"] = [dict(Facet="Rater", Level=r, Group=g, GroupValue=0.)
+                                    for r, g in zip("ABCD", "1122")]
+    design = "Task + Rater:Task" if constraint == "dummy" else "Rater + Task + Rater:Task"
+    pre = mfrmpy.check_design(data, design=design, **options)
+    assert not pre["ok"] and pre["status"] == "disconnected" and pre["nullity"] == 0
+    assert "Rater" in pre["summary"] and "interaction" in pre["summary"]
+    assert "交互作用" in pre["summary_ja"] and "Rater" in pre["summary_ja"]
+    with pytest.raises(ValueError, match="splits into 2 disconnected Person components"):
+        mfrmpy.fit(data, design=design, **options)
+    if constraint != "dummy":
+        assert mfrmpy.check_design(data, design="Rater + Task", **options)["ok"]
+
+
+def test_unrelated_anchor_does_not_link_a_dummy_facet():
+    data = ratings(with_group=True)
+    anchors = [dict(Facet="Task", Level="T0", Anchor=.5)]
+    pre = mfrmpy.check_design(data, person="Person", design="Rater + Task + Rater:Group",
+                              score="Score", rating_min=0, rating_max=2, anchors=anchors)
+    assert pre["ok"] and pre["status"] == "anchored_ok"
+    assert "fixed at zero" in pre["summary"] and "Anchors link" not in pre["summary"]
+    formula = mfrmpy.fit(data, design="Rater + Task + Rater:Group", anchors=anchors, **settings())
+    explicit = mfrmpy.fit(data, facet_cols=["Rater", "Task", "Group"], anchors=anchors,
+                          facet_interactions=[("Rater", "Group")], dummy_facets=["Group"], **settings())
+    assert_same_fit(formula, explicit)
+    assert formula["analysis_id"] == explicit["analysis_id"]
+
+
 def test_interaction_only_facet_fits_as_dummy(headline_pair):
     formula, explicit = headline_pair
     assert_same_fit(formula, explicit)

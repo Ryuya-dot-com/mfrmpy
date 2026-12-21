@@ -243,8 +243,8 @@ def assess(record):
               residual, POLICY['inverse_residual'])
         check(prefix+'scaled_gradient', np.isfinite(scaled) and scaled <= POLICY['scaled_gradient'],
               scaled, POLICY['scaled_gradient'])
-        # The log-SD coordinate's own stationarity: its marginal Newton step
-        # in units of its nuisance-adjusted standard error.
+        # Extra score check: scale the raw log-SD gradient by its joint SE.
+        # A joint Newton step would also include the cross-coordinate terms.
         sd_step = float(abs(g[-1]) * np.sqrt(v[-1, -1])) if v[-1, -1] > 0 else float('nan')
         check(prefix+'population_sd_stationarity',
               np.isfinite(sd_step) and sd_step <= POLICY['scaled_gradient'],

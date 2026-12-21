@@ -123,6 +123,10 @@ def plot_requests(analysis, plots):
         options = {"kind": request} if isinstance(request, str) else dict(request)
         if not isinstance(options.get("kind"), str) or not options["kind"].strip():
             raise ValueError("Each plot requires a nonblank kind")
+        # NumPy integers also select rows and pages. Keep the ZIP manifest JSON numeric.
+        for key in ("index", "top_n"):
+            if basic_analysis._is_int(options.get(key)):
+                options[key] = int(options[key])
         requests.append((None, options))
     return requests
 

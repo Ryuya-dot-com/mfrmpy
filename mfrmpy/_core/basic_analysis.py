@@ -19,6 +19,7 @@ import pandas as pd
 
 from mfrmpy._core import engine, jmle_boundary, output_qualification, project, reporting_facts
 from mfrmpy._core._resources import metric_note
+from mfrmpy._core._selection import outside_rubric, rating_frame, warn_ignored_weight
 
 
 def qualification_snapshot(result):
@@ -212,6 +213,9 @@ def normalize_facet_interactions(pairs, *, facet_cols: list[str]) -> list[list[s
         if facet_cols.index(facet_a) > facet_cols.index(facet_b):
             facet_a, facet_b = facet_b, facet_a
         out.append([facet_a, facet_b])
+    keys = [engine.interaction_pair_key(*pair) for pair in out]
+    if set(keys).intersection(facet_cols) or len(set(keys)) != len(keys):
+        raise ValueError("Interaction names overlap with a facet or another interaction. Rename facets containing ':'.")
     return out
 
 
@@ -310,7 +314,7 @@ def complete_analysis(analysis, *, outputs=("measures", "agreement", "scorefile"
     out = dict(analysis, result=dict(analysis["result"]), scope=dict(analysis["scope"]))
     if out["result"]["config"].get("method") == "MML":
         from . import numerical_qualification
-        if numerical_qualification.valid_record(out["result"]) is None:
+        if numerical_qualification.retained_record(out["result"]) is None:
             progress("numerical_review")
             out["result"]["numerical_review"] = numerical_qualification.compute(out["result"])
     diagnostics = dict(analysis.get("diagnostics", {}))
@@ -477,9 +481,14 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
     if f_umean == 0.0:
         f_umean = 0.0
 
+    original = data
+    data = rating_frame(original, score_col)
+    warn_ignored_weight(data, person_col, facet_cols, score_col)
     audit_rows = engine.build_response_data_audit(data, person_col=person_col, facet_cols=facet_cols, score_col=score_col)
     engine.validate_rating_scores(audit_rows["rows"])
     retained = data.loc[audit_rows["rows"]["IncludedInLikelihood"].to_numpy(dtype=bool)]
+    if outside_rubric(retained[score_col], (rating_min, rating_max)):
+        raise ValueError("Observed score categories fall outside the supplied rating range. Check rating_min/rating_max.")
     observed_levels = {
         "Person": set(retained[person_col].dropna().astype(str).str.strip()) if not retained.empty else set(),
         **{
@@ -614,7 +623,7 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
     if facets_xtreme is not None:
         settings["facets_xtreme"] = result["config"]["facets_xtreme"] = facets_xtreme
         result["facets_scores"] = facets_scoring.score(result, qualification_snapshot(result))
-    return _finish_analysis(result, data, settings, progress, outputs=outputs)
+    return _finish_analysis(result, original, settings, progress, outputs=outputs)
 
 
 def current_tables(analysis, *, extended: bool = False, include=None, _validated=False):
@@ -633,11 +642,17 @@ def current_tables(analysis, *, extended: bool = False, include=None, _validated
             tables.append(facets_scoring.table(result, qualification_snapshot(result)))
     if include("MML Quadrature Review") and result.get("numerical_review", {}).get("attempts"):
         from . import numerical_qualification
-        record = numerical_qualification.valid_record(result)
+        record = numerical_qualification.retained_record(result)
         if record:
-            tables.append(("MML Quadrature Review", pd.DataFrame(record["attempts"]),
-                           "Automatic fitting retained the last row. Each comparison uses the same fitted "
-                           "parameters. Numerical stability does not establish identification or interval coverage."))
+            history = pd.DataFrame(record["attempts"])
+            note = ("Automatic fitting retained the last row. Each comparison uses the same fitted "
+                    "parameters. Numerical stability does not establish identification or interval coverage.")
+            if output_qualification.estimated_sd_at_bound(result["config"]):
+                history["CurrentHoldReason"] = ""
+                history.loc[history.index[-1], "CurrentHoldReason"] = output_qualification.MML_SD_BOUND_HOLD_REASON
+                note += (" Passed and Action describe the original fit. The estimated population SD reached "
+                         "a bound, so uncertainty is withheld.")
+            tables.append(("MML Quadrature Review", history, note))
     if not include("Measures and Fit") or "measures" not in analysis.get("diagnostics", {}):
         return tables
     if "computed_outputs" in analysis and "measures" not in analysis["computed_outputs"]:

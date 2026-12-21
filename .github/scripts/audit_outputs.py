@@ -85,6 +85,12 @@ def check_tables(analysis, linked):
     row = levels.loc[PAIR]
     assert row.IntervalLevel == .95 and not row.CoverageQualified
     assert bool(row.CIEligible) == linked and row.Facet == "Rater"
+    if linked and mf.__version__ != "0.4.0rc2":
+        assert levels.AssignmentSupport.to_dict() == {
+            target: "observed" if target == PAIR else "" for target in levels.index
+        }
+    else:
+        assert "AssignmentSupport" not in levels
     if linked:
         for frame in (measures, reliability):
             assert frame.StatusReason.str.startswith("stat.mml_estimated_sd.", na=False).all()
@@ -106,6 +112,16 @@ def check_tables(analysis, linked):
 
 
 def check_panels(panels, frame, source):
+    if mf.__version__ != "0.4.0rc2" and frame.Use.eq("Withheld").all():
+        # No estimates survive in the disconnected design. Check every visible
+        # field of its compact manuscript table against the retained rows.
+        assert frame[list(NUMBERS)].isna().all().all() and frame.Reason.eq(HOLD).all()
+        panel, = panels
+        expected = [["Facet", "Target", "Requested level", "Interval", "Reason"]]
+        expected.extend([r.Facet, r.Target, f"{r.IntervalLevel:.0%}", r.Use,
+                         "No observed ratings link the groups."] for r in frame.itertuples())
+        assert panel == expected, (source, panel, expected)
+        return
     # Editable tables repeat Row and Facet across horizontal panels.
     expected = []
     for i, rec in enumerate(frame.to_dict("records"), 1):
@@ -131,7 +147,7 @@ def latex_panels(text):
         rows = []
         for line in block.split(r"\end{longtable}")[0].splitlines():
             if line.startswith("{") and line.endswith(r"\\"):
-                clean = line.replace(r"\allowbreak{}", "").replace(r"\ensuremath{-}", "−")
+                clean = line.replace(r"\allowbreak{}", "").replace(r"\ensuremath{-}", "−").replace(r"\%", "%")
                 clean = clean.replace(r"\_", "_").replace(r"\{", "{").replace(r"\}", "}")
                 rows.append([cell[1:-1] for cell in clean[:-2].strip().split(" & ")])
         yield rows
@@ -183,6 +199,8 @@ def check_plot(analysis, row, folder, baseline):
     else:
         assert not ax.collections and not ax.lines
         assert "No observed ratings link the groups." in [t.get_text() for t in ax.texts]
+        if not baseline:
+            assert labels.get_title() == "Requested level\n95%" and "Rater" in ax.get_xlabel()
         reading = "Interval withheld"
     assert reading in [t.get_text() for t in labels.texts]
     fig.clear()
@@ -193,6 +211,8 @@ def check_plot(analysis, row, folder, baseline):
             texts = ["".join(t.itertext()) for t in ET.parse(svg).iterfind(".//{*}text")]
             if kind == "interval":
                 assert PAIR in texts and reading in texts
+                if not baseline and not row.CIEligible:
+                    assert "Requested level" in texts and "95%" in texts
             else:
                 assert ("Disconnected rating groups. Do not compare unlinked groups." in texts) == (
                     not row.CIEligible and not baseline)
@@ -220,7 +240,13 @@ def check_case(data, linked, folder, *, baseline, previous):
                     assert title == name and note == detail
                     pd.testing.assert_frame_equal(frame, expected, check_exact=True)
             if path.parent == previous:
-                check_csv(previous / "csv", tables, restored, "0.4.0rc2")
+                # The rc2 export predates the per-comparison assignment check.
+                # Its exact schema and every original value must still agree.
+                legacy = list(tables)
+                if linked:
+                    title, frame, note = legacy[-1]
+                    legacy[-1] = (title, frame.drop(columns="AssignmentSupport"), note)
+                check_csv(previous / "csv", legacy, restored, "0.4.0rc2")
             target = folder / ("reopened" if path.parent == previous else "csv")
             restored.export(target, format="csv", kind=list(KINDS))
             check_csv(target, tables, restored, mf.__version__)

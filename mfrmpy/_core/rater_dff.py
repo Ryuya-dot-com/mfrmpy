@@ -6,7 +6,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from . import basic_analysis, engine, output_qualification, project, structural_intervals
-from .rater_contrast import _finite, _pair, check_rater_contrast, interval_landmarks
+from .rater_contrast import _finite, _overlap, _pair, check_rater_contrast, interval_landmarks
 
 
 TITLE = "Prespecified group DFF contrast"
@@ -82,8 +82,10 @@ def with_rater_dff(analysis, *, rater, group, difference, group_difference, cell
     if planned_assignments is None and previous.get("settings") == settings and "plan" in previous["audit"]:
         # A requested level can exist only in the roster, not in the fitted scores.
         audit = previous["audit"]
-        if audit["included_rows"] != len(raw):
-            raise ValueError("Resupply planned_assignments to compare the roster with the fitted rows")
+        try:
+            _check_assignments(analysis)
+        except ValueError as exc:
+            raise ValueError("Resupply planned_assignments to compare the roster with the fitted rows") from exc
     else:
         audit = check_rater_contrast(
             raw, person=fit["person_col"], score=fit["score_col"], rating_min=fit["rating_min"],
@@ -185,9 +187,17 @@ def _check_assignments(analysis):
     if (any(not label for values in labels for label in values)
             or [cell_label(*pair) for pair in zip(*labels, strict=True)] != fitted[cell].astype(str).tolist()):
         raise ValueError("Composite levels disagree with the original rater and group labels")
-    owners = pd.DataFrame(dict(person=fitted["Person"], group=labels[1]))
-    if not set(labels[1]) <= set(settings["group_difference"]) or owners.groupby("person", observed=True).group.nunique().gt(1).any():
+    owners = pd.DataFrame(dict(Person=fitted["Person"].tolist(), rater=labels[0], group=labels[1]))
+    groups = settings["group_difference"]
+    if not set(labels[1]) <= set(groups) or owners.groupby("Person").group.nunique().gt(1).any():
         raise ValueError("Group DFF requires two groups with each work belonging to one group")
+    # A path is necessary, but cannot replace the original full design check.
+    paths = [_overlap(owners.loc[owners.group.eq(g)], "rater", settings["difference"], g) for g in groups]
+    audit = entry["audit"]
+    observed = audit["status"] == "observed"
+    if (paths != audit["overlap"] or observed != (audit.get("observation_estimable") is True)
+            or (observed and not all(p["path"] for p in paths))):
+        raise ValueError("Shared works or assignment support disagree with the fitted ratings. Repeat with_rater_dff().")
 
 
 def _model_point(analysis, cell, weights):
@@ -215,11 +225,12 @@ def _interval(analysis, cell, weights, estimate):
     level = analysis["rater_dff"].get("interval_level")
     matches = [e for e in analysis.get("interval_analyses", [])
                if e["settings"]["facet"] == cell and e["settings"].get("difference") is None
-               and e["status"] != "derived" and (level is None or e["settings"]["level"] == level)]
+               and "contrasts" not in e["settings"] and e["status"] != "derived"
+               and (level is None or e["settings"]["level"] == level)]
     if not matches:
         if level is not None:
-            raise ValueError(f"No retained information review for the composite facet at {100*level:g}%")
-        raise ValueError("No retained information review for the composite facet")
+            raise ValueError(f"No retained information review for the composite facet levels at {100*level:g}%")
+        raise ValueError("No retained information review for the composite facet levels")
     if len(matches) > 1:
         raise ValueError("Multiple composite-facet intervals retained. Specify interval_level in with_rater_dff().")
     entry = matches[0]
@@ -263,15 +274,14 @@ def report(analysis):
         _check_assignments(analysis)
     except ValueError as exc:
         row.update(AssignmentSupport="unverified", Reason=str(exc))
-        return row, []
-    if audit["status"] == "observed":
+    if row["AssignmentSupport"] == "observed":
         weights = {cell_label(t["rater_level"], t["group_level"]): -t["weight"] for t in audit["contrast_weights"]}
         try:
             row.update(Estimate=_model_point(analysis, s["cell_facet"], weights), Status="point_only")
             row.update(_interval(analysis, s["cell_facet"], weights, row["Estimate"]))
         except ValueError as exc:
             row["Reason"] = str(exc)
-    else:
+    elif row["AssignmentSupport"] != "unverified":
         row["Reason"] = {
             "common_location_only": "Observed assignments do not support the contrast with separate work locations.",
             "unsupported": "Observed assignments do not identify the requested group contrast.",
@@ -281,6 +291,8 @@ def report(analysis):
         row["RequestedIntervalLevel"] = entry["interval_level"]
     if "important_difference" in entry:
         row.update(interval_landmarks(row["Lower"], row["Upper"], entry["important_difference"]))
+    if row["AssignmentSupport"] == "unverified":
+        return row, []
     scores = audit.get("score_support")
     if scores is not None:
         row["AssignmentSupportWithoutEndpointWorks"] = scores["observation_estimable_without_endpoint_works"]
@@ -302,7 +314,7 @@ def _group_counts(analysis, categories):
     settings = entry["settings"]
     raw = _fitted_input(analysis)
     cols = [settings["group"], settings["rater"], analysis["fit_settings"]["person_col"]]
-    works = raw[cols].apply(engine.normalized_rating_ids)
+    works = raw[cols].reset_index(drop=True).apply(engine.normalized_rating_ids)
     works.columns = ["Group", "Rater", "Work"]
     group = works.groupby("Group")
     summary = group.Work.agg(GroupRatings="size", GroupWorks="nunique")

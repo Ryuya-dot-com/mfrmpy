@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 import mfrmpy as mf
-from mfrmpy._core import project
+from mfrmpy._core import desktop_analysis, engine, project
 
 PAIR = [dict(facet="Rater", difference=["C", "B"])]
 
@@ -63,6 +63,35 @@ def test_read_only_notification_keeps_both_fingerprints(method, tmp_path):
     restored = mf.load_project(path)
     pd.testing.assert_frame_equal(restored.tables("intervals")[0][1],
                                   direct.tables("intervals")[0][1], check_exact=True)
+
+
+@pytest.mark.parametrize("method", ["JMLE", "MML"])
+def test_invalid_later_contrast_stops_before_diagnostics_and_bias_fits(method, tmp_path, monkeypatch):
+    path = tmp_path / "source.mfrm"
+    fitted(method).save(path)
+    raw = path.read_bytes()
+    source = mf.load_project(path)
+    saved = source["content_fingerprint"]
+    invalid = dict(facet="Rater", contrasts={"missing": {"A": 1, "Unknown": -1}})
+    phases = []
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Started calculations before checking all requested contrasts")
+
+    monkeypatch.setattr(engine, "mfrm_estimate", unexpected)
+    with monkeypatch.context() as guard:
+        guard.setattr(engine, "mfrm_diagnostics", unexpected)
+        guard.setattr(desktop_analysis.bias, "estimate_bias_interaction", unexpected)
+        guard.setattr(desktop_analysis.intervals, "compute_structural_intervals", unexpected)
+        with pytest.raises(ValueError, match="Unknown Rater level"):
+            source.diagnose(outputs="measures", bias_requests=[dict(facet_a="Person", facet_b="Rater")],
+                            interval_requests=[*PAIR, invalid], progress=phases.append)
+    assert phases == []
+    assert path.read_bytes() == raw and project.content_fingerprint(source) == saved
+    assert source["computed_outputs"] == [] and not source.tables("intervals")
+    result = source.diagnose(outputs="measures", interval_requests=PAIR)
+    assert result.tables("measures") and result.tables("intervals")
+    assert project.content_fingerprint(source) == saved
 
 
 def test_reused_digest_is_local_to_the_new_result(monkeypatch):

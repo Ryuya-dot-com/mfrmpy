@@ -90,11 +90,12 @@ class GroupScale:
         # sampling should not itself count as evidence for a link.
         m = self._model
         n = len(m.unit_levels[self._dimension])
-        rater_start = m._matrix.shape[1] - len(m.raters)
+        matrix = m._location_matrix()
+        rater_start = matrix.shape[1] - len(m.raters)
         # Pool exactly the same cells used by the PyMC severity vector.
-        severity = m._matrix[:, rater_start:] @ _membership(self._severity_index, self._n_severity)
-        nuisance = sparse.hstack([m._matrix[:, n:rater_start], severity], format="csr")
-        trait = m._matrix[:, self._observed_units]
+        severity = matrix[:, rater_start:] @ _membership(self._severity_index, self._n_severity)
+        nuisance = sparse.hstack([matrix[:, n:rater_start], severity], format="csr")
+        trait = matrix[:, self._observed_units]
         location = trait @ _membership(self._unit_group, len(self.groups))
         return (_location_space(sparse.hstack([trait, nuisance], format="csr"), len(self._observed_units)),
                 _location_space(sparse.hstack([location, nuisance], format="csr"), len(self.groups)))

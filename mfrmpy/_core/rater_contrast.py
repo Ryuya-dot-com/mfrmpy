@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 
 from mfrmpy._core.design_rank import RowSpace, incidence_design
+from mfrmpy._core._selection import rating_frame, warn_ignored_weight
 
 from mfrmpy._core import basic_analysis, engine
 
@@ -42,6 +43,8 @@ def _observed_assignments(data, person, facets, score, rating_min, rating_max, *
         raise ValueError("Select distinct roles and use facet names other than Person, Score and Weight")
     if not data.columns.is_unique or any(col not in data for col in cols):
         raise ValueError("Selected columns must exist and column names must be unique")
+    data = rating_frame(data, score)
+    warn_ignored_weight(data, person, facets, score)
     audit = engine.build_response_data_audit(data, person_col=person, facet_cols=facets, score_col=score)
     engine.validate_rating_scores(audit["rows"])
     keep = audit["rows"]["IncludedInLikelihood"].to_numpy(dtype=bool)

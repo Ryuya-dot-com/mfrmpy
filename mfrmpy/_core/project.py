@@ -28,6 +28,7 @@ import pyarrow as pa
 from scipy.optimize import OptimizeResult
 
 from mfrmpy._core import engine
+from mfrmpy._core._selection import names, report_field_conflicts, temporal_score, warn_ignored_weight
 
 FORMAT = "mfrm.basic-project"
 SCHEMA_VERSION = 3
@@ -1051,6 +1052,9 @@ def input_refit_reason(analysis):
     prep = analysis.get("result", {}).get("prep", {})
     settings = analysis.get("fit_settings", {})
     raw, fitted = analysis.get("input_data"), prep.get("data")
+    bounds = (prep.get("rating_min"), prep.get("rating_max"))
+    if conflicts := report_field_conflicts(settings.get("facet_cols", ()), bounds if None not in bounds else None):
+        return f"Saved facet names {names(conflicts)} conflict with report fields. Rename and refit the original ratings."
     audit = prep.get("row_audit")
     if not isinstance(fitted, pd.DataFrame) or not isinstance(audit, pd.DataFrame):
         return ""
@@ -1059,6 +1063,8 @@ def input_refit_reason(analysis):
     included = raw.iloc[audit["IncludedInLikelihood"].to_numpy(dtype=bool)]
     if len(included) != len(fitted):
         return ""
+    if temporal_score(included[settings["score_col"]].dtype):
+        return "Saved scores came from dates or durations. Convert to category codes and refit the original ratings."
     scores = pd.to_numeric(included[settings["score_col"]], errors="coerce").to_numpy(dtype=float)
     if not np.array_equal(np.rint(scores), fitted["Score"].to_numpy(dtype=float)):
         return "Saved fitted categories differ from rounded input scores. Refit the original ratings with mfrmpy 0.2.1 or later."
@@ -1148,6 +1154,10 @@ def loads_project(data):
         reason = input_refit_reason(analysis)
         if reason:
             warnings.warn(reason, UserWarning, stacklevel=2)
+        elif "result" in analysis:
+            settings = analysis["fit_settings"]
+            warn_ignored_weight(analysis["input_data"], settings["person_col"], settings["facet_cols"],
+                                settings["score_col"])
         return analysis
     except (ValueError, TypeError, KeyError, IndexError, AttributeError, OverflowError, RecursionError) as exc:
         if isinstance(exc, ProjectError):

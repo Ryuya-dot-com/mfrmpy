@@ -2,10 +2,11 @@
 
 Many-facet Rasch models and observed-score generalizability and decision studies in Python.
 
-These examples use **0.4.0rc3**, a private release candidate. Use Python
+These examples use **0.4.1.dev17**, a local development build. Use Python
 3.12–3.14 for all features, or 3.11 for the core library and reports.
 
 With ratings in a pandas DataFrame, [check the design and fit once](#quick-start).
+To reuse the same rubric, [set your own defaults for one project](docs/python_library.md#reuse-your-own-fit-settings).
 With a fitted analysis or a saved project, [inspect the result](#inspect-or-save-the-result).
 For expected ratings or a future score, [choose the quantity to report](docs/python_library.md#which-score-do-you-need).
 For planning or a custom model, [choose a starting point](docs/python_library.md#where-to-start).
@@ -24,7 +25,7 @@ From the source directory, install with `python -m pip install ".[figures,word]"
 If you already have the locally built wheel, run these commands beside it in a fresh environment.
 
 ```bash
-python -m pip install "./mfrmpy-0.4.0rc3-py3-none-any.whl[figures,word]"
+python -m pip install "./mfrmpy-0.4.1.dev17-py3-none-any.whl[figures,word]"
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
@@ -96,6 +97,11 @@ and `AvailablePlots`. You can also call `analysis.tables()` for all current tabl
 ```python
 print(analysis.summary().to_string(index=False))
 ```
+
+Read `RequestedIntervals` before reporting the difference. The optimizer
+can finish successfully while the comparison remains withheld. If that
+happens, check `IntervalHoldReason` and whether `IntervalPointEstimate`
+is retained. Keep `IntervalCaution` with any result that has one.
 
 For this comparison, **use `"interval"` for both the table and the plot**.
 The table list shows `intervals`, which also works for the table.

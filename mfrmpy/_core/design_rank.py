@@ -35,7 +35,11 @@ class RowSpace:
         values = personal.data[personal.indptr[rows]]
         self.remaining = np.setdiff1d(np.arange(matrix.shape[1]), self.pivots)
         self.pivot_rows = matrix[rows][:, self.remaining].multiply(1. / values[:, None]).tocsr()
-        reduced = (matrix[:, self.remaining] - matrix[:, self.pivots] @ self.pivot_rows).tocsr()
+        reduced = matrix[:, self.remaining]
+        # When all effects cancel, the largest remaining singular value can
+        # itself be roundoff. Keep a reference in the original column units.
+        scale = np.max(np.abs(reduced.data), initial=0.) if self.pivots.size else 0.
+        reduced = (reduced - matrix[:, self.pivots] @ self.pivot_rows).tocsr()
         reduced.eliminate_zeros()
         reduced.sort_indices()
         # Repeated within-person assignment differences carry the same rank.
@@ -61,8 +65,8 @@ class RowSpace:
             return
         dense = reduced.toarray()
         _, singular, vh = np.linalg.svd(dense, full_matrices=False)
-        tol = self.tolerance
-        self.basis = vh[singular > tol * singular[0]] if len(singular) else vh
+        cutoff = self.tolerance * max(scale, singular.max(initial=0.))
+        self.basis = vh[singular > cutoff]
         self.rank = len(self.pivots) + len(self.basis)
 
     def residual(self, target):

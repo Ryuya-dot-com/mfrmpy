@@ -167,9 +167,11 @@ class RatingDesign:
         # Adjacent differences remove arbitrary common category-logit offsets.
         used, local = np.unique(patterns, return_inverse=True)
         rows = (local[:, None] * steps + np.arange(steps)).ravel()
-        b, _ = _adjacent_columns(self._b[used])
+        # B[k] = k Q. Use the first increment for every step so floating
+        # subtraction at larger k cannot introduce extra rank.
+        b, _ = _adjacent_columns(self._b[used, :2])
         a, scale = _adjacent_columns(self._a[used])
-        ability_rows = b[rows].tocoo()
+        ability_rows = b[np.repeat(local, steps)].tocoo()
         ability_cols = persons[ability_rows.row // steps] * len(self.dimensions) + ability_rows.col
         personal_width = len(labels) * len(self.dimensions)
         ability = sparse.csr_matrix((ability_rows.data, (ability_rows.row, ability_cols)),

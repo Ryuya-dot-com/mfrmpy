@@ -28,14 +28,14 @@ CALIBRATION_MESSAGE = (
 
 
 def separation_reason(prep, config):
-    """Test for a strictly improving recession direction in additive RSM/PCM.
+    """Test for a strictly improving recession direction in RSM/PCM, including fitted interactions.
 
     Every observed category must gain or tie against *every* alternative.
     A strict gain anywhere rules out a finite joint maximum. A flat direction
     has zero gain and belongs to the separate rank audit.
     """
     if (config.get("method") != "JMLE" or config.get("model") not in {"RSM", "PCM"}
-            or config.get("interaction_specs") or config.get("facet_regularization_enabled")
+            or config.get("facet_regularization_enabled")
             or config.get("jmle_facet_boundary_review") or not config.get("theta_spec")):
         return ""
     data = calibration_rows(prep, config)
@@ -66,6 +66,38 @@ def calibration_rows(prep, config):
     return data
 
 
+def _can_shift_origin(config):
+    theta = config.get("theta_spec") or {}
+    origin = config.get("noncenter_facet")
+    facet = config.get("facet_specs", {}).get(origin, {})
+    return (theta.get("origin_constraint") == "sum_to_zero"
+            and facet.get("origin_constraint") == "free"
+            and config.get("model") in {"RSM", "PCM"}
+            and not config.get("facet_regularization_enabled"))
+
+
+def relative_calibration(prep, config):
+    """Profile endpoints for rank and zero-sum contrasts only.
+
+    For eta = theta + s*b, replace b by b - mean(b) and theta by
+    theta + s*mean(b). All predictors and differences are unchanged.
+    Keep the original constraints for the joint separation check since
+    an individual coefficient in the fitted coordinates can diverge.
+    """
+    if not _can_shift_origin(config):
+        return calibration_rows(prep, config), config
+    from . import engine
+    origin = config["noncenter_facet"]
+    facets = config["facet_specs"].copy()
+    facets[origin] = engine.build_facet_constraint(facets[origin]["levels"])
+    theta = engine.build_facet_constraint(config["theta_spec"]["levels"], centered=False)
+    relative = dict(config, theta_spec=theta, facet_specs=facets, noncenter_facet="Person")
+    data = calibration_rows(prep, relative)
+    rows = prep["data"]
+    n_positive = int((rows.Weight > 0).sum()) if "Weight" in rows else len(rows)
+    return data, relative if len(data) < n_positive else config
+
+
 def calibration_rank(prep, config):
     """Audit the eta design on the finite calibration rows, preserving all levels.
 
@@ -73,11 +105,11 @@ def calibration_rank(prep, config):
     Discount that column alone. A lost facet level or a lost link between
     panels still counts against the rank, even if every facet has observations.
     """
-    theta = config.get("theta_spec")
-    if config.get("method") != "JMLE" or not theta or theta["centered"]:
+    if config.get("method") != "JMLE" or not config.get("theta_spec"):
         return None
-    data = calibration_rows(prep, config)
-    if len(data) == len(prep["data"]):
+    data, config = relative_calibration(prep, config)
+    theta = config["theta_spec"]
+    if theta["centered"] or len(data) == len(prep["data"]):
         return None
     omitted = len(theta["levels"]) - data["Person"].nunique()
     if config.get("interaction_specs"):
@@ -116,9 +148,10 @@ def reuse_calibration_rank(function):
 def retained_calibration_rank(result):
     """Recheck older fits with their original rating bounds, without refitting."""
     audit = result.get("identifiability") or {}
-    if "calibration_rank" in audit:
-        return audit["calibration_rank"]
     config = result.get("config") or {}
+    # Earlier builds stored None without checking centered abilities.
+    if "calibration_rank" in audit and (audit["calibration_rank"] is not None or not _can_shift_origin(config)):
+        return audit["calibration_rank"]
     if "prep" not in result or config.get("method") != "JMLE":
         return None
     cache = _rank_cache.get()
@@ -128,6 +161,34 @@ def retained_calibration_rank(result):
     if cache.get("audit") is not audit or cache.get("prep") is not result["prep"]:
         cache.update(audit=audit, prep=result["prep"], rank=calibration_rank(result["prep"], config))
     return cache["rank"]
+
+
+def retained_separation_reason(result):
+    """An empty rc3 check covered main effects only. Never rewrite an archive."""
+    config = result["config"]
+    reason = config.get("jmle_separation_reason")
+    if reason or (reason == "" and not config.get("interaction_specs")):
+        return reason
+    prep = result["prep"]
+    cache = _rank_cache.get()
+    if cache is None:
+        return separation_reason(prep, config)
+    if cache.get("separation_config") is not config or cache.get("separation_prep") is not prep:
+        cache.update(separation_config=config, separation_prep=prep, separation=separation_reason(prep, config))
+    return cache["separation"]
+
+
+def _interaction_design(data, spec):
+    """One signed column per cell in engine order, with both margins zero."""
+    a, b = spec["n_levels_a"], spec["n_levels_b"]
+    i = pd.Index(spec["levels_a"]).get_indexer(data[spec["facet_a"]])
+    j = pd.Index(spec["levels_b"]).get_indexer(data[spec["facet_b"]])
+    rows = sparse.csr_matrix((np.full(len(data), spec["sign"]), (np.arange(len(data)), i*b + j)),
+                             shape=(len(data), a*b))
+    # The last column sum is implied by the rows and other column sums.
+    margins = sparse.vstack([sparse.kron(sparse.eye(a), np.ones((1, b))),
+                             sparse.kron(np.ones((1, a)), sparse.eye(b-1, b))])
+    return rows, margins
 
 
 def category_directions(data, prep, config):
@@ -145,8 +206,12 @@ def category_directions(data, prep, config):
     rows = np.repeat(np.arange(n), k)
     alt = np.tile(np.arange(k), n)
     alt += alt >= y[rows]
-    loss = design[rows].multiply((alt - y[rows])[:, None])
     equal = design[n:]
+    if config.get("interaction_specs"):
+        blocks = [_interaction_design(data, spec) for spec in config["interaction_specs"].values()]
+        design = sparse.hstack([design[:n], *(block[0] for block in blocks)], format="csr")
+        equal = sparse.block_diag([equal, *(block[1] for block in blocks)], format="csr")
+    loss = design[rows].multiply((alt - y[rows])[:, None])
     if k > 1:
         owner = config.get("step_facet") if config["model"] == "PCM" else None
         levels = prep["levels"][owner] if owner else [None]

@@ -131,6 +131,142 @@ def test_check_design_accepts_both_naming_styles_and_rejects_misspellings():
         mf.check_design(data, **columns, score_col="Score")
 
 
+@pytest.mark.parametrize("columns, nested, key", [
+    ({"person": "Missing"}, {}, "object_facet"),
+    ({"facet_cols": ["Missing"]}, {}, "random_facets"),
+    ({"score": "Missing"}, {"score_col": "Score"}, "score_col"),
+    ({"score_col": "Score"}, {"score_cols": ["Score", "Second"],
+                              "composite_weights": {"Score": .5, "Second": .5}}, "score_cols"),
+])
+def test_gd_check_warns_when_nested_columns_take_precedence(columns, nested, key):
+    data = ratings().assign(Second=lambda frame: 2 - frame.Score)
+    cfg = {**GD, **nested}
+    expected = mf.check_design(data, workflow="gd", gd_settings=cfg)
+    with pytest.warns(UserWarning, match=rf"{key}.*ignores {next(iter(columns))}="):
+        check = mf.check_design(data, workflow="gd", gd_settings=cfg, **columns)
+    assert check["ok"] == expected["ok"] and check["summary"] == expected["summary"]
+
+
+def test_gd_check_accepts_matching_columns_and_fills_missing_roles(recwarn):
+    data = ratings().rename(columns={"Score": "Mark"})
+    cfg = dict(GD, score_col="Mark")
+    expected = mf.check_design(data, workflow="gd", gd_settings=cfg)
+    assert expected["ok"]
+    for settings in (cfg, GD, {}):
+        check = mf.check_design(data, workflow="gd", person_col="Work", facets=("Rater",),
+                                score="Mark", gd_settings=settings)
+        assert check["ok"] and check["observed_n"] == expected["observed_n"]
+    assert not recwarn and "score_col" not in GD
+
+
+@pytest.mark.parametrize("method", ["JMLE", "MML"])
+def test_repeated_intervals_run_once_per_call_in_last_occurrence_order(method, tmp_path, monkeypatch):
+    pair = dict(facet="Rater", difference=("R1", "R2"))
+    repeated = dict(pair, difference=["R1", "R2"], level=.95)
+    requests = [pair, dict(pair, level=.90), repeated]
+    calls = []
+    compute = desktop_analysis.intervals.compute_structural_intervals
+
+    def record(*args, **kwargs):
+        calls.append(kwargs["level"])
+        return compute(*args, **kwargs)
+
+    monkeypatch.setattr(desktop_analysis.intervals, "compute_structural_intervals", record)
+    phases = []
+    fitted = mf.fit(ratings(), **SETTINGS, method=method, interval_requests=requests, progress=phases.append)
+    assert phases.count("intervals") == 2
+    assert calls == ([.90, .95] if method == "MML" else [])
+    path = tmp_path / "intervals.mfrm"
+    fitted.save(path)
+    restored = mf.load_project(path)
+    monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **kw: pytest.fail("unexpected refit"))
+    phases.clear()
+    calls.clear()
+    checked = restored.diagnose(outputs=[], interval_requests=requests, progress=phases.append)
+    assert phases.count("intervals") == 2
+    assert calls == ([.90, .95] if method == "MML" else [])
+    for result in (fitted, restored, checked):
+        assert [entry["settings"]["level"] for entry in result["interval_analyses"]] == [.90, .95]
+    for a, b in zip(restored.tables("intervals"), checked.tables("intervals"), strict=True):
+        pd.testing.assert_frame_equal(a[1], b[1], check_exact=True)
+
+
+def test_interval_identity_uses_weights_and_keeps_the_last_label_order():
+    first = {"R1": 1, "R2": -1}
+    second = {"R0": 1, "R2": -1}
+    phases = []
+    a = mf.fit(ratings(), **SETTINGS, progress=phases.append, interval_requests=[
+        dict(facet="Rater", contrasts={"A": first, "B": second}),
+        dict(facet="Rater", contrasts={"A": second, "B": first}),
+        dict(facet="Rater", contrasts={"B": second, "A": first}),
+    ])
+    assert phases.count("intervals") == 2
+    left, right = a.tables("intervals")
+    assert left[1].Target.tolist() == ["A", "B"]
+    assert right[1].Target.tolist() == ["B", "A"]
+    assert a["interval_analyses"][0]["settings"]["contrasts"]["A"] == second
+
+
+def test_table_aliases_and_group_members_select_each_table_once():
+    a = mf.fit(ratings(), **SETTINGS, outputs="standard", gd_settings=GD)
+    for name, group in [
+        ("measures", ["estimates", "fit", "Measures and Fit"]),
+        ("steps", ["step", "thresholds"]),
+        ("agreement", ["agreement_summary", "pairwise_agreement"]),
+        ("gd", ["gd_observed", "gd_selected", "gd_variance", "gd_metadata", "gd_d_study"]),
+    ]:
+        titles = [t for t, _, _ in a.tables(name)]
+        assert titles
+        for selection in (group, [name, *group, name]):
+            assert [t for t, _, _ in a.tables(selection)] == titles
+    with pytest.raises(ValueError, match="typo"):
+        a.tables(["fit", "typo"])
+
+
+def test_local_fit_defaults_and_one_call_override(tmp_path, monkeypatch):
+    from functools import partial
+
+    data = ratings()
+    design = dict(person="Work", design="~ Rater", score="Score", rating_min=0, rating_max=2)
+    assert data.pipe(mf.check_design, **design)["ok"]
+    local_fit = partial(mf.fit, **design, maxit=200, reltol=1e-9)
+    override = data.pipe(local_fit, maxit=300, reltol=1e-10)
+    local = local_fit(data)
+    ordinary = mf.fit(data, **SETTINGS)
+    monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **kw: pytest.fail("unexpected refit"))
+    for a, limit, tol in ((override, 300, 1e-10), (local, 200, 1e-9), (ordinary, 400, 1e-6)):
+        path = tmp_path / f"{limit}.mfrm"
+        a.save(path)
+        for obj in (a, mf.load_project(path).diagnose(outputs="measures")):
+            summary = obj.summary().set_index("Field").Value
+            assert summary.index.is_unique
+            assert int(summary["IterationLimit"]) == limit
+            assert float(summary["RelativeTolerance"]) == tol
+            assert "MMLEngine" not in summary and "QuadraturePoints" not in summary
+
+
+@pytest.mark.parametrize("options, solver, points, tol, mode", [
+    ({}, "EM", 31, 1e-6, "fixed"),
+    (dict(population_sd="estimate"), "Hybrid", 61, 1e-6, "estimated"),
+    (dict(mml_engine="Direct", quad_points=21, reltol=1e-8), "Direct", 21, 1e-8, "fixed"),
+    (dict(quad_points="adaptive"), "Direct", None, 1e-11, "fixed"),
+])
+def test_mml_summary_uses_retained_settings(options, solver, points, tol, mode, tmp_path):
+    a = mf.fit(ratings(), **SETTINGS, method="MML", **options)
+    path = tmp_path / "mml.mfrm"
+    a.save(path)
+    summary = mf.load_project(path).summary().set_index("Field").Value
+    assert summary.MMLEngine == solver
+    assert float(summary.RelativeTolerance) == tol
+    assert summary.PopulationSDMode == mode
+    assert int(summary.QuadraturePoints) == a["result"]["config"]["quad_points"]
+    if points is None:
+        assert summary.QuadratureRule == "adaptive"
+        assert int(summary.QuadraturePoints) == a.tables("quadrature")[0][1].iloc[-1]["Points"]
+    else:
+        assert summary.QuadratureRule == "fixed" and int(summary.QuadraturePoints) == points
+
+
 def test_fit_diagnose_save_and_reopen_preserve_the_result_api(tmp_path, monkeypatch, capsys):
     fitted = mf.fit(ratings(), **SETTINGS)
     standard = mf.fit(ratings(), outputs="standard", **SETTINGS)

@@ -9,7 +9,7 @@ coverage certificate. Displaying a saved result never runs it implicitly.
 """
 import numpy as np
 
-from . import engine, mml_estimated_sd_review as estimated_review, mml_fixed_sd_review as review, mml_joint, structural_intervals
+from . import engine, mml_estimated_sd_review as estimated_review, mml_fixed_sd_review as review, mml_joint, output_qualification, structural_intervals
 
 
 REASON = "stat.mml.general_numerical_review_unavailable"
@@ -123,6 +123,8 @@ def _compute_estimated_sd(result, record):
     same-point standard error stay in the record for audit.
     """
     try:
+        if output_qualification.estimated_sd_at_bound(result["config"]):
+            raise ValueError(output_qualification.MML_SD_BOUND_HOLD_REASON)
         prepared = estimated_review.prepare_estimated_sd_check(result)
         q = prepared["config"]["quad_points"]
         evaluated = estimated_review.evaluate_estimated_sd_quadrature_check(
@@ -158,7 +160,8 @@ def _compute_estimated_sd(result, record):
     return record
 
 
-def valid_record(result):
+def retained_record(result):
+    """Validate the historical evidence independently of current reporting rules."""
     record = result.get("numerical_review")
     if not isinstance(record, dict) or record.get("version") != 1:
         return None
@@ -166,6 +169,14 @@ def valid_record(result):
     if record.get("record_hash") != engine.stable_json_fingerprint(body, 64):
         return None
     if record.get("identity") != _identity(result):
+        return None
+    return record
+
+
+def valid_record(result):
+    """An older passing check at an SD limit cannot supply covariance today."""
+    record = retained_record(result)
+    if record and record.get("passed") and output_qualification.estimated_sd_at_bound(result["config"]):
         return None
     return record
 

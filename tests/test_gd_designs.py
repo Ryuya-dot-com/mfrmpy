@@ -117,12 +117,14 @@ def test_preflight_uses_selected_score_column(method):
             assert preview["score_columns"] == ["Grade"]
         else:
             assert preview["zero_variance_levels"] == {}
-        explicit = mfrmpy.check_design(frame, **roles, score="unused",
-                                       gd_settings={"method": method, "score_col": "Grade"})
+        with pytest.warns(UserWarning, match="score_col.*ignores score="):
+            explicit = mfrmpy.check_design(frame, **roles, score="unused",
+                                           gd_settings={"method": method, "score_col": "Grade"})
         assert explicit["summary"] == preview["summary"]
-    multi = mfrmpy.check_design(data, **roles, score="unused",
-                                gd_settings={"method": method, "score_cols": ["Grade", "Score"],
-                                             "composite_weights": {"Grade": 0.5, "Score": 0.5}})
+    with pytest.warns(UserWarning, match="score_cols.*ignores score="):
+        multi = mfrmpy.check_design(data, **roles, score="unused",
+                                    gd_settings={"method": method, "score_cols": ["Grade", "Score"],
+                                                 "composite_weights": {"Grade": 0.5, "Score": 0.5}})
     assert multi["score_columns"] == ["Grade", "Score"]
 
 

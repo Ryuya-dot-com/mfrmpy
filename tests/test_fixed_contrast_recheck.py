@@ -38,6 +38,20 @@ def check_tables(a, sign=1):
         np.testing.assert_allclose([value.Lower, value.Upper], sorted([mult*row.Lower, mult*row.Upper]))
 
 
+def test_interval_level_survives_display_and_reopening(fixed, tmp_path):
+    levels = [.95, .95123456, .99999999]
+    result = fixed.diagnose(outputs=[], interval_requests=[dict(PAIR, level=p) for p in levels])
+    path = tmp_path / "levels.mfrm"
+    result.save(path)
+    restored = mf.load_project(path)
+    pairs = restored.tables("intervals")[-len(levels):]
+    for (_, frame, note), level, label in zip(pairs, levels, ["95%", "95.123456%", "99.999999%"], strict=True):
+        assert frame.iloc[-1].Target == "R1 − R2"
+        assert frame.iloc[-1].IntervalLevel == level
+        assert note.startswith(label + ":")
+        assert "100%:" not in note
+
+
 def test_signed_direction_and_replacement(fixed):
     check_tables(fixed)
     check_tables(fit(positive_facets=["Rater"]), -1)

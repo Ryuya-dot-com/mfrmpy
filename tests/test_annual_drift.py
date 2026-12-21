@@ -134,20 +134,114 @@ def test_annual_mapping_and_event_validation_precede_fitting(annual, monkeypatch
         base.with_anchor_sensitivity(**(args | dict(difference=("A-R3", "A-R1"))), scenarios={"Previous values": scenario})
 
 
-def test_annual_retained_mapping_and_overlap_cannot_disagree(annual):
-    linked = annual[4]
-    for field in ("mapping", "overlap", "cross_term"):
-        changed = deepcopy(linked)
-        entry = changed["anchor_sensitivity"]
-        if field == "mapping":
-            entry["scenarios"][1]["calibration"]["source"]["level_map"]["A-R1"] = "R2"
-        elif field == "overlap":
-            entry["occasion"]["shared_works"].pop()
-        else:
-            entry["scenarios"][1]["interval"]["shared"]["cross_term"] += .01
-        changed["content_fingerprint"] = project.content_fingerprint(changed)
-        with pytest.raises(mfrmpy.ProjectError):
-            project.validate_analysis(changed)
+@pytest.mark.parametrize("field", ["mapping", "overlap", "path", "cross_term", "rating_id_occasion",
+                                   "calibration_points", "receiving_points"])
+def test_annual_retained_mapping_and_overlap_cannot_disagree(annual, field):
+    changed = deepcopy(annual[4])
+    entry = changed["anchor_sensitivity"]
+    row = entry["scenarios"][1]
+    if field == "mapping":
+        row["calibration"]["source"]["level_map"]["A-R1"] = "R2"
+    elif field == "overlap":
+        entry["occasion"]["shared_works"].pop()
+    elif field == "path":
+        entry["overlap"]["path"][0]["persons"].append("Missing")
+    elif field == "cross_term":
+        row["interval"]["shared"]["cross_term"] += .01
+    elif field == "rating_id_occasion":
+        entry[field] = "WorkYear"
+    else:
+        row["interval"]["quadrature"][field] = [3, 5]
+    changed["content_fingerprint"] = project.content_fingerprint(changed)
+    with pytest.raises(mfrmpy.ProjectError):
+        project.validate_analysis(changed)
+
+
+@pytest.fixture(scope="module")
+def direct_link():
+    data = pd.DataFrame([
+        dict(Work=str(i), Rater=f"R{r}", Task=f"T{j}", Score=(i+2*r+j) % 3,
+             Occasion="B" if r == 2 else "A", Event=f"E{i}-{r}-{j}")
+        for i in range(30) for r in range(3) for j in range(2)
+    ])
+    settings = dict(person="Work", facets=["Rater", "Task"], score="Score", rating_min=0,
+                    rating_max=2, method="MML", quad_points=61, reltol=1e-11, outputs=[])
+    base = mfrmpy.fit(data, **settings)
+    args = dict(rater="Rater", difference=("R2", "R0"), intervals=True, occasion="Occasion")
+    # Balanced score patterns give equal calibrated coefficients.
+    fixed = [dict(Facet="Rater", Level=r, Anchor=0., Source="Balanced calibration") for r in ("R1", "R2")]
+    return base, settings, args, fixed
+
+
+@pytest.mark.parametrize("fault, message", [
+    ("year", "different occasions"), ("missing", "occasion"), ("blank", "nonblank"),
+    ("type", "Ambiguous IDs"), ("facet", "selected rater facet"),
+])
+def test_direct_link_checks_fitted_ids_before_refitting(direct_link, fault, message, monkeypatch):
+    from mfrmpy._core import engine
+    base, settings, args, fixed = direct_link
+    data = base["input_data"].copy()
+    if fault == "type":
+        data["Work"] = data.Work.astype(int)
+    elif fault == "missing":
+        data = data.drop(columns="Occasion")
+    elif fault == "facet":
+        fixed = [dict(fixed[0], Facet="Task", Level="T1")]
+    else:
+        data["Occasion"] = pd.Categorical(np.where(data.Rater == "R2", " " if fault == "blank" else "A", "A"))
+    source = mfrmpy.fit(data, **settings)
+    calibration = dict(kind="shared", analysis=source)
+    if fault != "type":  # Work IDs also determine covariance without event IDs.
+        calibration["rating_id"] = "Event"
+    monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("Unexpected refit"))
+    with pytest.raises(ValueError, match=message):
+        base.with_anchor_sensitivity(**args, scenarios={"Shared": dict(anchors=fixed, calibration=calibration)})
+
+
+def test_partial_overlap_controls_signed_cross_term_and_event_replay(direct_link, tmp_path, monkeypatch):
+    from mfrmpy._core import engine
+    base, settings, args, fixed = direct_link
+    data = base["input_data"]
+    labels = ["R2", "R1"]
+    covariance = pd.DataFrame([[.02, -.01], [-.01, .03]], index=labels, columns=labels)
+    independent = dict(kind="independent", work_ids=["outside"], covariance=covariance)
+    scenarios = {"Known": dict(anchors=fixed, calibration=dict(kind="known")),
+                 "Independent": dict(anchors=fixed, calibration=independent)}
+    for k, name in enumerate(["Positive", "Negative"]):
+        common = data.Work.astype(int) % 3 == k
+        source = data.assign(Work=data.Work.where(common, "C"+data.Work),
+                             Event=data.Event.where(common, "C"+data.Event))
+        source = pd.concat([source.iloc[::-1], data.iloc[:1].assign(Score=np.nan, Occasion="B")])
+        fit = mfrmpy.fit(source, **dict(settings, quad_points=91))
+        scenarios[name] = dict(anchors=fixed, calibration=dict(kind="shared", analysis=fit, rating_id="Event"))
+    analysis = base.with_anchor_sensitivity(**args, scenarios=scenarios)
+    title = "Anchor sensitivity intervals"
+    table = analysis.tables(title)[0][1]
+    rows = table.set_index(["Scenario", "Basis"])
+    known = rows.loc["Known", "conditional"]
+    independent = rows.loc["Independent", "calibration_propagated"]
+    # Sensitivity is (+1/2, -1/2) in the order R2, R1.
+    assert independent.SE**2 == pytest.approx(known.SE**2 + (.02 + .03 + 2*.01)/4)
+    for sign, name in ((1, "Positive"), (-1, "Negative")):
+        row = rows.loc[name, "shared_calibration"]
+        assert row.OverlapWorks == 10 and row.ReusedRatings == 60
+        assert row.Estimate == pytest.approx(known.Estimate)
+        assert rows.loc[(name, "conditional"), "SE"] == pytest.approx(known.SE)
+        assert sign * row.SharedCrossTerm > 0
+        assert row.SE**2 == pytest.approx(row.CalibrationVariance + row.ReceivingVariance + row.SharedCrossTerm)
+    monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("Unexpected refit"))
+    path = tmp_path / "shared.mfrm"
+    analysis.save(path)
+    loaded = mfrmpy.load_project(path)
+    pd.testing.assert_frame_equal(loaded.tables(title)[0][1], table)
+    del loaded["anchor_sensitivity"]["rating_id_occasion"]
+    loaded["content_fingerprint"] = project.content_fingerprint(loaded)
+    loaded.save(tmp_path / "legacy.mfrm")
+    legacy = mfrmpy.load_project(tmp_path / "legacy.mfrm")
+    _, displayed, note = legacy.tables(title)[0]
+    assert displayed.ReusedRatings.isna().all() and "did not check occasions" in note
+    pd.testing.assert_frame_equal(displayed.drop(columns="ReusedRatings"), table.drop(columns="ReusedRatings"))
+    assert legacy["anchor_sensitivity"]["scenarios"][-1]["calibration"]["source"]["reused_ratings"] == 60
 
 
 def test_annual_mode_confounding_is_withheld(annual, tmp_path):

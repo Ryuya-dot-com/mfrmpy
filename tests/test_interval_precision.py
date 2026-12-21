@@ -1,5 +1,7 @@
-"""A real numerical boundary from the synthetic sparse rating study."""
+"""Numerical precision and withheld results for requested intervals."""
 from copy import deepcopy
+import json
+import zipfile
 
 import numpy as np
 import pandas as pd
@@ -56,6 +58,7 @@ def test_same_fit_warning_keeps_original_limits_and_survives_export(fitted, tmp_
     assert str(b) == str(a)
     assert "R01 − R00 = 1.488 logits · 95% interval [0.000" in str(b)
     assert MESSAGE in str(b) and "quadrature" not in str(b)
+    assert MESSAGE in b.summary().set_index("Field").Value.IntervalCaution
     _, frame, note = b.tables("intervals")[0]
     row = frame.iloc[-1]
     assert row.CIEligible and not row.CoverageQualified and not row.SupportsFormalInference
@@ -130,6 +133,94 @@ def test_held_jmle_comparison_explains_why_without_showing_limits():
     b = compare(a, dict(facet="Rater", contrasts={
         "within": {"A": 1, "B": -1}, "other": {"C": 1, "D": -1}, "across": {"D": 1, "B": -1}}))
     assert "1 more withheld" in str(b) and "within = " in str(b)
+    assert b.summary().set_index("Field").Value.RequestedIntervals == "2 withheld, 2 exploratory"
+
+
+@pytest.fixture(scope="module")
+def anchored_requests():
+    return mf.fit(mf.load_example(), person="Person", facets=["Rater", "Task", "Criterion"],
+                  score="Score", rating_min=0, rating_max=5, method="MML", mml_engine="Direct",
+                  anchors=[dict(Facet="Rater", Level="R1", Anchor=-.6)], interval_requests=[
+                      dict(facet="Rater", difference=("R3", "R1"), level=.90),
+                      dict(facet="Rater", difference=("R3", "R2"), level=.95),
+                      dict(facet="Rater", level=.925)])
+
+
+def test_unavailable_intervals_retain_saved_requests(anchored_requests, tmp_path, monkeypatch):
+    path = tmp_path / "anchored.mfrm"
+    anchored_requests.save(path)
+    monkeypatch.setattr(engine, "mfrm_estimate", fail)
+    a = mf.load_project(path)
+    assert a.summary().set_index("Field").Value.RequestedIntervals == "6 withheld"
+    text = a.report("text", kind="intervals")
+    paths = a.export(tmp_path / "csv", format="csv", kind="intervals")
+    assert not pd.read_csv(paths[0]).CIEligible.any()
+    for i, (targets, pct) in enumerate([(["R3 − R1"], "90"), (["R3 − R2"], "95"),
+                                       (["R1", "R2", "R3", "R4"], "92.5")]):
+        _, table, note = a.tables("intervals")[i]
+        for frame in (table, pd.read_csv(paths[i+1])):
+            assert list(frame.Target) == targets and frame.Facet.eq("Rater").all()
+            assert frame.IntervalLevel.eq(float(pct)/100).all()
+            assert not frame.CIEligible.any() and not frame.CoverageQualified.any()
+            assert frame.Use.eq("Withheld").all()
+            assert frame.Reason.eq(a["interval_analyses"][i]["reason"]).all()
+        assert "estimates the population mean" in note
+        assert f"Requested level {pct}%" in note and f"Requested level {pct}%" in " ".join(text.split())
+    assert "R3 − R1" in text and "R3 − R2" in text
+    tex = a.export(tmp_path / "requests.tex", format="latex", kind="intervals")
+    visible = [line for line in tex.read_text(encoding="utf-8").splitlines() if line.startswith("{Rater}")]
+    assert len(visible) == 6
+    for line, target, pct in zip(visible[:2], ["R1", "R2"], ["90", "95"], strict=True):
+        assert rf"R3 \ensuremath{{-}} {target}" in line and pct + r"\%" in line
+        assert "Withheld" in line and "population mean" in line
+
+
+@pytest.mark.figures
+def test_unavailable_word_rows_keep_target_level_and_explanation(anchored_requests, tmp_path):
+    docx = pytest.importorskip("docx")
+    path = anchored_requests.export(tmp_path / "requests.docx", format="docx", kind="intervals")
+    tables = docx.Document(path).tables
+    assert len(tables) == 3
+    for table, target, pct in zip(tables[:2], ["R3 − R1", "R3 − R2"], ["90%", "95%"], strict=True):
+        cells = [cell.text for cell in table.rows[1].cells]
+        assert cells[:4] == ["Rater", target, pct, "Withheld"]
+        assert "population mean" in cells[4]
+
+
+@pytest.mark.figures
+def test_all_held_plots_identify_each_request_and_mixed_rows_keep_limits(anchored_requests, tmp_path, monkeypatch):
+    pytest.importorskip("matplotlib")
+    data = pd.DataFrame(dict(Work=list("aabbccdd"), Rater=list("ABABCDCD"), Score=[1, 0, 0, 1]*2))
+    split = mf.fit(data, person="Work", facets=["Rater"], score="Score", rating_min=0, rating_max=1,
+                   interval_requests=[dict(facet="Rater", difference=("C", "A"), level=.9),
+                                      dict(facet="Rater", difference=("C", "A"), level=.95),
+                                      dict(facet="Rater", level=.9, contrasts={
+                                          "within": {"A": 1, "B": -1}, "across": {"C": 1, "A": -1}})])
+    path = tmp_path / "split.mfrm"
+    split.save(path)
+    monkeypatch.setattr(engine, "mfrm_estimate", fail)
+    saved = mf.load_project(path)
+    for a, targets, reason in [(anchored_requests, ["R3 − R1", "R3 − R2"], "population mean"),
+                               (saved, ["C − A", "C − A"], "do not identify")]:
+        for i, pct in [(1, "95%"), (0, "90%")]:
+            ax, values = a.plot("interval", index=i).axes
+            assert [t.get_text() for t in ax.get_yticklabels()] == [targets[i]]
+            assert "Rater" in ax.get_xlabel() and not ax.lines and not ax.collections
+            assert reason in " ".join(ax.texts[0].get_text().split())
+            assert values.get_title() == f"Requested level\n{pct}"
+            assert values.texts[0].get_text() == "Interval withheld"
+    ax, values = saved.plot("interval", index=2, presentation="explained").axes
+    assert "90% exploratory interval" in values.get_title() and len(ax.containers) == 1
+    assert values.texts[-1].get_text() == "Interval withheld"
+    mixed = saved.tables("intervals")[2][1]
+    assert mixed.CIEligible.tolist() == [True, False]
+    assert mixed.iloc[1].Interval == "" and mixed.iloc[1][["Lower", "Upper"]].isna().all()
+    plots = [dict(kind="interval", index=i) for i in (1, 0)]
+    bundle = saved.export(tmp_path / "requests.zip", format="zip", kind="intervals", plots=plots)
+    with zipfile.ZipFile(bundle) as z:
+        entries = [r for r in json.loads(z.read("manifest.json"))["Files"] if r["File"].endswith(".png")]
+        assert [r["Options"]["index"] for r in entries] == [1, 0]
+        assert z.read(entries[0]["File"]) != z.read(entries[1]["File"])
 
 
 def test_fixed_sd_pair_and_named_request_use_observed_fine_information(ratings):
@@ -207,6 +298,14 @@ def test_pair_figure_matches_table_and_keeps_warning_without_caption(fitted, mon
         fig.savefig(tmp_path / (mode + ".svg"))
     all_rows = a.plot("interval", view="levels")
     assert len(all_rows.axes[0].containers) == len(table)
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+    all_rows.set_figwidth(6.5)
+    canvas = FigureCanvasAgg(all_rows)
+    canvas.draw()
+    title = all_rows.axes[1].title
+    assert "95% exploratory interval" in title.get_text()
+    assert title.get_window_extent(canvas.get_renderer()).x1 <= all_rows.bbox.x1
     assert sum("depends on precision" in t.get_text() for t in all_rows.axes[1].texts) == 1
     html = a.report("html", plots=["interval"])
     figure = html.split("<figure>")[-1].split("</figure>")[0]
@@ -231,6 +330,13 @@ def test_interval_view_distinguishes_named_contrasts_and_level_requests(fitted):
     assert "severity contrast" in fig.axes[0].get_xlabel()
     assert _plot_values(fig)[0] < 0
     assert "depends on precision" in fig.axes[1].texts[-1].get_text()
+    for bad in (True, np.bool_(False), -1, 2, 1.0):
+        with pytest.raises(ValueError, match="index"):
+            a.plot("interval", index=bad)
+    for choice in (dict(facet="Other"), dict(level="R01")):
+        with pytest.raises(ValueError, match="index"):
+            a.plot("interval", **choice)
+    assert "lower" in a.plot("interval", index=np.int64(0)).axes[0].get_xlabel()
 
 
 @pytest.mark.figures

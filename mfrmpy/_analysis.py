@@ -13,6 +13,7 @@ from ._category_design import category_design as _category_design
 from ._core import anchor_sensitivity, basic_analysis, desktop_analysis, drift, exports, jmle_boundary, output_qualification, project, rater_dff
 from ._core.figure_presentation import DEFAULT_PRESENTATION as _DEFAULT_PRESENTATION
 from ._core.facets_scoring import TITLE as _FACETS_TITLE
+from ._core.generalizability import GD_SECTION_ORDER
 
 
 _TABLE_ALIASES = {
@@ -29,75 +30,58 @@ _TABLE_ALIASES = {
     "joint_interaction": "joint",
 }
 
-_VALID_TABLE_KINDS = frozenset({
-    "design", "facets", "measures", "categories", "steps", "connectivity", "reliability", "quadrature", "drift",
-    "agreement", "agreement_summary", "pairwise_agreement", "rescaled",
-    "bias", "intervals", "interactions", "joint", "rater_dff", "anchor_sensitivity", "gd", "gd_observed", "gd_selected",
-    "gd_variance", "gd_d_study", "gd_metadata", "pca",
-    "gd_covariance", "gd_component_diagnostics", "fair_average",
-    "gd_estimation", "gd_component_support", "gd_kernel_gram", "gd_excluded_rows",
-    *_TABLE_ALIASES,
-})
+_GD_SHORT_NAMES = {
+    "observed_coefficients": "observed",
+    "selected_d_study": "selected",
+    "variance_components": "variance",
+    "covariance_components": "covariance",
+}
+
+_TABLE_KINDS = {
+    "Analysis Design and Retained Ratings": "design",
+    drift.TITLE: "drift",
+    "MML Quadrature Review": "quadrature",
+    _FACETS_TITLE: "facets",
+    "Measures and Fit": "measures",
+    "Fair Average Scores": "fair_average",
+    "Observed Category Use": "categories",
+    "Step Thresholds": "steps",
+    "Connectivity and Scale Linking": "connectivity",
+    "Separation and Reliability by Facet": "reliability",
+    "Inter-rater Agreement and Krippendorff's Alpha": "agreement_summary",
+    "Rescaled Measures (Umean / Uscale)": "rescaled",
+    desktop_analysis.IN_MODEL_INTERACTIONS: "interactions",
+    desktop_analysis.IN_MODEL_INTERACTION_SUPPORT: "interactions",
+    "Joint model: main effects and steps": "joint",
+    **dict.fromkeys((rater_dff.TITLE, rater_dff.OVERLAP, rater_dff.SCORES, rater_dff.PLAN, rater_dff.GAPS), "rater_dff"),
+    **dict.fromkeys((anchor_sensitivity.TITLE, anchor_sensitivity.CONSTRAINTS, anchor_sensitivity.WORKS,
+                     anchor_sensitivity.INTERVALS, anchor_sensitivity.OCCASIONS, anchor_sensitivity.LEVELS),
+                    "anchor_sensitivity"),
+    **{"G/D: " + section: "gd_" + _GD_SHORT_NAMES.get(section, section) for section in GD_SECTION_ORDER},
+}
+
+_TABLE_PREFIXES = {
+    "Pairwise Agreement:": "pairwise_agreement",
+    "Bias:": "bias",
+    "Specified intervals:": "intervals",
+    "Joint interaction:": "joint",
+    "Residual PCA:": "pca",
+}
+
+_VALID_TABLE_KINDS = frozenset(_TABLE_KINDS.values()) | frozenset(_TABLE_PREFIXES.values())
+_TABLE_GROUPS = {
+    "agreement": {"agreement_summary", "pairwise_agreement"},
+    "gd": {kind for kind in _VALID_TABLE_KINDS if kind.startswith("gd_")},
+}
+_GROUP_BY_KIND = {kind: group for group, members in _TABLE_GROUPS.items() for kind in members}
 
 
 def _canonical_table_kind(title: str) -> str:
-    if title in {"G/D: " + s for s in ("estimation", "component_support", "kernel_gram", "excluded_rows")}:
-        return "gd_" + title[5:]
-    if title == "Analysis Design and Retained Ratings":
-        return "design"
-    if title == drift.TITLE:
-        return "drift"
-    if title == "MML Quadrature Review":
-        return "quadrature"
-    if title == _FACETS_TITLE:
-        return "facets"
-    if title == "Measures and Fit":
-        return "measures"
-    if title == "Fair Average Scores":
-        return "fair_average"
-    if title == "Observed Category Use":
-        return "categories"
-    if title == "Step Thresholds":
-        return "steps"
-    if title == "Connectivity and Scale Linking":
-        return "connectivity"
-    if title == "Separation and Reliability by Facet":
-        return "reliability"
-    if title == "Inter-rater Agreement and Krippendorff's Alpha":
-        return "agreement_summary"
-    if title.startswith("Pairwise Agreement:"):
-        return "pairwise_agreement"
-    if title == "Rescaled Measures (Umean / Uscale)":
-        return "rescaled"
-    if title.startswith("Bias:"):
-        return "bias"
-    if title.startswith("Specified intervals:"):
-        return "intervals"
-    if title in (desktop_analysis.IN_MODEL_INTERACTIONS, desktop_analysis.IN_MODEL_INTERACTION_SUPPORT):
-        return "interactions"
-    if title.startswith("Joint interaction:") or title == "Joint model: main effects and steps":
-        return "joint"
-    if title in (rater_dff.TITLE, rater_dff.OVERLAP, rater_dff.SCORES, rater_dff.PLAN, rater_dff.GAPS):
-        return "rater_dff"
-    if title in (anchor_sensitivity.TITLE, anchor_sensitivity.CONSTRAINTS, anchor_sensitivity.WORKS,
-                 anchor_sensitivity.INTERVALS, anchor_sensitivity.OCCASIONS, anchor_sensitivity.LEVELS):
-        return "anchor_sensitivity"
-    if title == "G/D: observed_coefficients":
-        return "gd_observed"
-    if title == "G/D: selected_d_study":
-        return "gd_selected"
-    if title == "G/D: variance_components":
-        return "gd_variance"
-    if title == "G/D: covariance_components":
-        return "gd_covariance"
-    if title == "G/D: component_diagnostics":
-        return "gd_component_diagnostics"
-    if title == "G/D: d_study":
-        return "gd_d_study"
-    if title == "G/D: metadata":
-        return "gd_metadata"
-    if title.startswith("Residual PCA:"):
-        return "pca"
+    if title in _TABLE_KINDS:
+        return _TABLE_KINDS[title]
+    for prefix, kind in _TABLE_PREFIXES.items():
+        if title.startswith(prefix):
+            return kind
     return "other"
 
 
@@ -272,12 +256,8 @@ class Analysis(dict):
         for raw_k in requested:
             norm_k = raw_k.strip().lower()
             mapped = _TABLE_ALIASES.get(norm_k, norm_k)
-            if mapped == "agreement":
-                target_kinds.update({"agreement_summary", "pairwise_agreement"})
-            elif mapped == "gd":
-                target_kinds.update({"gd_observed", "gd_selected", "gd_variance", "gd_d_study", "gd_metadata",
-                                     "gd_covariance", "gd_component_diagnostics", "gd_estimation", "gd_component_support",
-                                     "gd_kernel_gram", "gd_excluded_rows"})
+            if mapped in _TABLE_GROUPS:
+                target_kinds.update(_TABLE_GROUPS[mapped])
             elif mapped in _VALID_TABLE_KINDS:
                 target_kinds.add(mapped)
             else:
@@ -291,11 +271,12 @@ class Analysis(dict):
 
     @jmle_boundary.reuse_calibration_rank
     def summary(self) -> pd.DataFrame:
-        """Return a concise one-screen DataFrame of design, qualification, and available outputs without refitting."""
+        """Show retained settings, run status and requested interval checks without refitting."""
         if reason := project.input_refit_reason(self):
             project.validate_analysis(self)
             return pd.DataFrame([("AnalysisID", self["analysis_id"]), ("RunQualificationState", "refit_required"),
                                  ("Reason", reason), ("SupportsFormalInference", "False")], columns=["Field", "Value"])
+        interval_frames = None
         if "computed_outputs" in self:
             project.validate_analysis(self)
             available = ["design", "categories", "steps"]
@@ -324,16 +305,16 @@ class Analysis(dict):
                               ("joint_analysis", "joint"), ("rater_dff", "rater_dff"), ("anchor_sensitivity", "anchor_sensitivity")):
                 if self.get(key):
                     available.append(name)
-            avail_tables = ", ".join(available)
         else:
-            all_tables = desktop_analysis.current_tables(self)
-            avail_tables = ", ".join(dict.fromkeys(
-                ("gd" if k.startswith("gd_") else ("agreement" if k in {"agreement_summary", "pairwise_agreement"} else k))
-                for k in (_canonical_table_kind(t) for t, _, _ in all_tables)
-            ))
+            available, interval_frames = [], []
+            for title, frame, _ in desktop_analysis.current_tables(self):
+                kind = _canonical_table_kind(title)
+                available.append(kind)
+                if kind == "intervals":
+                    interval_frames.append(frame)
         order = ("design", "measures", "fair_average", "categories", "steps", "connectivity", "reliability",
                  "agreement", "rescaled", "bias", "intervals", "interactions", "joint", "rater_dff", "anchor_sensitivity", "gd", "pca")
-        names = set(avail_tables.split(", ")) - {""}
+        names = {_GROUP_BY_KIND.get(kind, kind) for kind in available}
         avail_tables = ", ".join([k for k in order if k in names] + sorted(names-set(order)))
         avail_plots = ", ".join(_available_plot_kinds(self))
 
@@ -422,12 +403,31 @@ class Analysis(dict):
             ("FormalHoldReason", str(snap.get("calibration_hold_reason") or "none")),
             ("ScreeningBlockReason", str(snap.get("screening_block_reason") or "none")),
             ("SupportsFormalInference", "False"),
+            *desktop_analysis.interval_overview(self, interval_frames),
             ("AvailableTables", avail_tables),
             ("AvailablePlots", avail_plots),
         ]
-        if "facets_xtreme" in cfg:
-            rows.insert(4, ("FACETSPersonXtreme", str(cfg["facets_xtreme"])))
-            rows.insert(5, ("RelativeTolerance", str(cfg["reltol"])))
+        # Report the retained fit, even when today's defaults differ from an older archive.
+        controls = [(label, str(cfg[key])) for key, label in (
+            ("facets_xtreme", "FACETSPersonXtreme"), ("maxit", "IterationLimit"),
+            ("reltol", "RelativeTolerance"),
+        ) if cfg.get(key) is not None]
+        if cfg["method"] == "MML":
+            iterations = getattr(result.get("opt"), "nit", None)
+            if iterations is not None:
+                controls.append(("IterationsUsed", str(iterations)))
+            controls.extend([
+                ("MMLEngine", self["fit_settings"]["mml_engine"]),
+                ("PopulationSDMode", "estimated" if cfg.get("estimate_population_sd") else "fixed"),
+            ])
+            if cfg.get("estimate_population_sd") and cfg.get("estimated_population_sd") is not None:
+                controls.append(("EstimatedPopulationSD", str(cfg["estimated_population_sd"])))
+            if cfg.get("quad_points") is not None:
+                controls.extend([
+                    ("QuadratureRule", "adaptive" if cfg.get("adaptive_quadrature") else "fixed"),
+                    ("QuadraturePoints", str(cfg["quad_points"])),
+                ])
+        rows[4:4] = controls
         if "computed_outputs" in self:
             rows.extend([
                 ("ComputedOutputs", ", ".join(self["computed_outputs"]) or "none"),

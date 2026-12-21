@@ -6,7 +6,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from . import anchor_intervals, anchor_levels, basic_analysis, output_qualification, project, shared_calibration
-from .rater_contrast import _finite, check_rater_contrast, interval_landmarks
+from .rater_contrast import _finite, _overlap, check_rater_contrast, interval_landmarks
 
 
 TITLE = "Anchor sensitivity"
@@ -61,14 +61,8 @@ def _point(result, audit):
 
 
 def _occasion_info(analysis, rater, difference, column):
-    if not isinstance(column, str) or column not in analysis["input_data"]:
-        raise ValueError("occasion must name an input column")
-    prep = analysis["result"]["prep"]
-    raw = analysis["input_data"][column].iloc[prep["row_audit"].IncludedInLikelihood.to_numpy(dtype=bool)]
-    if not raw.map(lambda value: isinstance(value, str) and bool(value.strip())).all():
-        raise ValueError("Fitted occasion labels must be nonblank strings")
-    data = prep["data"]
-    occasions = raw.str.strip().to_numpy()
+    occasions = shared_calibration.occasion_labels(analysis, column)
+    data = analysis["result"]["prep"]["data"]
     selected = []
     for level in difference:
         labels = np.unique(occasions[data[rater].eq(level).to_numpy()])
@@ -271,6 +265,8 @@ def with_anchor_sensitivity(analysis, *, rater, difference, scenarios, intervals
     ))
     if occasion_info is not None:
         out["anchor_sensitivity"]["occasion"] = occasion_info
+        if any((row["calibration"] or {}).get("source", {}).get("rating_id") for row in rows):
+            out["anchor_sensitivity"]["rating_id_occasion"] = occasion
     out["content_fingerprint"] = project.content_fingerprint(out)
     project.validate_analysis(out)
     return out
@@ -292,12 +288,7 @@ def validate_entry(analysis, entry):
     if (not isinstance(difference, list) or len(difference) != 2
             or any(not isinstance(level, str) or level not in known for level in difference)
             or difference[0] == difference[1] or not isinstance(overlap, dict)
-            or overlap.get("kind") not in ("direct", "indirect", "none")
-            or not isinstance(overlap.get("path"), list)
-            or any(not isinstance(link, dict) or not isinstance(link.get("persons"), list)
-                   or not all(isinstance(work, str) for work in link["persons"])
-                   or any(link.get(key) not in known for key in ("from_rater", "to_rater"))
-                   for link in overlap["path"])):
+            or overlap != _overlap(analysis["result"]["prep"]["data"], entry["rater"], difference, None)):
         raise project.ProjectError("Anchor sensitivity requires a retained contrast and shared-work evidence")
     if "occasion" in entry:
         info = entry["occasion"]
@@ -309,6 +300,9 @@ def validate_entry(analysis, entry):
             raise project.ProjectError("Invalid occasion overlap: " + str(exc)) from exc
         if info != expected:
             raise project.ProjectError("Occasion overlap disagrees with the fitted ratings")
+    if "rating_id_occasion" in entry and ("occasion" not in entry
+            or entry["rating_id_occasion"] != entry["occasion"]["column"]):
+        raise project.ProjectError("Rating ID checks disagree with the retained occasion column")
     names = {}
     roles = dict(person_col=fit["person_col"], facet_cols=fit["facet_cols"])
     for number, row in enumerate(entry["scenarios"]):
@@ -395,7 +389,7 @@ def _validate_intervals(analysis, entry, row):
     if se is None and (propagated is not None or interval["sensitivity"] is not None):
         raise project.ProjectError("A held conditional interval has no propagation evidence")
     if calibration is None:
-        if propagated is not None or interval["sensitivity"] is not None:
+        if propagated is not None or interval["sensitivity"] is not None or "quadrature" in interval:
             raise project.ProjectError("Anchor propagation needs calibration evidence")
         return
     kind = calibration["kind"]
@@ -421,6 +415,10 @@ def _validate_intervals(analysis, entry, row):
                         and 0 <= source["reused_ratings"] <= len(analysis["result"]["prep"]["data"])
                         and (not source["reused_ratings"] or calibration["overlap"])))):
         raise project.ProjectError("Invalid shared calibration source or rating reuse evidence")
+    if "quadrature" in interval and (
+            not source or evidence["calibration_points"][0] != source["quadrature_points"]
+            or evidence["receiving_points"][0] != analysis["result"]["config"]["quad_points"]):
+        raise project.ProjectError("Shared-calibration quadrature orders disagree with the fitted models")
     if source and "level_map" in source:
         mapping, estimates = source["level_map"], source["estimates"]
         levels = analysis["result"]["config"]["facet_levels"][entry["rater"]]
@@ -477,6 +475,16 @@ def _validate_intervals(analysis, entry, row):
 def reporting_entry(analysis):
     """Apply current holds to older archives without altering their fingerprint."""
     entry = analysis["anchor_sensitivity"]
+    if "occasion" in entry and "rating_id_occasion" not in entry:
+        # Older direct links matched works and scores but skipped the occasion.
+        scenarios = []
+        for row in entry["scenarios"]:
+            calibration = row.get("calibration") or {}
+            source = calibration.get("source") or {}
+            if source.get("reused_ratings") and "level_map" not in source:
+                row = dict(row, calibration=dict(calibration, source=dict(source, reused_ratings=None)))
+            scenarios.append(row)
+        entry = dict(entry, scenarios=scenarios)
     if entry["rater"] in analysis["fit_settings"].get("dummy_facets", ()):
         status, reason = "fixed_by_model", _HOLD["fixed_by_model"]
         if all(row["support"] == status for row in entry["scenarios"]):
@@ -568,11 +576,14 @@ def tables(analysis, *, include):
         intervals = [item for row in scenarios if "interval" in row
                      for item in _interval_rows(row, row.get("population_prior_sd", default_sd), entry.get("important_difference"))]
         if intervals:
-            tables.append((INTERVALS, pd.DataFrame(intervals),
+            note = (
                 "Pointwise 95% Wald intervals for sensitivity checks under the listed fixed population SD. "
                 "Conditional holds the anchor values fixed. Independent calibration adds their full covariance "
                 "without a cross-sample term. Shared calibration combines both stages' influence for each work. "
-                "Interpret these diagnostic intervals using coverage evidence for the sampling model and assignment."))
+                "Interpret these diagnostic intervals using coverage evidence for the sampling model and assignment.")
+            if any(item["RatingIDColumn"] and item["ReusedRatings"] is None for item in intervals):
+                note += " Reused rating counts are blank where the saved analysis did not check occasions."
+            tables.append((INTERVALS, pd.DataFrame(intervals), note))
     if OCCASIONS in selected and (info := entry.get("occasion")):
         tables.append((OCCASIONS, pd.DataFrame([dict(
             OccasionColumn=info["column"], FirstOccasion=info["first"], SecondOccasion=info["second"],

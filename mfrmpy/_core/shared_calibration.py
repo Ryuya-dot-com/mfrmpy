@@ -15,19 +15,35 @@ def retained_quadrature_hold(scenario):
     return ""
 
 
-def _rating_rows(analysis, column, facets):
+def _fitted_column(analysis, column):
     raw = analysis["input_data"]
     prep = analysis["result"]["prep"]
     audit = prep.get("row_audit")
-    if column not in raw or audit is None or len(raw) != len(audit):
-        raise ValueError("Linking reused ratings requires the rating ID column and fitted row audit in both analyses")
-    ids = raw.loc[:, column].iloc[audit["IncludedInLikelihood"].to_numpy(dtype=bool)]
-    if not ids.map(lambda value: isinstance(value, str) and bool(value.strip())).all():
+    if column not in raw or audit is None or "IncludedInLikelihood" not in audit or len(raw) != len(audit):
+        raise ValueError(f"Linking ratings requires column {column!r} and the fitted row audit")
+    values = raw[column].iloc[audit["IncludedInLikelihood"].to_numpy(dtype=bool)]
+    if len(values) != len(prep["data"]):
+        raise ValueError("The row audit does not match the fitted ratings")
+    return values
+
+
+def occasion_labels(analysis, column):
+    if not isinstance(column, str) or column not in analysis["input_data"]:
+        raise ValueError("occasion must name an input column")
+    labels = _fitted_column(analysis, column)
+    if not all(isinstance(value, str) and value.strip() for value in labels):
+        raise ValueError("Fitted occasion labels must be nonblank strings")
+    return labels.str.strip().to_numpy(dtype=object)
+
+
+def _rating_rows(analysis, column, facets):
+    ids = _fitted_column(analysis, column)
+    if not all(isinstance(value, str) and value.strip() for value in ids):
         raise ValueError("Each fitted rating needs a nonblank string rating ID")
     ids = pd.Index(ids.str.strip())
-    if ids.has_duplicates or len(ids) != len(prep["data"]):
+    if ids.has_duplicates:
         raise ValueError("Rating IDs must uniquely identify the fitted rows within each sample")
-    rows = prep["data"][["Person", *facets, "Score"]].astype(object).copy()
+    rows = analysis["result"]["prep"]["data"][["Person", *facets, "Score"]].astype(object).copy()
     rows.index = ids
     return rows
 
@@ -66,8 +82,18 @@ def source_settings(source, target, fixed, rater, rating_id, *, facet=None, leve
         level_map = {level: level for level in dst["facet_levels"][rater]}
     values = dict(zip(src["facet_levels"][source_facet], source["result"]["params"]["facets"][source_facet], strict=True))
     for row in fixed:
+        if row["Facet"] != rater:
+            raise ValueError("Shared calibration requires fixed levels of the selected rater facet")
         if level_map[row["Level"]] not in values or not np.isclose(row["Anchor"], values[level_map[row["Level"]]], atol=1e-12, rtol=0):
             raise ValueError("Fixed anchor levels and native logit values must match the calibration analysis")
+    # Contributions are paired by work even when no event IDs were supplied.
+    source_ids, target_ids = (a["result"]["prep"]["levels"]["Person"] for a in (source, target))
+    if not set(source_ids).isdisjoint(target_ids):
+        originals = pd.Series(
+            [v.strip() if isinstance(v, str) else v for a in (source, target)
+             for v in _fitted_column(a, a["fit_settings"]["person_col"])],
+            dtype=object, name="calibration and receiving work IDs")
+        engine.normalized_rating_ids(originals)
     reused = None
     if rating_id is not None:
         if not isinstance(rating_id, str) or not rating_id.strip():
@@ -77,16 +103,9 @@ def source_settings(source, target, fixed, rater, rating_id, *, facet=None, leve
         target_rows[rater] = target_rows[rater].map(level_map)
         target_rows = target_rows.rename(columns={rater: source_facet}).reindex(columns=source_rows.columns).astype(object)
         common = source_rows.index.intersection(target_rows.index)
-        if mapped and occasion is not None:
-            contexts = []
-            for analysis, rows in ((source, source_rows), (target, target_rows)):
-                if occasion not in analysis["input_data"]:
-                    raise ValueError("Reused annual rating IDs require the occasion column in both inputs")
-                included = analysis["result"]["prep"]["row_audit"].IncludedInLikelihood.to_numpy(dtype=bool)
-                labels = analysis["input_data"][occasion].iloc[included]
-                if not labels.map(lambda value: isinstance(value, str) and bool(value.strip())).all():
-                    raise ValueError("Reused annual rating IDs require nonblank occasion labels")
-                contexts.append(pd.Series(labels.str.strip().to_numpy(dtype=object), index=rows.index).loc[common])
+        if occasion is not None:
+            contexts = [pd.Series(occasion_labels(a, occasion), index=rows.index).loc[common]
+                        for a, rows in ((source, source_rows), (target, target_rows))]
             if not contexts[0].equals(contexts[1]):
                 raise ValueError("The same rating ID refers to different occasions across samples")
         if not source_rows.loc[common].equals(target_rows.loc[common]):

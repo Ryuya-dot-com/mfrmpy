@@ -3,7 +3,7 @@
 Use fit() or load_project() to obtain an Analysis. Inspect or export results
 through its methods. Retained raw values do not override reporting limits.
 """
-__version__ = "0.4.0rc3"
+__version__ = "0.4.1.dev17"
 
 from importlib.resources import files as _files
 from pathlib import Path as _Path
@@ -34,6 +34,12 @@ __all__ = [
 
 def fit(data, *, outputs=(), **settings) -> Analysis:
     """Fit an MFRM, an observed-score G/D study or a calibrated rater drift model.
+
+    For an ordinary rating scale, give person, facets (or design), score,
+    rating_min and rating_max. The defaults are model="RSM", method="JMLE",
+    maxit=400 and reltol=1e-6. Use functools.partial(fit, **options) to
+    reuse your choices locally. Override a keyword on any single call.
+    Inspect the retained settings with result.summary().
 
     By default MFRM fits stop before observation diagnostics. Specify
     outputs="standard" for measures, agreement and scorefile, or request

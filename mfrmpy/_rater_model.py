@@ -84,11 +84,22 @@ class _RaterAllocation:
         self._unit_columns = unit_columns
         self._source_columns = sorted(set(e["profiles"].columns) | set(e["index"]))
 
-    def _row_space(self, positions=None):
+    def _location_matrix(self, positions=None):
+        """Use the same Q loading at every step for structural rank only."""
         matrix = self._matrix
+        steps = len(self.scores) - 1
         if positions is not None:
-            steps = len(self.scores) - 1
             matrix = matrix[(positions[:, None] * steps + np.arange(steps)).ravel()]
+        if steps == 1:
+            return matrix
+        # The first increment is Q exactly. Later differences of k*Q can
+        # drift by roundoff. Preserve the likelihood matrix and trace ID.
+        width = matrix.shape[1] - len(self.raters) - len(self.free_parameters)
+        first = np.repeat(np.arange(0, matrix.shape[0], steps), steps)
+        return sparse.hstack([matrix[first, :width], matrix[:, width:]], format="csr")
+
+    def _row_space(self, positions=None):
+        matrix = self._location_matrix(positions)
         scale = np.asarray(abs(matrix).max(axis=0).toarray()).ravel()
         scale[scale == 0] = 1
         matrix = matrix.copy()

@@ -35,7 +35,7 @@ statistic can support inference. Read the explanation for the selected output.
 
 JMLE jointly estimates person and facet parameters. A shared work may connect
 two panels even when their scores permit an ever-increasing severity gap.
-For unpenalized additive RSM and PCM fits, version 0.4.0 checks whether a
+For unpenalized RSM and PCM fits, the package checks whether a
 direction consistent with the anchors and centering constraints improves
 at least one observed category against an alternative without worsening any
 such comparison. The check uses positive-weight rows. Unrestricted persons
@@ -49,12 +49,21 @@ include all facet and step terms for rating *i*. If every rating equals
 the maximum, the person's likelihood tends to 1 as θ tends to +∞. For
 minimum scores the corresponding limit is −∞. In both cases the profiled
 log likelihood is zero for every finite choice of offsets. Such ratings
-cannot identify a relative panel location. A fixed benchmark or a person
-whose ability is coupled to others by a constraint cannot be removed by
-this argument. MML integrates over a population distribution and has a
-different likelihood.
+cannot identify a relative panel location. Fixed abilities and abilities subject to
+group means remain in the check. MML integrates over a population
+distribution and has a different likelihood.
 
-For the calibration check, keep every original level and constraint. In
+For unpenalized JMLE, suppose the ability sum is zero and another facet
+has a free origin. Write its signed contribution as `s b`, with `s = ±1`.
+Replacing `b` by `b − mean(b)` and `θ` by `θ + s mean(b)` preserves every
+predictor and every within-facet difference. This gives independent
+person intercepts for the rank check and requested additive contrasts.
+A fixed value or group mean on either block prevents this change of
+origin. The joint separation check keeps the fitted coordinates because
+individual coefficients in those coordinates can diverge.
+
+For the calibration check, keep every original level and the equivalent
+constraints. In
 the additive case let *X* contain the signed location rows remaining after
 the above exclusions, *C* the homogeneous constraint rows, *p* the original
 number of location columns and *e* the number of independently free persons
@@ -81,7 +90,12 @@ no additional calibration observations.
 
 When separation is detected, the general tables withhold free locations and
 intervals for the calibration as a whole. The technical record keeps the
-optimizer's terminal values. This check excludes penalized or interaction models.
+optimizer's terminal values. For unpenalized RSM and PCM fits, the check
+includes every fitted two-way interaction. Each observation uses its signed
+cell effect. Row sums and column sums of each interaction direction must
+be zero. A strictly improving direction or a failed check also withholds
+the interaction estimates. Reopening earlier projects with these interactions
+rechecks their retained ratings. Penalized models remain outside this check.
 
 For a requested JMLE contrast, a flat likelihood direction that changes the
 target means it is unidentified. Otherwise, the check maximizes both signs
@@ -123,6 +137,14 @@ equivalence conclusions. Selected structural intervals have the separate,
 limited scope below. An available selected interval does not remove the
 restrictions on other outputs.
 
+In ordinary estimated-SD MML, the joint information calculation assumes
+an interior estimate of log SD. A constrained optimizer can terminate
+successfully at 0.05 or 10 even when a finer quadrature rule gives the
+same result. At either limit mfrmpy withholds screening uncertainty,
+including requested contrasts and reliability. These numerical bounds and
+this reporting rule are implementation choices. They do not apply to a
+prespecified fixed SD.
+
 General MML SEs and reliability summaries additionally require retained
 analytic information, stationarity, doubled-order quadrature and posterior
 score-stability evidence. Failed or missing evidence withholds SEs and
@@ -137,6 +159,10 @@ Existing archives lacking the review retain point estimates
 where structurally reportable and explain the uncertainty hold. General
 anchored-model covariance is currently outside this review's supported scope.
 Anchor-sensitivity intervals use their own estimated-mean calculation.
+For [shared calibration](python_library.md#use-a-calibration-project-with-shared-works),
+the two stages contribute to a single variance per work. The signed
+cross term can raise or lower the SE. The event reuse count describes
+the data and does not determine which work contributions are paired.
 
 The MML information calculation groups identical facet patterns, stores
 observed counts sparsely and processes quadrature nodes in blocks. Within-
@@ -218,8 +244,17 @@ For supported unit-weight RSM/PCM MML analyses, the request can also
 include individual levels of a non-person facet. For estimated population
 SD, the calculation inverts the joint observed information including
 log SD before selecting the structural covariance. Failed or missing
-numerical evidence withholds the requested intervals. Named MML contrasts
-also require the general numerical review, including the posterior checks.
+numerical evidence withholds the requested intervals. With estimated
+population SD, named contrasts require the general numerical review,
+including the posterior checks. With fixed population SD, a named contrast
+uses a separate, target-specific structural review. Its interval can pass
+even when posterior SDs are withheld. The reverse is also possible.
+
+For eligible explicit MML comparisons, the assignment check projects each
+contrast onto the row space of the observed location design with a free
+intercept for every work. A comparison outside that space depends on the
+population assumption. A shared-work path alone cannot resolve confounding
+with a task. This check leaves the fitted parameters and intervals unchanged.
 
 The calculation checks termination, identification, parameter boundaries,
 observed information and sensitivity to quadrature settings. These checks
@@ -240,7 +275,10 @@ saving and rechecking these intervals. In Desktop, register the requests in
 ## Bias diagnostics and joint interactions
 
 Conditional bias diagnostics describe cells with the original calibration
-held fixed. Sparse cells, extreme scores and disconnected rating designs can
+held fixed. [Cell shifts and their uncertainty](python_library.md#check-a-rater-on-a-particular-task)
+require a supported calibration, including optimizer termination and,
+for MML, a successful saved numerical review. Reopening a project checks
+the retained evidence. Sparse cells, extreme scores and disconnected rating designs can
 limit what can be estimated or compared. Displayed diagnostic values do not
 establish statistical significance, absence of bias or assessment fairness.
 

@@ -3811,10 +3811,14 @@ def mfrm_direct_mml(start, idx, config, sizes, quad, maxit=400, reltol=1e-6):
 
 def mfrm_hybrid_mml(start, idx, config, sizes, quad, maxit=400, reltol=1e-6):
     """Hybrid MML: short EM warm start followed by direct MML optimization."""
-    warm_maxit = max(2, min(10, int(maxit // 4))) if maxit >= 4 else max(1, int(maxit))
-    direct_maxit = max(1, int(maxit) - warm_maxit)
-    warm = mfrm_em_mml(start, idx, config, sizes, quad, maxit=warm_maxit, reltol=reltol)
-    if config.get("estimate_population_sd"):
+    # Share the outer iteration budget and reserve one step for Direct.
+    warm_maxit = min(maxit - 1, max(2, min(10, maxit // 4)))
+    direct_maxit = maxit - warm_maxit
+    warm = (mfrm_em_mml(start, idx, config, sizes, quad, maxit=warm_maxit, reltol=reltol)
+            if warm_maxit else None)
+    if warm is None:
+        opt = mfrm_direct_mml(start, idx, config, sizes, quad, maxit=direct_maxit, reltol=reltol)
+    elif config.get("estimate_population_sd"):
         # The EM warm start already updates sigma through its variance
         # M-step; the direct polish then optimises log(sigma) jointly with
         # the structural coordinates from that warm scale.
@@ -6513,8 +6517,6 @@ def mfrm_estimate(
     # no longer applies.
     config["estimate_population_sd"] = bool(estimate_population_sd) if method == "MML" else False
     config["population_sd_bounds"] = (0.05, 10.0)
-    if config["estimate_population_sd"] and mml_engine_resolved != "joint":
-        maxit = max(int(maxit), 300)
     config["mml_engine"] = mml_engine_resolved if method == "MML" else None
     exact_optimizer = "SLSQP" if model == "GPCM" else "L-BFGS-B"
     if method == "JMLE":

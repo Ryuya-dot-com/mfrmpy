@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from enum import Enum
+from itertools import islice
 from typing import Iterable
 
 import numpy as np
@@ -30,6 +31,7 @@ UNOBSERVED_BOUNDARY_CATEGORY_HOLD_REASON = "stat.category.unobserved_boundary_ca
 UNOBSERVED_OWNER_ENDPOINT_HOLD_REASON = "stat.category.unobserved_owner_endpoint"
 MML_FACET_BOUNDARY_HOLD_REASON = "stat.mml.extreme_free_facet_location"
 MML_DISCONNECTED_HOLD_REASON = "stat.mml.population_assumption_linked"
+MML_SD_BOUND_HOLD_REASON = "stat.mml.estimated_sd_at_bound"
 
 
 def _empty_boundary_audit() -> dict[str, object]:
@@ -109,7 +111,7 @@ def _unlinked_anchor_levels(data, config):
 
 
 def audit_boundary_and_support(result, *, missing_scores=None) -> dict[str, object]:
-    """Audit retained ratings and optionally collect absent scores for display."""
+    """Audit retained ratings and collect the first three gaps and their total for display."""
     if not isinstance(result, dict) or not isinstance(result.get("params"), dict):
         return _empty_boundary_audit()
     prep = result.get("prep") if isinstance(result.get("prep"), dict) else {}
@@ -130,7 +132,7 @@ def audit_boundary_and_support(result, *, missing_scores=None) -> dict[str, obje
     if not (
         np.isfinite(bounds).all()
         and np.equal(bounds, np.floor(bounds)).all()
-        and 0 < bounds[1] - bounds[0] < 1000
+        and bounds[0] < bounds[1]
     ):
         return _empty_boundary_audit()
     rmin, rmax = int(bounds[0]), int(bounds[1])
@@ -156,31 +158,34 @@ def audit_boundary_and_support(result, *, missing_scores=None) -> dict[str, obje
     method = str(config.get("method", "JMLE")).upper()
     step_facet = str(config.get("step_facet") or "") if model in {"PCM", "GPCM"} else ""
 
-    global_vc = scores.value_counts()
-    unsupported_internal = any(int(global_vc.get(c, 0)) == 0 for c in range(rmin + 1, rmax))
-    unobserved_global_boundary = any(int(global_vc.get(c, 0)) == 0 for c in (rmin, rmax))
+    per_owner = bool(step_facet) and step_facet in df.columns
+
+    def gaps(values, owner=None):
+        # Work in proportion to the observed categories, even for a wide rubric.
+        seen = {int(k) for k in values.unique() if rmin <= k <= rmax}
+        missing = rmax - rmin + 1 - len(seen)
+        endpoints = int(rmin not in seen) + int(rmax not in seen)
+        if missing and missing_scores is not None and (owner is not None or not per_owner):
+            absent = (k for k in range(rmin, rmax + 1) if k not in seen)
+            missing_scores[owner] = (list(islice(absent, 3)), missing)
+        return missing > endpoints, bool(endpoints), len(seen)
+
+    unsupported_internal, unobserved_global_boundary, _ = gaps(scores)
     unobserved_owner_endpoints: set[tuple[str, str]] = set()
     unbounded_step_owners: set[tuple[str, str]] = set()
 
-    if model in {"PCM", "GPCM"} and step_facet and step_facet in df.columns:
+    if per_owner:
         unsupported_internal = False
         step_levels = [str(x) for x in (levels_cfg.get(step_facet) or df[step_facet].astype(str).unique())]
         sf_col = df[step_facet].astype(str)
         for lv in step_levels:
-            vc = scores.loc[sf_col.eq(lv)].value_counts()
-            n_dist = int((vc > 0).sum())
-            has_internal_gap = any(int(vc.get(c, 0)) == 0 for c in range(rmin + 1, rmax))
-            has_endpoint_gap = any(int(vc.get(c, 0)) == 0 for c in (rmin, rmax))
-            if missing_scores is not None and (has_internal_gap or has_endpoint_gap):
-                missing_scores[(step_facet, lv)] = [k for k in range(rmin, rmax+1) if not vc.get(k, 0)]
+            has_internal_gap, has_endpoint_gap, n_dist = gaps(scores.loc[sf_col.eq(lv)], (step_facet, lv))
             if n_dist < 2 or has_internal_gap:
                 unsupported_internal = True
                 unbounded_step_owners.add((step_facet, lv))
             elif has_endpoint_gap:
                 unobserved_owner_endpoints.add((step_facet, lv))
                 unbounded_step_owners.add((step_facet, lv))
-    elif missing_scores is not None and (unsupported_internal or unobserved_global_boundary):
-        missing_scores[None] = [k for k in range(rmin, rmax+1) if not global_vc.get(k, 0)]
 
     facet_specs = config.get("facet_specs") if isinstance(config.get("facet_specs"), dict) else {}
     theta_spec = config.get("theta_spec") if isinstance(config.get("theta_spec"), dict) else {}
@@ -306,10 +311,11 @@ def audit_boundary_and_support(result, *, missing_scores=None) -> dict[str, obje
 def boundary_and_support_hold_reason(result, *, for_screening_block: bool = False) -> str:
     """Return a data-support, endpoint-boundary, or cohort-connectivity hold code when active."""
     b = audit_boundary_and_support(result)
-    if not b["active"]:
-        return ""
     config = result.get("config") if isinstance(result, dict) and isinstance(result.get("config"), dict) else {}
     method = str(config.get("method", "JMLE")).upper()
+    if not b["active"]:
+        # A missing category audit cannot override a known separation.
+        return (config.get("jmle_separation_reason") or "") if method == "JMLE" else ""
     if b["unsupported_internal"]:
         return CATEGORY_UNSUPPORTED_HOLD_REASON
     if b["unbounded_facet_levels"]:
@@ -321,10 +327,7 @@ def boundary_and_support_hold_reason(result, *, for_screening_block: bool = Fals
     if b["unobserved_global_boundary"]:
         return UNOBSERVED_BOUNDARY_CATEGORY_HOLD_REASON
     if method == "JMLE":
-        if "jmle_separation_reason" in config:
-            return config["jmle_separation_reason"]
-        # Earlier archives have the scores and constraints but no separation check.
-        return jmle_boundary.separation_reason(result["prep"], config)
+        return jmle_boundary.retained_separation_reason(result)
     if method == "MML":
         if int(b["hypergraph_components"]) > 1 and (not for_screening_block or b.get("disconnected_levels") is None):
             return MML_DISCONNECTED_HOLD_REASON
@@ -415,6 +418,17 @@ def _is_joint_free_sd(config) -> bool:
     """
     return bool(isinstance(config, dict) and config.get("estimate_population_sd", False)
                 and config.get("mml_engine") == "joint")
+
+
+def estimated_sd_at_bound(config) -> bool:
+    """Ordinary MML needs an interior SD for joint inverse information."""
+    if (not config or config.get("method") != "MML" or not config.get("estimate_population_sd")
+            or _is_joint_free_sd(config) or config.get("estimated_population_sd") is None):
+        return False
+    sigma = config["estimated_population_sd"]
+    lo, hi = config.get("population_sd_bounds", (.05, 10.))
+    # Direct optimization returns exp(log(bound)), which can differ by an ulp.
+    return sigma <= np.nextafter(lo, np.inf) or sigma >= np.nextafter(hi, -np.inf)
 
 
 def mml_inference_hold_reason(config) -> str:
@@ -545,6 +559,8 @@ def calibration_screening_block_reason(result) -> str:
         return jmle_boundary.CALIBRATION_UNVERIFIED
     if b_reason := boundary_and_support_hold_reason(result, for_screening_block=True):
         return b_reason
+    if estimated_sd_at_bound(config):
+        return MML_SD_BOUND_HOLD_REASON
     return "" if optimizer_termination_established(result) else OPTIMIZER_TERMINATION_HOLD_REASON
 
 
@@ -557,6 +573,9 @@ def _screening_block_message(result, reason) -> str:
         return ""
     if reason == OPTIMIZER_TERMINATION_HOLD_REASON:
         return "Successful optimizer termination has not been established; review the numerical diagnostics."
+    if reason == MML_SD_BOUND_HOLD_REASON:
+        return ("Estimated population SD reached an optimization bound. "
+                "Review the population assumption before interpreting uncertainty.")
     if reason == FREE_SD_MML_INFERENCE_HOLD_REASON:
         return "Free-population-SD MML numerical accuracy and sampling uncertainty remain unqualified."
     if reason in {JMLE_RANK_DEFICIENT_HOLD_REASON, jmle_boundary.CALIBRATION_UNVERIFIED}:
@@ -603,6 +622,8 @@ def run_qualification_state(result) -> dict[str, object]:
         state = "calibration_rank_unverified"
     elif block_reason == FREE_SD_MML_INFERENCE_HOLD_REASON:
         state = "free_sd_unqualified"
+    elif block_reason == MML_SD_BOUND_HOLD_REASON:
+        state = "estimated_sd_at_bound"
     elif block_reason in {
         CATEGORY_UNSUPPORTED_HOLD_REASON,
         UNOBSERVED_BOUNDARY_CATEGORY_HOLD_REASON,

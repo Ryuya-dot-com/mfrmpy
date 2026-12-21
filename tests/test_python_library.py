@@ -401,11 +401,11 @@ def test_model_routes_tables_and_zero_refit_roundtrip(fitted, tmp_path, monkeypa
     assert {"Step Thresholds", "Separation and Reliability by Facet"}.issubset({title for title, _, _ in after})
 
 
-@pytest.mark.parametrize("missing_cell", [False, True])
+@pytest.mark.parametrize("missing_cell", [None, "T0", "T1"])
 def test_joint_interaction_and_its_qualified_table(tmp_path, monkeypatch, missing_cell):
     data = ratings()
     if missing_cell:
-        data = data.loc[~(data.Rater.eq("R2") & data.Task.eq("T0"))].reset_index(drop=True)
+        data = data.loc[~(data.Rater.eq("R2") & data.Task.eq(missing_cell))].reset_index(drop=True)
     analysis = mfrmpy.fit(data, outputs="standard", **settings(method="MML"),
         joint_settings=dict(facet_a="Rater", facet_b="Task", difference=(("R2", "T0"), ("R0", "T0"))))
     assert analysis["joint_analysis"]["status"] == "computed"
@@ -416,9 +416,10 @@ def test_joint_interaction_and_its_qualified_table(tmp_path, monkeypatch, missin
     title, frame, note = next(entry for entry in entries if entry[0].startswith("Joint interaction:"))
     assert not frame.empty and note
     assert "CIEligible" in frame
-    assert frame.loc[frame.Target.eq('["R2", "T0"]'), "Ratings"].item() == (0 if missing_cell else 30)
+    assert frame.loc[frame.Target.eq('["R2", "T0"]'), "Ratings"].item() == (0 if missing_cell == "T0" else 30)
     assert frame.loc[frame.Kind.eq("difference"), "Ratings"].isna().all()
     assert "zero-count cell" in note
+    assert ("The requested difference includes a cell with no ratings" in note) == (missing_cell == "T0")
 
     # An old source can still pass the archive content check. It cannot
     # qualify the joint model's estimates under the current implementation.
@@ -432,10 +433,14 @@ def test_joint_interaction_and_its_qualified_table(tmp_path, monkeypatch, missin
 
 
 @pytest.mark.figures
-def test_joint_panels_exclude_contrast_and_reuse_cell_intervals(tmp_path, monkeypatch):
+@pytest.mark.parametrize("missing", [False, True])
+def test_joint_panels_exclude_contrast_and_reuse_cell_intervals(tmp_path, monkeypatch, missing):
     pytest.importorskip("matplotlib")
-    fit = mfrmpy.fit(ratings(), outputs="standard", **settings(method="MML"),
-        joint_settings=dict(facet_a="Rater", facet_b="Task", difference=(("R2", "T0"), ("R0", "T0"))))
+    data = ratings()
+    if missing:
+        data = data.loc[~(data.Rater.eq("R2") & data.Task.eq("T0"))]
+    fit = mfrmpy.fit(data, outputs="standard", **settings(method="MML"),
+        joint_settings=dict(facet_a="Rater", facet_b="Task", level=.9999, difference=(("R2", "T0"), ("R0", "T0"))))
     fit.save(tmp_path / "joint.mfrm")
     forbid_refit(monkeypatch)
     restored = mfrmpy.load_project(tmp_path / "joint.mfrm")
@@ -453,6 +458,14 @@ def test_joint_panels_exclude_contrast_and_reuse_cell_intervals(tmp_path, monkey
     assert len(bars) == len(shapes) == len(rows)
     np.testing.assert_allclose(bars, rows[["Lower", "Upper"]])
     assert all("−" not in t.get_text() for ax in fig.axes for t in ax.get_yticklabels())
+    assert "99.99%" in fig._mfrm_caption["notes"][0]
+    for plot in (fig, restored.plot("joint", presentation="explained")):
+        assert ("no ratings" in plot._mfrm_caption["notes"][0]) == missing
+        for ax in plot.axes:
+            for tick, bar in zip(ax.get_yticklabels(), ax.containers, strict=True):
+                gap = missing and ax.get_title() == "Task · T0" and tick.get_text().startswith("R2")
+                assert ("(no ratings)" in tick.get_text()) == gap
+                assert bar.lines[0].get_marker() == ("s" if gap else "o")
     with pytest.raises(ValueError):
         restored.plot("joint", view="difference")
 
@@ -2921,6 +2934,30 @@ def test_rater_profile_respects_positive_direction_and_facet_role():
     assert "leniency" in fig._mfrm_caption["title"]
     assert "raise" in fig.axes[0].get_xlabel()
     assert "Rater" not in an.plot("rater_severity", facet="Task")._mfrm_caption["title"]
+
+
+@pytest.mark.figures
+def test_profile_preserves_long_labels_and_identifies_constraints(tmp_path, monkeypatch):
+    pytest.importorskip("matplotlib")
+    prefix = "CommonPrefixInLongReviewerNames_$x$"
+    data = ratings()
+    data.Rater = prefix + data.Rater
+    a = mfrmpy.fit(data, outputs="standard", **settings(method="MML"), mml_engine="Direct",
+                   anchors=[dict(Facet="Rater", Level=prefix+"R0", Anchor=-.6)])
+    a.save(tmp_path / "profile.mfrm")
+    forbid_refit(monkeypatch)
+    restored = mfrmpy.load_project(tmp_path / "profile.mfrm")
+    for kind in ("rater_severity", "facet"):
+        fig = restored.plot(kind, facet="Rater")
+        ax = fig.axes[0]
+        _, rows = fig._mfrm_hover_points[0]
+        ticks = ax.get_yticklabels()
+        assert len(ticks) == len(rows) == 3
+        for tick, row in zip(ticks, rows.itertuples(), strict=True):
+            assert tick.get_text().replace("\n", "").startswith(row.Level)
+            assert not tick.get_parse_math()
+            assert ("(fixed)" in tick.get_text()) == row.Fixed
+            assert ("(point only)" in tick.get_text()) == (row.CIUse == "withheld")
 
 
 @pytest.mark.figures

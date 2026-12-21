@@ -105,9 +105,8 @@ def entries(analysis):
     return items
 
 
-def _information(result, data, loss, expansion, rank):
+def _information(cfg, params, data, loss, expansion, rank):
     """Return an inverse square root restricted to the identified directions."""
-    cfg, params = result["config"], result["params"]
     theta = cfg["theta_spec"]
     n = theta["n_params"] if not theta["centered"] and not any(theta["groups"]) else 0
     if (expansion.shape[1] - n)**2 > design_rank.MAX_DENSE_CELLS:
@@ -161,9 +160,10 @@ def _information(result, data, loss, expansion, rank):
 
 
 def _jmle_rows(result, request):
-    cfg, prep = result["config"], result["prep"]
+    prep = result["prep"]
+    cfg_fitted = result["config"]
+    data, cfg = boundary.relative_calibration(prep, cfg_fitted)
     facet, level = request["facet"], request["level"]
-    data = boundary.calibration_rows(prep, cfg)
     loss, equal = boundary.category_directions(data, prep, cfg)
     specs = [cfg["theta_spec"], *(cfg["facet_specs"][f] for f in cfg["facet_names"])]
     blocks = [design_rank.constraint_expansion(s, engine._constraint_free_labels_for_identifiability(s))
@@ -174,7 +174,10 @@ def _jmle_rows(result, request):
     start = sum(b.shape[0] for b in blocks[:1 + cfg["facet_names"].index(facet)])
     labels = cfg["facet_levels"][facet]
     locations = result["params"]["facets"][facet]
-    previous = cfg.get("jmle_separation_reason")
+    shifted = cfg.get("noncenter_facet") != cfg_fitted.get("noncenter_facet")
+    if shifted and facet == cfg_fitted["noncenter_facet"]:
+        locations = locations - np.mean(locations)
+    previous = cfg_fitted.get("jmle_separation_reason")
     inverse = None
     if not space.available:
         status = "audit_size_limit"
@@ -182,7 +185,9 @@ def _jmle_rows(result, request):
         status = "boundary_check_unavailable"
     else:
         gain = boundary.maximum_gain(loss, equal, -np.asarray(loss.sum(axis=0)).ravel())
-        if gain is None or (previous == boundary.SEPARATION and gain <= 1e-8):
+        # A joint separation can disappear when the relative check has
+        # profiled out independent endpoint-only persons.
+        if gain is None or (not shifted and previous == boundary.SEPARATION and gain <= 1e-8):
             status = "boundary_check_unavailable"
         elif gain > 1e-8:
             status = "contrast_invariant_covariance_unverified"
@@ -191,7 +196,8 @@ def _jmle_rows(result, request):
         elif not output_qualification.optimizer_termination_established(result):
             status = "optimizer_unverified"
         else:
-            inverse, status = _information(result, data, loss, expansion, space.rank - equal.shape[0])
+            inverse, status = _information(
+                cfg, result["params"], data, loss, expansion, space.rank - equal.shape[0])
 
     rows = []
     contrasts = request.get("contrasts")
@@ -295,6 +301,47 @@ def _mml_rows(result, request, *, directions=None, hold_reason=""):
     return rows
 
 
+ASSIGNMENT_WARNINGS = {
+    "population_dependent": ("This comparison requires a common population across assignments. "
+                             "It is not identified with separate work locations."),
+    "unverified": "Support for this comparison with separate work locations is unverified.",
+}
+
+
+def assignment_support(result, request, table):
+    """Test each explicit MML comparison with a free location for every work.
+
+    A connected rater graph alone cannot rule out confounding with other
+    facets. Level estimates use a model origin and are not comparisons.
+    """
+    cfg, prep = result["config"], result["prep"]
+    pair, named = request.get("difference"), request.get("contrasts")
+    if cfg["method"] != "MML" or not (pair or named) or "Target" not in table:
+        return ""
+    targets = table.tail(1) if pair else table
+    targets = targets.loc[targets.CIEligible]
+    if targets.empty:
+        return ""
+    facet, levels = request["facet"], prep["levels"]
+    facets = ["Person", *cfg["facet_names"]]
+    data = prep["data"][facets].drop_duplicates()
+    matrix = design_rank.incidence_design(data, facets, levels, {"Person": 1, **cfg["facet_signs"]})
+    space = design_rank.RowSpace(matrix, len(levels["Person"]))
+    start = sum(len(levels[f]) for f in facets[:facets.index(facet)])
+    table["AssignmentSupport"] = ""
+    for index, name in targets.Target.items():
+        terms = {pair[0]: 1., pair[1]: -1.} if pair else named[name]
+        weights = np.array([terms.get(label, 0.) for label in levels[facet]])
+        direction = np.zeros(matrix.shape[1])
+        direction[start:start+len(weights)] = weights / np.max(np.abs(weights))
+        supported = space.contains(direction)
+        table.at[index, "AssignmentSupport"] = {
+            True: "observed", False: "population_dependent", None: "unverified"
+        }[supported]
+    return "".join(" " + text for status, text in ASSIGNMENT_WARNINGS.items()
+                   if table.AssignmentSupport.eq(status).any())
+
+
 def table(analysis, request, *, structural=None, hold_reason=""):
     project.require_reportable_input(analysis)
     result = analysis["result"]
@@ -323,4 +370,6 @@ def table(analysis, request, *, structural=None, hold_reason=""):
     frame["Use"] = frame.Status.map({"provided": "Approximate", "fixed_by_design": "Fixed"}).fillna("Withheld")
     frame["Interval"] = [f"[{r.Lower:.3f}, {r.Upper:.3f}]" if r.CIEligible else "" for r in frame.itertuples()]
     caution = " With few ratings per person JMLE can exaggerate differences and intervals can miss the target frequently." if cfg["method"] == "JMLE" else ""
+    if structural is not None:
+        caution += " This target-specific check does not qualify individual posterior standard deviations."
     return frame, f"{scale} in logits. {basis}. {NOTE}{caution}"

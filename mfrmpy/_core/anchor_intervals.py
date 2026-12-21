@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 
 from . import engine, mml_joint, output_qualification, shared_calibration, structural_intervals
+from ._selection import rating_frame
 
 
 def calibration_settings(spec, fixed, means, rater, receiving):
@@ -56,7 +57,7 @@ def fit_with_anchor_origin(data, settings, audit):
         # an engine option.
         "mml_engine_defaulted", "quad_points_defaulted",
     }}
-    return engine.mfrm_estimate(data, **(options | dict(
+    return engine.mfrm_estimate(rating_frame(data, settings["score_col"]), **(options | dict(
         noncenter_facet=audit["rater"], population_formula="~ 1", mml_engine="direct",
         anchor_df=pd.DataFrame(audit["anchors"]), anchor_policy="silent",
     )))

@@ -352,7 +352,6 @@ class TestConditionalBias:
             fig.clear()
 
     def test_latest_pair_only(self, tmp_path, monkeypatch):
-        from mfrmpy._core.desktop_outputs import request_settings
         base = self.fit()
         original = base.tables("bias")[0][1]
         monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("unexpected refit"))
@@ -366,10 +365,20 @@ class TestConditionalBias:
             a.diagnose(outputs=[], bias_requests=[self.pair, reverse])
         b = restore(a.diagnose(outputs=[], bias_requests=[reverse]), tmp_path)
         assert [t for t, _, _ in b.tables("bias")] == ["Bias: Task × Criterion", "Bias: Task × Rater"]
-        requests = request_settings(b)["bias_requests"]
-        assert len(requests) == 2 and requests[-1]["facet_a"] == "Task"
+        requests = [entry["settings"] for entry in b["bias_analyses"]]
+        assert [(r["facet_a"], r["facet_b"]) for r in requests] == [("Task", "Criterion"), ("Task", "Rater")]
         pd.testing.assert_frame_equal(original, base.tables("bias")[0][1])
         assert len(a.tables("bias")) == 2
+
+    @pytest.mark.figures
+    def test_latest_pair_in_report_settings(self, tmp_path):
+        from mfrmpy._core.desktop_outputs import request_settings
+
+        updated = self.fit().diagnose(outputs=[], bias_requests=[
+            dict(facet_a="Task", facet_b="Criterion"), dict(facet_a="Task", facet_b="Rater")])
+        saved = restore(updated, tmp_path)
+        requests = request_settings(saved)["bias_requests"]
+        assert [(r["facet_a"], r["facet_b"]) for r in requests] == [("Task", "Criterion"), ("Task", "Rater")]
 
     @pytest.mark.figures
     @pytest.mark.parametrize("method", ["JMLE", "MML"])

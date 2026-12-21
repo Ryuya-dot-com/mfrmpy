@@ -201,7 +201,7 @@ def test_qualified_group_contrast_fits_one_table(tmp_path, monkeypatch):
     note = doc.paragraphs[-1].text
     assert "15 works in A and 15 works in B" in note and "-0.500" in note
     assert "two-sided Wald test" in note and "Coverage" in note
-    tex = result.export(tmp_path / "group.tex", format="tex", **opts).read_text()
+    tex = result.export(tmp_path / "group.tex", format="tex", **opts).read_text(encoding="utf-8")
     assert tex.count(r"\begin{longtable}") == 1 and r"90\% CI" in tex
     assert r"Wald \textit{p}" in tex and cells[3] in tex and cells[4] in tex
     pd.testing.assert_frame_equal(result.tables(kind)[0][1], original)
@@ -232,7 +232,7 @@ def test_exploratory_tables_preserve_eligibility_and_p_precision(tmp_path, monke
     assert [row.cells[7].text for row in second.rows[1:4]] == ["< .001", ".001", "—"]
     assert second.cell(3, 6).text == "—"
     assert "without adjustment" in doc.paragraphs[-1].text and "exploratory" in doc.paragraphs[-1].text
-    tex = fit.export(tmp_path / "bias.tex", format="tex", **opts).read_text()
+    tex = fit.export(tmp_path / "bias.tex", format="tex", **opts).read_text(encoding="utf-8")
     assert r"\textless{} .001" in tex and r"\textit{p}" in tex
     assert tex.count(r"\textbf{Table 1}") == 1 and "Panel A" in tex and "Panel B" in tex
     pd.testing.assert_frame_equal(fit.tables("bias")[0][1], original)
@@ -421,7 +421,8 @@ def test_failed_calibration_has_no_shift_or_probability_panel(tmp_path):
     fit = mf.fit(mf.load_example(), person="Person", score="Score", rating_min=0, rating_max=5,
                  facets=["Rater", "Task", "Criterion"], bias_requests=[dict(facet_a="Rater", facet_b="Task")],
                  maxit=1, reltol=1e-12)
-    tex = fit.export(tmp_path / "held.tex", format="tex", kind="bias", presentation="explained").read_text()
+    path = fit.export(tmp_path / "held.tex", format="tex", kind="bias", presentation="explained")
+    tex = path.read_text(encoding="utf-8")
     assert tex.count(r"\begin{longtable}") == 1 and "Conditional shifts withheld" in tex
     assert "optimizer termination" in tex and "—" in tex and "408.000" in tex
     assert "LR " not in tex and "screening_only" not in tex

@@ -1151,6 +1151,80 @@ Check how those works were assigned before interpreting the interval.
 `unverified` means the calculation exceeded the rank audit limit.
 These labels do not assess model fit or interval coverage.
 
+### Compare assignments and estimators
+
+A link can exist even when the first rater mostly scores beginners and the
+second mostly scores advanced writers. MML can then attribute a difference
+in ability to severity. For eligible MML comparisons, `DifferentPersons=True`
+flags unequal sets of scored IDs among levels with nonzero weights. The
+column is omitted if all eligible comparisons use the same people. The
+flag alone does not establish an imbalance. Check the original allocation,
+including task assignments and missing work, even when the sets coincide.
+
+Reuse the [quick start](../README.md#quick-start) variables. Here both
+raters scored the same 30 writers. The two fits use the same ratings.
+
+```python
+review = mf.check_rater_contrast(
+    data, **columns, rater=rater, difference=pair, compare_methods=True,
+)
+print(review["assignment"][0])
+comparison = review["sensitivity"]
+print(comparison["estimates"].to_string(index=False))
+print(comparison["mml_minus_jmle"], comparison["zero_inclusion_changed"])
+```
+
+For R1 minus R2 the estimates are about −0.614 logits (MML) and −0.633
+(JMLE). Both exploratory intervals exclude zero. The difference between
+estimates is about +0.020 logits. `zero_inclusion_changed` is `False`.
+
+To see an **indirect** link, keep two ratings per writer, task and
+criterion in the same example. R1 and R4 now score different writers.
+R2 links them by scoring writers from both sets.
+
+```python
+first = data["Person"].isin(data["Person"].unique()[:15])
+keep = (first & data["Rater"].isin(["R1", "R2"])) | (
+    ~first & data["Rater"].isin(["R2", "R4"])
+)
+linked = mf.check_rater_contrast(
+    data.loc[keep], **columns, rater="Rater", difference=("R4", "R1"),
+)
+print(linked["overlap"][0]["kind"])
+print(linked["assignment"][0])
+```
+
+The two raters have zero writers in common. R2 scores all 30 writers,
+so removing one writer cannot break the link. Removing every writer
+on either side would break it. The minimum is 15. The check does not
+fit a model unless you request a comparison of methods.
+
+- `shared_persons` counts IDs scored by both raters. `min_link_persons` is
+  the fewest IDs whose removal cuts **all** paths between them. It is zero
+  for disconnected raters. Two separate paths, each relying on a different
+  single writer, give two. Repeated ratings of a writer count once. Inspect
+  `overlap` for an example path and `status` for the full design check.
+  The count measures connectivity only. It supplies no threshold for precision
+  or for the influence of a population assumption. Group checks return one
+  assignment summary per requested group in order.
+- With a separate placement score collected before allocation, pass
+  `assignment_score="Placement"`. Each retained row must have a finite
+  value, constant within each person. `first_mean`, `second_mean` and
+  `mean_difference` give unweighted means and their first-minus-second
+  difference in **placement score units**. A missing side has no mean.
+  Do not use the outcome being analyzed. Similar means can hide different
+  distributions. The score never enters either fit.
+- Only `compare_methods=True` starts estimation. Supply both rubric endpoints
+  and an unanchored additive RSM pair with default coding. Unless the status
+  is `observed`, both comparisons are withheld without fitting. Otherwise
+  estimated-SD MML with adaptive quadrature and fixed-person JMLE each
+  request a 95% interval. Read `Status`, `Reason` and `CIUse` for each row.
+  The signed estimate gap in logits and the change in zero inclusion are
+  available only if both intervals are returned. Check for instability even
+  if both intervals include zero. The gap can also reflect sparse-person
+  bias in JMLE. Agreement cannot establish valid coverage, rule out assignment
+  bias or justify choosing whichever interval excludes zero.
+
 ### Which JMLE contrasts can be reported?
 
 `print(result)` shows the first three requested comparisons in order, with

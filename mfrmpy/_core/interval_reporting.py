@@ -186,9 +186,8 @@ def interval_overview(analysis, frames=None):
             counts[row.Use] += 1
             if row.Use == "Withheld":
                 reasons.add(row.Reason)
-            support = getattr(row, "AssignmentSupport", "")
-            if support in contrast_intervals.ASSIGNMENT_WARNINGS:
-                cautions.add(contrast_intervals.ASSIGNMENT_WARNINGS[support])
+            for warning in contrast_intervals.assignment_warnings(row):
+                cautions.add(contrast_intervals.ASSIGNMENT_WARNINGS[warning])
         for item in interval_precision.notices(analysis["result"], entry, requested):
             cautions.add(interval_precision.warning(item))
     description = ", ".join(f"{count} {labels[key]}" for key, count in counts.items() if count)
@@ -240,9 +239,7 @@ def contrast_summary(analysis, *, common_gap=""):
         notices = {item["target"]: item for item in interval_precision.notices(
             analysis["result"], entry, requested)}
         for row in requested.itertuples():
-            status = getattr(row, "AssignmentSupport", "")
-            if status in contrast_intervals.ASSIGNMENT_WARNINGS:
-                assignment_warnings.add(status)
+            assignment_warnings.update(contrast_intervals.assignment_warnings(row))
             count += 1
             if count > 3:
                 held += int(row.Use == "Withheld")

@@ -3,11 +3,14 @@ from collections import defaultdict, deque
 
 import numpy as np
 import pandas as pd
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import maximum_flow
 
 from mfrmpy._core.design_rank import RowSpace, incidence_design
 from mfrmpy._core._selection import numeric_id_issue, rating_frame, validate_rating_values, warn_ignored_weight
 
 from mfrmpy._core import basic_analysis, engine
+from mfrmpy._core.contrast_intervals import ASSIGNMENT_WARNINGS
 
 
 def _finite(value, label):
@@ -57,7 +60,86 @@ def _observed_assignments(data, person, facets, score, rating_min, rating_max, *
     rows = data.loc[keep, [person, *facets]].rename(columns={person: "Person"}).copy()
     if rows.empty and not allow_empty:
         raise ValueError("No observed ratings remain after input exclusions")
-    return rows, scores.to_numpy()
+    return rows, scores.to_numpy(), keep
+
+
+def _prior_scores(values, persons):
+    """One pre-assignment measurement per retained person, independent of row count."""
+    if values.dtype.kind in "Mmc" or values.map(lambda x: isinstance(x, (bool, np.bool_))).any():
+        raise ValueError("assignment_score requires real numbers")
+    numeric = pd.to_numeric(values, errors="coerce")
+    if numeric.dtype.kind == "c" or not np.isfinite(numeric.to_numpy(dtype=float, na_value=np.nan)).all():
+        raise ValueError("assignment_score requires finite values on all included ratings")
+    prior = pd.Series(numeric.to_numpy(dtype=float), index=persons.to_numpy())
+    if prior.groupby(level=0).nunique().gt(1).any():
+        raise ValueError("assignment_score must be constant within each person")
+    return prior[~prior.index.duplicated()]
+
+
+def _person_cut(edges, rater, pair):
+    """Unit capacity through each person, even when more than two raters scored them."""
+    raters, names = pd.factorize(edges[rater])
+    people, ids = pd.factorize(edges.Person)
+    incoming = len(names) + people
+    outgoing = incoming + len(ids)
+    nodes = len(names) + np.arange(len(ids))
+    start = np.r_[raters, outgoing, nodes]
+    end = np.r_[incoming, raters, nodes + len(ids)]
+    size = len(names) + 2 * len(ids)
+    graph = csr_matrix((np.ones(len(start), dtype=np.int32), (start, end)), shape=(size, size))
+    return int(maximum_flow(graph, *names.get_indexer(pair)).flow_value)
+
+
+def _assignment(rows, rater, pair, overlap, prior):
+    edges = rows[["Person", rater]].drop_duplicates()
+    first, second = (edges.loc[edges[rater].eq(label), "Person"] for label in pair)
+    shared = len(set(first).intersection(second))
+    cut = shared
+    if overlap["kind"] != "none" and shared < min(len(first), len(second)):
+        cut = _person_cut(edges, rater, pair)
+    result = dict(group_level=overlap["group_level"], first_persons=len(first), second_persons=len(second),
+                  shared_persons=shared, min_link_persons=cut,
+                  different_persons=not (len(first) == shared == len(second)))
+    if result["different_persons"]:
+        result["caution"] = ASSIGNMENT_WARNINGS["different_persons"]
+    if prior is not None:
+        a, b = (float(prior.loc[list(ids)].mean()) if len(ids) else None for ids in (first, second))
+        result.update(first_mean=a, second_mean=b,
+                      mean_difference=a-b if a is not None and b is not None else None)
+    return result
+
+
+def _sensitivity(data, settings, rater, pair, status):
+    from mfrmpy import fit
+
+    request = dict(facet=rater, difference=pair)
+    rows = []
+    for method, options in (("MML", dict(population_sd="estimate", quad_points="adaptive")), ("JMLE", {})):
+        row = dict(Method=method, Estimate=None, SE=None, Lower=None, Upper=None, IncludesZero=None,
+                   Status="withheld", Reason=status, CIUse="withheld", IntervalLevel=0.95,
+                   CIEligible=False, CoverageQualified=False, SupportsFormalInference=False,
+                   Converged=None)
+        if status == "observed":
+            try:
+                model = fit(data, **settings, method=method, **options, interval_requests=[request])
+            except (ValueError, ArithmeticError, np.linalg.LinAlgError) as exc:
+                row.update(Status="failed", Reason=str(exc))
+            else:
+                # Only the last row is the difference. A level may share its label.
+                target = model.tables("interval")[0][1].iloc[-1]
+                row["Converged"] = bool(model["result"]["convergence"].iloc[0].Converged)
+                for key in ("Estimate", "SE", "Lower", "Upper", "Status", "Reason", "CIUse"):
+                    if pd.notna(target.get(key)):
+                        row[key] = target[key]
+                row["CIEligible"] = bool(target.CIEligible)
+                if target.CIEligible:
+                    row["IncludesZero"] = bool(target.Lower <= 0 <= target.Upper)
+        rows.append(row)
+    mml, jmle = rows
+    both = all(row["IncludesZero"] is not None for row in rows)
+    return dict(estimates=pd.DataFrame(rows), difference=pair,
+                mml_minus_jmle=float(mml["Estimate"] - jmle["Estimate"]) if both else None,
+                zero_inclusion_changed=mml["IncludesZero"] != jmle["IncludesZero"] if both else None)
 
 
 def _overlap(rows, rater, pair, group_level):
@@ -235,8 +317,8 @@ def _compare_plan(observed, planned, levels, signs, rater, group, weights, perso
 def check_rater_contrast(data, *, person, facets, score, rater, difference,
                          group=None, group_difference=None, rating_min=None, rating_max=None, positive_facets=None,
                          noncenter_facet="Person", anchors=None, group_anchors=None, planned_assignments=None,
-                         shared_work_locations=False):
-    """Trace shared persons/works and check structural support without fitting.
+                         shared_work_locations=False, assignment_score=None, compare_methods=False):
+    """Trace shared persons/works and check structural support. By default no model is fitted.
 
     `difference=(a, b)` always means severity of a minus severity of b.
     With `group` and `group_difference=(g, h)`, compare that difference in
@@ -249,6 +331,12 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     declared roster with the scored cells, without adding any responses.
     Supply both rubric endpoints to report category use and check design
     support after excluding works whose scores are all at one endpoint.
+    The assignment summary counts distinct people and the smallest number
+    whose removal disconnects the raters. A connected path does not imply
+    comparable ability distributions. Optionally name an external, pre-rating
+    score column in assignment_score to compare means, first minus second.
+    With compare_methods=True, fit estimated-SD MML and JMLE on the same
+    ratings for an observed, unanchored additive RSM pair. Exploratory only.
     See the package guide for the meanings of the returned support states.
     """
     if not isinstance(data, pd.DataFrame) or (data.empty and planned_assignments is None):
@@ -262,8 +350,13 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     if not isinstance(shared_work_locations, (bool, np.bool_)):
         raise ValueError("shared_work_locations must be True or False")
     facets = list(facets)
-    ratings, scores = _observed_assignments(data, person, facets, score, rating_min, rating_max,
-                                           allow_empty=planned_assignments is not None)
+    if not isinstance(compare_methods, (bool, np.bool_)):
+        raise ValueError("compare_methods must be True or False")
+    if compare_methods and (group is not None or anchors is not None or group_anchors is not None
+                            or positive_facets is not None or noncenter_facet != "Person" or rating_min is None):
+        raise ValueError("compare_methods requires both rubric endpoints, an unanchored pair and default coding")
+    ratings, scores, keep = _observed_assignments(data, person, facets, score, rating_min, rating_max,
+                                                  allow_empty=planned_assignments is not None)
     included = len(ratings)
     planned = None if planned_assignments is None else _planned_rows(planned_assignments, person, facets)
     for col in ratings:
@@ -305,10 +398,18 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     means = basic_analysis.normalize_group_anchor_records(group_anchors, observed_levels=observed,
                                                           fixed_records=fixed, **roles)
     signs = {f: 1 if f == "Person" or f in positive else -1 for f in levels}
-    if groups:
-        overlap = [_overlap(rows.loc[rows[group].eq(g)], rater, pair, g) for g in groups]
-    else:
-        overlap = [_overlap(rows, rater, pair, None)]
+    prior = None
+    if assignment_score is not None:
+        if (not isinstance(assignment_score, str) or assignment_score not in data
+                or assignment_score in (person, score, *facets)):
+            raise ValueError("assignment_score must name a separate pre-assignment column")
+        prior = _prior_scores(data.loc[keep, assignment_score], ratings.Person)
+    overlap, assignment = [], []
+    for g in groups or (None,):
+        subset = rows if group is None else rows.loc[rows[group].eq(g)]
+        link = _overlap(subset, rater, pair, g)
+        overlap.append(link)
+        assignment.append(_assignment(subset, rater, pair, link, prior))
     # The joint interaction enters eta positively. Greater severity lowers eta.
     multiplier = -1 if groups else -signs[rater]
     weights = []
@@ -319,7 +420,7 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     result = dict(status="audit_size_limit", person=person, rater=rater, group=group,
                   shared_work_locations=bool(shared_work_locations) if group is not None else None,
                   observation_estimable=None, fixed_by_anchors=None,
-                  estimable_with_anchors=None, overlap=overlap, contrast_weights=weights,
+                  estimable_with_anchors=None, overlap=overlap, assignment=assignment, contrast_weights=weights,
                   facet_signs=signs, noncenter_facet=origin, anchors=fixed, group_anchors=means,
                   included_rows=included, excluded_rows=len(data) - included)
 
@@ -356,4 +457,7 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     if planned is not None:
         result["plan"] = _compare_plan(rows.astype(str), planned, known, signs, rater, group, weights, person,
                                        result["observation_estimable"])
+    if compare_methods:
+        settings = dict(person=person, facets=facets, score=score, rating_min=rating_min, rating_max=rating_max)
+        result["sensitivity"] = _sensitivity(data, settings, rater, pair, result["status"])
     return result

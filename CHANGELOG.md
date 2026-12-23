@@ -9,6 +9,11 @@ See the [migration table](#migrating-from-03x) before running an older script.
 - Compare two raters and inspect the signed estimate, the interval and
   the reason for withholding a result. [Trace the supporting ratings](docs/python_library.md#which-ratings-support-a-rater-comparison)
   when the raters have no work in common.
+- [Check who was assigned to each rater](docs/python_library.md#compare-assignments-and-estimators).
+  `check_rater_contrast()` counts the writers needed to break all links and
+  optionally compares pre-assignment scores or fits both MML and JMLE.
+  Eligible MML comparisons flag different sets of people. No interval
+  eligibility rules change.
 - Check IDs and correct unreadable scores before fitting. The
   [quick start](README.md#quick-start) and [OSF fluency example](docs/python_library.md#analyze-published-fluency-ratings-from-osf)
   run with the core installation.

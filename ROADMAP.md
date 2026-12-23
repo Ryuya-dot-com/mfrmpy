@@ -20,7 +20,9 @@
 
 ### 0.4.1 の公開までに確認すること
 
-0.4.1 の[配布候補](https://github.com/Ryuya-dot-com/mfrmpy/tree/4af3b0f7bb51da826969295a9097acbf7c1fbf8c)は、[macOS・Windows・Linux の全13条件](https://github.com/Ryuya-dot-com/mfrmpy/actions/runs/51356838837)で同じ配布物を使って検証しました。Python 3.11〜3.14 と、Linux の Python 3.11 で依存パッケージを対応下限にそろえた環境が対象です。各 OS の Python 3.12 で、0.3.0 の保存結果を再推定せずに開き、別名で保存できました。
+[割付と推定法を確認する例](docs/python_library.md#compare-assignments-and-estimators)を追加しました。共通採点があっても、担当する書き手の能力が偏っていると、評価者の厳しさの差に見えることがあります。割付前の得点の平均差と、評価者間の経路をすべて切る最少人数を確認できます。MML と JMLE の比較を明示したときだけ、同じ評定で両方の推定を行います。
+
+この変更を加える前の 0.4.1 の[配布候補](https://github.com/Ryuya-dot-com/mfrmpy/tree/4af3b0f7bb51da826969295a9097acbf7c1fbf8c)は、[macOS・Windows・Linux の全13条件](https://github.com/Ryuya-dot-com/mfrmpy/actions/runs/51356838837)で同じ配布物を使って検証しました。Python 3.11〜3.14 と、Linux の Python 3.11 で依存パッケージを対応下限にそろえた環境が対象です。各 OS の Python 3.12 で、0.3.0 の保存結果を再推定せずに開き、別名で保存できました。
 
 初めて使う方が解説を読む前に、評価者差の向きと報告を保留する条件をどう判断するかは、まだ確認できていません。
 

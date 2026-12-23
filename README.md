@@ -85,6 +85,9 @@ Use the full score range of the rubric, even if some scores
 never occur. [Check the design](https://github.com/Ryuya-dot-com/mfrmpy/blob/release/0.4.1/docs/python_library.md#first-analysis) before
 interpreting a difference. To see whether the pair shares ratings directly
 or through another rater, [inspect the links with `check_rater_contrast()`](https://github.com/Ryuya-dot-com/mfrmpy/blob/release/0.4.1/docs/python_library.md#which-ratings-support-a-rater-comparison).
+A link between raters can coexist with large differences in writer ability.
+If work was assigned by proficiency, [inspect the assignment and compare
+MML with JMLE](https://github.com/Ryuya-dot-com/mfrmpy/blob/release/0.4.1/docs/python_library.md#compare-assignments-and-estimators).
 If the interval is withheld,
 `analysis.tables("interval")` includes the reason.
 If the groups are disconnected, the estimated locations may depend on the

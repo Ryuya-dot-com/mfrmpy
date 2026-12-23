@@ -305,7 +305,17 @@ ASSIGNMENT_WARNINGS = {
     "population_dependent": ("This comparison requires a common population across assignments. "
                              "It is not identified with separate work locations."),
     "unverified": "Support for this comparison with separate work locations is unverified.",
+    "different_persons": ("The compared levels cover different people. Check the ability mix across assignments. "
+                          "MML may attribute ability differences to the facet."),
 }
+
+
+def assignment_warnings(row):
+    support = getattr(row, "AssignmentSupport", "")
+    if support in ASSIGNMENT_WARNINGS:
+        yield support
+    if getattr(row, "DifferentPersons", False):
+        yield "different_persons"
 
 
 def requested_rows(request, table):
@@ -338,6 +348,8 @@ def assignment_support(result, request, table):
     space = design_rank.RowSpace(matrix, len(levels["Person"]))
     start = sum(len(levels[f]) for f in facets[:facets.index(facet)])
     table["AssignmentSupport"] = ""
+    people = {label: set(group.Person) for label, group in data.groupby(facet, observed=True)}
+    differences = {}
     for index, name in targets.Target.items():
         terms = {pair[0]: 1., pair[1]: -1.} if pair else named[name]
         weights = np.array([terms.get(label, 0.) for label in levels[facet]])
@@ -347,8 +359,14 @@ def assignment_support(result, request, table):
         table.at[index, "AssignmentSupport"] = {
             True: "observed", False: "population_dependent", None: "unverified"
         }[supported]
+        compared = [people.get(label, set()) for label, weight in terms.items() if weight]
+        differences[index] = any(ids != compared[0] for ids in compared[1:])
+    # Keep the original schema when no comparison needs the new caution.
+    if any(differences.values()):
+        table["DifferentPersons"] = [differences.get(index, "") for index in table.index]
+    warnings = {key for row in table.itertuples() for key in assignment_warnings(row)}
     return "".join(" " + text for status, text in ASSIGNMENT_WARNINGS.items()
-                   if table.AssignmentSupport.eq(status).any())
+                   if status in warnings)
 
 
 def table(analysis, request, *, structural=None, hold_reason=""):

@@ -8,10 +8,10 @@ Both examples use the core library.
 ## Installation
 
 Use Python 3.11–3.14. In a [fresh virtual environment](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#choose-dependencies-for-your-analysis),
-install **mfrmpy 0.4.1** and check the version in your terminal.
+install [mfrmpy 0.4.1 from GitHub](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) and check the version in your terminal.
 
 ```bash
-python -m pip install "mfrmpy==0.4.1"
+python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"
 python -I -c "import mfrmpy as mf; print(mf.__version__)"
 ```
 
@@ -128,8 +128,12 @@ for title, frame, note in analysis.tables("interval"):
 ### Optional figures and reports
 
 The core install supports text, CSV, LaTeX and saved projects. For figures,
-PDF, SVG and HTML, run `python -m pip install ".[figures]"` from source or
-`python -m pip install "mfrmpy[figures]==0.4.1"` from PyPI.
+PDF, SVG and HTML, run the following command in the same environment.
+
+```bash
+python -m pip install "mfrmpy[figures] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"
+```
+
 Add `word` inside the brackets for editable Word tables. Bayesian models
 use the `pymc` extra and Python 3.12–3.14.
 See [installation options](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#installation) for local wheels and source installs.
@@ -258,7 +262,7 @@ Some templates label the documents they generate as private and prohibit
 recruitment. These notices apply to the generated study materials. The
 templates are outside the Python wheel and source distribution.
 
-- **PyPI releases:** [mfrmpy](https://pypi.org/project/mfrmpy/)
+- **Download 0.4.1:** [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1)
 - **Package documentation:** [Python guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md)
 - **Statistical scope and interpretation boundaries:** [Analysis scope](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/analysis_scope.md)
 - [作文の採点で学ぶ Q・A 行列（日本語・実行例付き）](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/examples/qa_essay/README.md)

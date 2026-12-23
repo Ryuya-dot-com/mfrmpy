@@ -1,6 +1,6 @@
 # mfrmpy 開発ロードマップ
 
-**[0.4.1 の変更点と移行方法](CHANGELOG.md#mfrmpy-041)**　0.3.x の `analyze()` を使ったコードは `fit()` と分析結果のメソッドに移行してください。[インストールした版を確認](docs/python_library.md#installation)し、[同梱の作文評定](README.md#quick-start)または [OSF の流暢さ評定](docs/python_library.md#analyze-published-fluency-ratings-from-osf)で分析できます。PyPI での提供状況は[配布履歴](https://pypi.org/project/mfrmpy/#history)で確認できます。
+**[0.4.1 の変更点と移行方法](CHANGELOG.md#mfrmpy-041)**　0.3.x の `analyze()` を使ったコードは `fit()` と分析結果のメソッドに移行してください。[インストールした版を確認](docs/python_library.md#installation)し、[同梱の作文評定](README.md#quick-start)または [OSF の流暢さ評定](docs/python_library.md#analyze-published-fluency-ratings-from-osf)で分析できます。0.4.1 は [GitHub の配布ページ](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1)からインストールできます。
 
 [共通尺度の図](docs/python_library.md#read-fair-average-bands-and-inspect-a-large-rater-panel)で Fair Average の色帯と大人数の分布を選べます。帯は期待評点を整数に丸める表示です。能力平均の制約を含む旧結果は再推定して確認してください。
 

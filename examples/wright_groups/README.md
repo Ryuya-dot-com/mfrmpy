@@ -59,12 +59,14 @@ The Gaussian kernel density estimate smooths the individual posterior means. Its
 
 ## Reproducing the figures in Python
 
-This standalone example uses internal plotting functions from mfrmpy 0.4.0rc2. The example archive does not include that prerelease wheel. The HTML page works without Python or the wheel.
+The HTML page works without Python. To reproduce the figures, use the
+files from the [0.4.1 release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) together. The example uses
+internal plotting functions that can change between versions.
 
-For the Python examples, use a virtual environment with Python 3.11 or later. In the directory containing the separately supplied wheel, run
+In a fresh virtual environment with Python 3.11–3.14, run
 
 ```sh
-python -m pip install "./mfrmpy-0.4.0rc2-py3-none-any.whl[figures]"
+python -m pip install "mfrmpy[figures] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"
 ```
 
 The figures extra installs Matplotlib 3.8 or later. The package includes NumPy, pandas, SciPy and PyArrow among its dependencies. SciPy supplies the Gaussian kernel density estimate.

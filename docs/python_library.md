@@ -71,7 +71,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| PyPI | `python -m pip install "mfrmpy==0.4.1"` |
+| [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
 | The extracted 0.4.1 source directory | `python -m pip install .` |
 
@@ -104,7 +104,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For example, to add figures and editable Word tables use
-`python -m pip install "mfrmpy[figures,word]==0.4.1"` from PyPI,
+`python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
 beside the wheel or `python -m pip install ".[figures,word]"` from source.
 Include `pymc` in the brackets for Bayesian models.

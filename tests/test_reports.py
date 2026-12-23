@@ -309,6 +309,11 @@ def test_figure_details_are_escaped_and_deduplicated():
     assert not caption_html(dict(notes=[]))
 
 
+def _band_bottom(patch):
+    # axhspan may draw a Polygon or Rectangle. Keep the y coordinate in logits.
+    return patch.get_path().get_extents(patch.get_patch_transform()).ymin
+
+
 @pytest.mark.figures
 @pytest.mark.parametrize("metric", ["FairM", "FairZ"])
 def test_person_fair_average_bands(analysis, metric, tmp_path):
@@ -320,7 +325,7 @@ def test_person_fair_average_bands(analysis, metric, tmp_path):
     FigureCanvasAgg(fig).draw()
     left = fig.axes[0]
     assert len(left.patches) == 3
-    cuts = np.array([bar.get_y() for bar in left.patches[1:]])
+    cuts = np.array([_band_bottom(bar) for bar in left.patches[1:]])
     result = opened["result"]
     cfg, params = result["config"], result["params"]
     steps = params["steps"] if cfg["model"] == "RSM" else params["steps_mat"].mean(axis=0)
@@ -350,7 +355,7 @@ def test_anchored_fair_average_bands_are_not_category_steps():
                      anchors=[dict(Facet="Rater", Level=r, Anchor=1.25) for r in "AB"])
     for metric, expected in [("FairM",1.25),("FairZ",0.)]:
         fig = fit.plot("wright", view="panels", statistic=metric)
-        assert fig.axes[0].patches[1].get_y() == pytest.approx(expected)
+        assert _band_bottom(fig.axes[0].patches[1]) == pytest.approx(expected)
     with pytest.raises(ValueError, match="panels"):
         fit.plot("wright", statistic="FairM")
     with pytest.raises(ValueError, match="distinct"):

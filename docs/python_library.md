@@ -55,6 +55,8 @@ remain available from the
 
 ## First analysis
 
+[Try published fluency ratings from OSF](#analyze-published-fluency-ratings-from-osf) after the synthetic example.
+
 Ratings must be in long form: one row per observed rating, with separate
 person, facet and score columns. Specify the full intended integer rating
 range, even when an endpoint is absent from the observations. Missing ratings
@@ -81,6 +83,8 @@ preflight = mfrmpy.check_design(
     rating_max=5,
 )
 print(preflight["summary"])
+if not preflight["ok"]:
+    raise ValueError("Review the design check before fitting.")
 
 analysis = mfrmpy.analyze(
     data,
@@ -96,17 +100,34 @@ analysis = mfrmpy.analyze(
 print(mfrmpy.summary(analysis))
 for title, frame, note in mfrmpy.tables(analysis, kind="measures"):
     print(title)
-    print(frame.head())
+    print(frame.loc[frame["Facet"].eq("Rater"), ["Level", "Estimate", "CIUse"]])
     print(note)
 
+# Projects also retain unselected columns. Use an unused filename.
 mfrmpy.save_project("writing.mfrm", analysis)
 restored = mfrmpy.load_project("writing.mfrm")  # no refitting
 ```
 
-Use `pandas.read_csv("ratings.csv", dtype={"Person": str, "Rater": str})`
-for your own data, adjusting the ID columns as needed. Explicit string types
-preserve leading zeroes. The input/design audit remains part of the returned
-analysis and tables; inspect it before interpreting estimates.
+For your own CSV, check the identifiers and the score column first.
+This example treats empty or whitespace-only scores as missing. If your
+codebook defines another missing score, mark it in that column only.
+
+```python
+import pandas as pd
+
+data = pd.read_csv("ratings.csv", dtype=str, keep_default_na=False)
+print(pd.crosstab(data["Rater"], data["Task"]))
+scores = data["Score"].str.strip()
+data["Score"] = pd.to_numeric(scores.mask(scores.eq("")), errors="raise")
+```
+
+Compare the table with your planned assignments before fitting. Keeping
+all ID columns as text preserves distinct task codes such as `01` and `1`
+and literal labels such as `NA`. Version 0.3.0 can exclude nonnumeric
+scores during fitting. Correct unreadable entries in the original data.
+Reuse the column settings above with the full rubric range.
+Saved projects include unselected columns. Remove unnecessary personal
+information before fitting.
 
 ## Save the fit before diagnostics
 
@@ -2002,6 +2023,79 @@ Stored specified intervals and joint interactions verify their numerical source 
 Cell density counts unique person-by-facet cells. Repeated ratings count toward the total number of ratings. A size-limited rank check reports unknown nullity. In designs with disjoint rater pools, fixing one rater anchors only estimable levels; a group mean supplies one constraint. Inspect the status of the requested level or contrast.
 
 For a CSV export, read `00_manifest.csv` and resolve each `File` relative to its directory. The manifest identifies the analysis, archived content, exporting version, and SHA-256 of each table. A table keeps its original column names and values when an export metadata name collides with a data column. The manifest always supplies `AnalysisID`, `ContentFingerprint`, `Title` and `Note`. Its `CIEligible` flag records whether any row of that table presents an interval. `CoverageQualified` records the separate coverage assessment. Re-export switches the manifest after all new tables have been written. If the selection contains no tables, `export_csv` returns `[]` and preserves the previous export. Files added by the user are preserved.
+
+## Analyze published fluency ratings from OSF
+
+**Were ratings higher for faster replies when the gap between turns was zero?**
+Use Experiment 1 from [van Os, de Jong and Bosker (2020)](https://doi.org/10.1111/lang.12416).
+The paper used linear mixed models. This exercise fits a separate ordinal
+rating scale model to the same ratings.
+
+1. Open the [authors' OSF project](https://osf.io/b465y/) and download
+   `alldata.csv` from Files. Keep the original file and its name. The example
+   needs neither the audio nor the R script.
+2. Put the CSV in your notebook's working directory, or replace the filename
+   below with its location. Use the core install and run the block together.
+3. Check the counts before reading the estimates. There are 6,912 ratings
+   across both experiments. The `native` subset contains 3,456 ratings from
+   48 listeners on 72 scripts. Each listener rates each script once.
+
+```python
+import pandas as pd
+import mfrmpy as mf
+
+source = pd.read_csv("alldata.csv", dtype=str, keep_default_na=False)
+fields = ["Aid", "ppid", "ButtonPressed", "rate", "delay_c"]
+ratings = source.loc[source["expt"].eq("native"), fields].copy()
+ratings["ButtonPressed"] = pd.to_numeric(ratings["ButtonPressed"], errors="raise")
+ratings["Condition"] = ratings["rate"] + "_" + ratings["delay_c"]
+
+if (len(source) != 6912 or len(ratings) != 3456
+        or ratings["ppid"].nunique() != 48 or ratings["Aid"].nunique() != 72
+        or ratings.duplicated(["ppid", "Aid"]).any()
+        or ratings[fields].eq("").any().any()
+        or not ratings["ButtonPressed"].isin(range(1, 10)).all()
+        or set(ratings["Condition"]) != {
+            f"{speed}_{delay}" for speed in ("fast", "slow") for delay in range(-2, 4)
+        }):
+    raise ValueError("Check the original OSF file and the Experiment 1 selection.")
+
+pair = ["fast_0", "slow_0"]
+observed = ratings.groupby("Condition")["ButtonPressed"].agg(["count", "mean"])
+print(observed.loc[pair])
+
+columns = dict(person="Aid", facets=["ppid", "Condition"],
+               score="ButtonPressed", rating_min=1, rating_max=9)
+check = mf.check_design(ratings, **columns)
+if not check["ok"]:
+    raise ValueError(check["summary"])
+fit = mf.fit(ratings, **columns, method="JMLE", maxit=2500, reltol=1e-13)
+details = mf.diagnose(fit, outputs="measures")
+_, measures, note = mf.tables(details, "measures")[0]
+conditions = measures.loc[measures["Facet"].eq("Condition")].set_index("Level")
+print(conditions.loc[pair, ["Estimate", "CIUse"]])
+print(note)
+```
+
+| Reply at zero gap | Ratings | Observed mean (1–9 points) | Condition coefficient (logits) |
+|---|---:|---:|---:|
+| Fast | 288 | 6.927 | −0.420 |
+| Slow | 288 | 5.455 | +0.299 |
+
+The observed difference is about **1.47 rating points**. The lower coefficient
+for fast replies also indicates higher predicted ratings with script and
+listener held constant. Fast minus slow is about **−0.72 logits**. These are
+different scales. The two coefficient rows do not give an interval for their
+difference. Treat this comparison as exploratory.
+
+Here `person="Aid"` identifies the script being rated. Each script has one
+speaker in this experiment, so the model cannot separate their contributions.
+`ppid` identifies the listener. `delay_c` counts 300 ms units, with zero at
+no gap. All 12 combinations of speed and timing enter the fit. The model
+assumes a common condition effect across scripts and common category steps.
+Listeners share scripts but may hear different recordings. Using individual
+recordings as the linking unit would split these listeners into 12 groups.
+Keep the experiments separate and avoid ranking listeners across these groups.
 
 ## Privacy, license and citation
 

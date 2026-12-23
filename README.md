@@ -1,71 +1,87 @@
 # mfrmpy
 
-Many-facet Rasch analysis (RSM / PCM with JMLE or fixed-population-SD MML) and observed-score generalizability / decision (G/D) studies in Python. Version 0.3.0 supports explicit MINQUE(0) for supported missing, unbalanced and nested designs; see the [scope and example](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/python_library.md#missing-unbalanced-and-nested-designs).
-
-Version 0.3.0 adds single-rater schedule generation, design checks and simulated comparisons of the ability to detect a specified shift. [Python guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/python_library.md)
-
-This is the Python package repository. Report library problems in [mfrmpy issues](https://github.com/Ryuya-dot-com/mfrmpy/issues). The Web and Desktop repository maintains the applications and shares their calculation engine with this package.
-
-- **PyPI releases:** [mfrmpy](https://pypi.org/project/mfrmpy/)
-- **Package documentation:** [docs/python_library.md](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/python_library.md)
-- **Statistical scope and interpretation boundaries:** [docs/analysis_scope.md](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/analysis_scope.md)
-- [作文の採点で学ぶ Q・A 行列（日本語・実行例付き）](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/examples/qa_essay/README.md)
-- [Save a fit before computing diagnostics](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/python_library.md#save-the-fit-before-diagnostics)
-- **Changelog:** [CHANGELOG.md](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/CHANGELOG.md)
-- **Web & Desktop applications:** [MFRM_Python_Application](https://github.com/Ryuya-dot-com/MFRM_Python_Application)
-
-## Reopen four saved rater comparisons
-
-The Japanese companion contains two school comparisons and two annual comparisons, their synthetic ratings, and the verified 0.3.0.dev9 wheel. Open the included offline HTML immediately, or use the reader to reproduce the tables and trace the ratings behind each estimate or withheld result. [Download the examples (ZIP)](https://github.com/Ryuya-dot-com/mfrmpy/raw/refs/heads/main/examples/rater-comparisons-0.3.0.dev9.zip) · [Japanese walkthrough](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/examples/rater_comparisons/README.md)
+Fit many-facet Rasch models and run generalizability and decision studies in Python.
+Start with the synthetic writing ratings below, then
+[analyze published fluency ratings from OSF](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/python_library.md#analyze-published-fluency-ratings-from-osf).
 
 ## Installation
 
+Use Python 3.11 or newer. Run this command in your terminal for the 0.3.0 examples.
+
 ```bash
-python -m pip install mfrmpy
-# Optional Matplotlib figures and offline HTML reports:
-python -m pip install "mfrmpy[figures]"
+python -m pip install "mfrmpy==0.3.0"
 ```
 
 ## Quick start
 
+Which raters tended to give lower scores after accounting for the writer,
+task and scoring criterion? Run this block in Python. It uses 960 synthetic
+ratings of 30 writers. No downloads or optional plotting packages are needed
+after installation.
+
 ```python
-import mfrmpy
+import mfrmpy as mf
 
-data = mfrmpy.load_example()
-preflight = mfrmpy.check_design(
-    data,
-    person="Person",
-    facets=["Rater", "Task", "Criterion"],
-    score="Score",
-    rating_min=0,
-    rating_max=5,
-)
-print(preflight["summary"])
+data = mf.load_example()
+columns = dict(person="Person", facets=["Rater", "Task", "Criterion"],
+               score="Score", rating_min=0, rating_max=5)
+check = mf.check_design(data, **columns)
+print(check["summary"])
+if not check["ok"]:
+    raise ValueError("Review the design check before fitting.")
 
-analysis = mfrmpy.analyze(
-    data,
-    person="Person",
-    facets=["Rater", "Task", "Criterion"],
-    score="Score",
-    rating_min=0,
-    rating_max=5,
-    model="RSM",
-    method="MML",
-)
-
-print(mfrmpy.summary(analysis))
-for title, frame, note in mfrmpy.tables(analysis, kind=("measures", "steps")):
-    print(title)
-    print(frame.head())
-
-mfrmpy.export_out(analysis, "writing.out")  # readable UTF-8 report
-mfrmpy.export_csv(analysis, "results_csv")
-# With the figures extra: text + CSV + PNG/SVG in one ZIP.
-mfrmpy.export_bundle(analysis, "writing_results.zip", plots=["rater_severity", "fair_average"])
-# Optional archive for resuming analysis:
-mfrmpy.save_project("writing.mfrm", analysis)
-restored = mfrmpy.load_project("writing.mfrm")  # zero refitting
+analysis = mf.analyze(data, **columns, model="RSM", method="JMLE")
+title, measures, note = mf.tables(analysis, kind="measures")[0]
+raters = measures.loc[measures["Facet"].eq("Rater"), ["Level", "Estimate", "CIUse"]]
+print(raters.to_string(index=False))
+print(note)
 ```
+
+With the default coding, larger rater coefficients mean stricter scoring.
+R4 has the highest coefficient (about +0.467 logits) and R1 the lowest
+(about −0.726). These estimates are exploratory. Individual intervals
+cannot establish a difference between two raters. With few ratings per
+writer, JMLE can exaggerate differences. [Check the scope of the analysis](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/analysis_scope.md).
+
+## Use your own ratings
+
+Use one row per rating. [Read all ID columns as text and validate scores](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/python_library.md#first-analysis)
+before replacing the example. Check the full rubric range and compare
+the observed assignments with your roster. In 0.3.0 an unreadable score
+can be excluded like a blank, even when the connectivity check passes.
+
+## Save or export
+
+Choose unused filenames. A project preserves the input table, including
+unused columns. Remove unnecessary personal details before fitting.
+Reports may also contain IDs.
+
+```python
+mf.save_project("writing.mfrm", analysis)
+restored = mf.load_project("writing.mfrm")
+mf.export_out(restored, "writing.out")
+mf.export_csv(restored, "results_csv")
+```
+
+### Optional figures
+
+For a ZIP with figures, first install the extra in the same environment
+with `python -m pip install "mfrmpy[figures]==0.3.0"`. Then run this separately.
+
+```python
+mf.export_bundle(analysis, "writing_results.zip", plots=["rater_severity", "fair_average"])
+```
+
+## Learn more
+
+- [Python guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/python_library.md) and [saving the fit before diagnostics](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/python_library.md#save-the-fit-before-diagnostics)
+- [Generalizability studies with missing, unbalanced or nested ratings](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/python_library.md#missing-unbalanced-and-nested-designs)
+- [作文の採点で学ぶ Q・A 行列](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/examples/qa_essay/README.md)
+- [Release notes](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/CHANGELOG.md), [PyPI](https://pypi.org/project/mfrmpy/), [library issues](https://github.com/Ryuya-dot-com/mfrmpy/issues) and [Web and Desktop applications](https://github.com/Ryuya-dot-com/MFRM_Python_Application)
+
+## Reopen four saved rater comparisons
+
+The Japanese companion contains two school comparisons and two annual comparisons, their synthetic ratings, and the verified 0.3.0.dev9 wheel. Open the included offline HTML immediately, or use the reader to reproduce the tables and trace the ratings behind each estimate or withheld result. [Download the examples (ZIP)](https://github.com/Ryuya-dot-com/mfrmpy/raw/refs/heads/main/examples/rater-comparisons-0.3.0.dev9.zip) · [Japanese walkthrough](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/examples/rater_comparisons/README.md)
 
 ## License
 

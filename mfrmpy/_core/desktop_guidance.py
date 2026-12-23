@@ -178,7 +178,7 @@ def input_review(data, settings):
     minimum, maximum = settings["rating_min"], settings["rating_max"]
     if minimum >= maximum:
         raise ValueError("採点基準の最低点より大きい最高点を入力してください。")
-    data = rating_frame(data, score)
+    data = rating_frame(data, score, [person, *facets])
     scores = pd.to_numeric(data[score], errors="coerce")
     present = scores.notna()
     if (present & ~np.isfinite(scores)).any():

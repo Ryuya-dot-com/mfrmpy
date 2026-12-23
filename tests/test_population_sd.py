@@ -405,3 +405,36 @@ def test_population_sd_validation():
         mfrmpy.fit(df, outputs="standard", **{**BASE, "method": "JMLE"}, population_sd="estimate")
     with pytest.raises(ValueError, match="population_sd='estimate'"):
         mfrmpy.fit(df, outputs="standard", **BASE, estimate_population_sd=True)
+
+
+@pytest.mark.parametrize("model", ["RSM", "PCM"])
+@pytest.mark.parametrize("method", ["Direct", "EM", "Hybrid"])
+def test_sd_only_with_fixed_calibration(model, method, tmp_path):
+    # P(00)=P(11)=r, P(01)=P(10)=.5-r. The sample optimum is r=.3.
+    from scipy.special import expit
+    from scipy.integrate import quad
+
+    data = pd.DataFrame(dict(Work=np.repeat(np.arange(10), 2), Rater=list("AB"*10),
+                             Score=list(map(int, "00"*3 + "01"*2 + "10"*2 + "11"*3))))
+    settings = dict(model=model, step_facet="Rater" if model == "PCM" else None,
+                    person="Work", facets=["Rater"], score="Score", rating_min=0, rating_max=1,
+                    anchors=[dict(Facet="Rater", Level=r, Anchor=0.) for r in "AB"], outputs="measures")
+    opts = dict(settings, method="MML", population_mean="fixed_zero", mml_engine=method, quad_points=91)
+    with pytest.raises(ValueError, match="No free parameters"):
+        mfrmpy.fit(data, **opts)
+    fit = mfrmpy.fit(data, **opts, population_sd="estimate", reltol=1e-11)
+    path = tmp_path / "sd.mfrm"
+    fit.save(path)
+    r = mfrmpy.load_project(path)["result"]
+    assert r["config"]["parameter_count"] == 1 and r["opt"].success
+    sigma = r["config"]["population_prior_sd"]
+    p11 = quad(lambda x: np.exp(-x*x/2)*expit(sigma*x)**2/np.sqrt(2*np.pi), -np.inf, np.inf)[0]
+    assert p11 == pytest.approx(.3, abs=5e-6)
+    assert -r["opt"].fun == pytest.approx(6*np.log(.3)+4*np.log(.2), abs=1e-8)
+    if method == "EM":
+        assert not r["opt"].m_step_failure
+        stalled = mfrmpy.fit(data, **opts, population_sd="estimate", maxit=1)
+        assert not stalled["result"]["opt"].success
+        settings["anchors"] += [dict(Facet="Person", Level=str(i), Anchor=0.) for i in range(10)]
+        with pytest.raises(ValueError, match="No free parameters"):
+            mfrmpy.fit(data, **settings, method="JMLE")

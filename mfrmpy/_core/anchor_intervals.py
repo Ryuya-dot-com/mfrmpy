@@ -57,7 +57,8 @@ def fit_with_anchor_origin(data, settings, audit):
         # an engine option.
         "mml_engine_defaulted", "quad_points_defaulted",
     }}
-    return engine.mfrm_estimate(rating_frame(data, settings["score_col"]), **(options | dict(
+    frame = rating_frame(data, settings["score_col"], [settings["person_col"], *settings["facet_cols"]])
+    return engine.mfrm_estimate(frame, **(options | dict(
         noncenter_facet=audit["rater"], population_formula="~ 1", mml_engine="direct",
         anchor_df=pd.DataFrame(audit["anchors"]), anchor_policy="silent",
     )))

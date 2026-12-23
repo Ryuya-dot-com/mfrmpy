@@ -1,0 +1,210 @@
+"""Unrounded values and row eligibility for tables and plots of a retained fit."""
+from functools import cached_property
+
+import numpy as np
+import pandas as pd
+
+from . import engine, output_qualification
+
+
+class MeasureReport:
+    """Share qualification within one output request. Never cache on the analysis."""
+
+    def __init__(self, result, diagnostics):
+        self.result = result
+        self.diagnostics = diagnostics or {}
+
+    @cached_property
+    def identifier_hold(self):
+        raw = self.diagnostics.get("measures")
+        if isinstance(raw, pd.DataFrame) and not raw.empty:
+            for key in ("Facet", "Level"):
+                if key not in raw or raw[key].astype("string").str.strip().fillna("").eq("").any():
+                    return f"Measure estimates are withheld because saved {key} identifiers are missing."
+        return ""
+
+    @cached_property
+    def qualified(self):
+        return engine.qualify_measures_for_reporting(
+            self.diagnostics.get("measures"), self.result, obs_df=self.diagnostics.get("obs")
+        )
+
+    @cached_property
+    def unbounded_facets(self):
+        q = self.qualified
+        return q.get("UnboundedFacetEstimate", pd.Series(False, index=q.index)).eq(True).fillna(False)
+
+    @cached_property
+    def level_held(self):
+        # A missing person flag in an older record is not an explicit negative decision.
+        q = self.qualified
+        person = q["Facet"].astype(str).eq("Person")
+        held = self.unbounded_facets.copy()
+        for key in ("FiniteJMLEEstimate", "PersonInferenceReady"):
+            if key in q:
+                held |= person & q[key].eq(False).fillna(False)
+        return held
+
+    @cached_property
+    def se_eligible(self):
+        return self.qualified["SEUse"].eq("screening_only")
+
+    @cached_property
+    def ci_eligible(self):
+        return self.qualified["CIUse"].eq("screening_only")
+
+    def number(self, column, eligible, *, default=np.nan):
+        q = self.qualified
+        values = q[column] if column in q else pd.Series(default, index=q.index)
+        return pd.to_numeric(values, errors="coerce").where(eligible, np.nan)
+
+    @cached_property
+    def estimates(self):
+        return self.number("Estimate", ~self.level_held)
+
+    def plot_rows(self, facet=None, *, include_persons=False):
+        """Return an independent slice. Fit warnings may still need nonfinite rows."""
+        q = self.qualified
+        if q.empty:
+            return q.copy()
+        keep = ~self.level_held
+        if facet is not None:
+            keep &= q["Facet"].astype(str).eq(str(facet))
+        elif not include_persons:
+            keep &= q["Facet"].astype(str).ne("Person")
+        return q.loc[keep].copy()
+
+
+def fair_scores(analysis) -> pd.DataFrame | None:
+    """Qualify retained score predictions without recalculating diagnostics."""
+    retained = analysis.get("report_tables", {})
+    if not retained or ("computed_outputs" in analysis and "measures" not in analysis["computed_outputs"]):
+        return None
+    result = analysis["result"]
+    audit = output_qualification.audit_boundary_and_support(result)
+    unbounded = set(audit["unbounded_facet_levels"]) | set(audit["unbounded_step_owners"])
+    boundary_persons = engine._boundary_person_set(result)
+    block = output_qualification.general_uncertainty_block_reason(result)
+    hold = output_qualification.calibration_inference_hold_reason(result)
+    frames = []
+    for facet, retained_frame in retained.items():
+        frame = retained_frame.reindex(columns=["Level", "ObservedAverage", "FairM", "FairZ", "Anchor"]).copy()
+        frame.insert(0, "Facet", facet)
+        frame["StatusReason"] = hold or ""
+        boundary = frame.Level.astype(str).map(
+            lambda level: (facet, level) in unbounded or (facet == "Person" and level in boundary_persons))
+        for metric in ("FairM", "FairZ"):
+            values = pd.to_numeric(frame[metric], errors="coerce")
+            frame[metric] = values.where(np.isfinite(values), np.nan)
+            frame[metric + "Status"] = np.where(np.isfinite(values), "point_only", "unavailable_reference")
+            if metric == "FairM" and facet != "Person" and boundary_persons:
+                # JMLE retains finite optimizer proxies even when the person mean is unbounded.
+                frame[metric] = np.nan
+                frame[metric + "Status"] = "unavailable_reference"
+                frame["StatusReason"] = ("FairM reference includes unbounded JMLE person locations; FairZ uses zero. " + (hold or ""))
+            frame.loc[boundary, metric] = np.nan
+            frame.loc[boundary, metric + "Status"] = "withheld_boundary"
+            if block:
+                frame[metric] = np.nan
+                frame[metric + "Status"] = "withheld_calibration"
+        frame.loc[boundary, "StatusReason"] = "No finite reportable level estimate"
+        if block:
+            frame["StatusReason"] = block
+        frame["SupportsFormalInference"] = False
+        frames.append(frame)
+    return pd.concat(frames, ignore_index=True)
+
+
+def coefficient_directions(config):
+    """Group facets by the score direction of a larger main effect."""
+    signs = config.get("facet_signs", {})
+    for sign, direction in ((-1, "lower"), (1, "higher")):
+        facets = [f for f in config["facet_names"] if signs.get(f, -1) == sign]
+        if facets:
+            yield f"{direction} scores for {', '.join(facets)}"
+
+
+def fair_average_table(scores, config):
+    directions = " and ".join(coefficient_directions(config))
+    note = (
+        f"Higher coefficients predict {directions}, holding other terms fixed. "
+        "Higher Fair Averages mean higher predicted scores. "
+        "FairM and FairZ are model-expected ratings in the original score units, not logits or evidence of fairness. "
+        "FairM holds other facet locations at their unweighted fitted means (including the person mean for nonperson targets); "
+        "FairZ holds other locations at zero. These are predictions at reference locations, not averages of predictions. "
+        "PCM uses the target step-owner's thresholds, or mean thresholds for other targets. "
+        "An unbounded person mean makes nonperson FairM unavailable; FairZ remains a distinct zero-reference quantity. "
+        "Boundary and calibration holds are retained. No fair-score SE or interval is implemented; logit SEs cannot be reused."
+    )
+    return "Fair Average Scores", scores, note
+
+
+def rescaling(settings):
+    """Return the requested affine transform, omitting the identity scale."""
+    scale = float(settings.get("umean", 0.)), float(settings.get("uscale", 1.))
+    return None if scale == (0., 1.) else scale
+
+
+def rescaled_table(report, scores, umean, uscale):
+    """Apply the requested scale before rounding, with the original disclosure rules."""
+    if report.identifier_hold or report.qualified.empty:
+        return None
+    q = report.qualified
+    se = report.number("ModelSE", report.se_eligible)
+    out = pd.DataFrame({
+        "Facet": q["Facet"].astype(str),
+        "Level": q["Level"].astype(str),
+        "LogitEstimate": report.estimates.round(3),
+        "ScaledMeasure": (report.estimates * uscale + umean).round(3),
+        "ScaledSE": (se * uscale).round(3),
+        "ScaledRealSE": (report.number("RealSE", se.notna()) * uscale).round(3),
+        "ScaledLower": (report.number("CI_Lower", report.ci_eligible) * uscale + umean).round(3),
+        "ScaledUpper": (report.number("CI_Upper", report.ci_eligible) * uscale + umean).round(3),
+    })
+    if scores is not None and not scores.empty:
+        aux = scores[["Facet", "Level", "FairM", "ObservedAverage", "Anchor"]].copy()
+        aux["Facet"] = aux["Facet"].astype(str)
+        aux["Level"] = aux["Level"].astype(str)
+        for col in ("FairM", "ObservedAverage"):
+            aux[col] = pd.to_numeric(aux[col], errors="coerce").round(3)
+        aux["Anchor"] = aux["Anchor"].fillna("").astype(str)
+        out = out.merge(aux, on=["Facet", "Level"], how="left")
+
+    for col in ("Basis", "SEUse", "CIUse", "SupportsFormalInference", "StatusReason"):
+        out[col] = q[col].astype(bool if col == "SupportsFormalInference" else str).to_numpy()
+    note = (
+        f"Linear score rescaling (Umean = {umean:g}, Uscale = {uscale:g}): applies M' = Umean + Uscale * M and "
+        "SE' = Uscale * SE to canonical logit estimates (separation and reliability ratios are affine-invariant). "
+        "Baseline Measures and Fit, Wright maps, specified intervals and joint interactions remain in canonical logits. "
+        "Qualification Basis, Use = screening_only, SupportsFormalInference = FALSE and withheld cells match Measures and Fit."
+    )
+    out_clean = out.copy()
+    for col in out_clean.columns[out_clean.isna().any()]:
+        if out_clean[col].dtype == bool:
+            continue
+        out_clean[col] = out_clean[col].astype(object).where(out_clean[col].notna(), "")
+    return ("Rescaled Measures (Umean / Uscale)", out_clean, note)
+
+
+def fair_cuts(analysis, metric, persons):
+    """Invert the person Fair Average function at half-integer rating units."""
+    table = fair_scores(analysis)
+    if table is None:
+        raise ValueError("Fair Average bands require analysis.diagnose(outputs='measures').")
+    rows = table.loc[table.Facet.eq("Person")].set_index("Level")
+    values = rows[metric].reindex(persons.Person).to_numpy(dtype=float)
+    if not len(values) or not np.isfinite(values).all():
+        raise ValueError(f"{metric} is unavailable. Review the Fair Average table before plotting bands.")
+    result = analysis["result"]
+    cfg = result["config"]
+    low, high = cfg["rating_min"], cfg["rating_max"]
+    means, _, steps, _ = engine.fair_reference(result)
+    shift = sum(cfg["facet_signs"][key] * value for key, value in means.items()) if metric == "FairM" else 0.
+    predicted = engine.category_prob_rsm(persons.Estimate.to_numpy() + shift, steps) @ np.arange(low, high+1)
+    if not np.allclose(predicted, values, atol=1e-8, rtol=0):
+        raise ValueError(f"The saved {metric} scores disagree with the fitted reference. Review the measures.")
+    cuts = np.array([engine.estimate_eta_from_target(k+.5, steps, low, high) - shift
+                     for k in range(low, high)])
+    if not np.isfinite(cuts).all() or np.any(np.diff(cuts) <= 0):
+        raise ValueError("Fair Average boundaries could not be established on this scale.")
+    return cuts

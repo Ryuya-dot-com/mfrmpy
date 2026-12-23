@@ -25,7 +25,7 @@ REASONS = {
     "audit_size_limit": "The reduced matrix exceeds the numerical audit size limit.",
     "optimizer_unverified": "Successful JMLE termination was not established.",
     "covariance_unavailable": "The joint information rank or curvature check did not pass.",
-    "stationarity_unverified": "Score check failed. Try refitting with a smaller reltol.",
+    "stationarity_unverified": "Try reltol=1e-11 if your tolerance was looser. The interval convergence check failed.",
 }
 
 
@@ -308,6 +308,15 @@ ASSIGNMENT_WARNINGS = {
 }
 
 
+def requested_rows(request, table):
+    """Select targets by position, since a level may share the comparison label.
+
+    An MML pair includes component levels before the final difference.
+    A JMLE pair has only the difference. Other requests retain every target.
+    """
+    return table.tail(1) if request.get("difference") else table
+
+
 def assignment_support(result, request, table):
     """Test each explicit MML comparison with a free location for every work.
 
@@ -318,7 +327,7 @@ def assignment_support(result, request, table):
     pair, named = request.get("difference"), request.get("contrasts")
     if cfg["method"] != "MML" or not (pair or named) or "Target" not in table:
         return ""
-    targets = table.tail(1) if pair else table
+    targets = requested_rows(request, table)
     targets = targets.loc[targets.CIEligible]
     if targets.empty:
         return ""

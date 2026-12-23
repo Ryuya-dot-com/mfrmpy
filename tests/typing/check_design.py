@@ -40,5 +40,8 @@ def examples(drift_settings: dict[str, Any]) -> None:
     mf.check_design(data, workflow="drift")  # type: ignore[arg-type]
     invalid: DesignSettings = {"scroe": "Score"}  # type: ignore[typeddict-unknown-key]
     mf.fit(data, methd="JMLE")  # type: ignore[call-arg]
+    mf.fit(data, estimate_population_sd=True)  # type: ignore[call-arg]
+    mf.fit(data, mml_engine_defaulted=True)  # type: ignore[call-arg]
+    mf.fit(data, quad_points_defaulted=True)  # type: ignore[call-arg]
     mf.fit(data, _joint_requested=True)  # type: ignore[call-arg]
     bad_fit: AnalysisSettings = {"drift_setting": {}}  # type: ignore[typeddict-unknown-key]

@@ -87,6 +87,20 @@ class TestInteraction:
 
 
 class TestAssignment:
+    @pytest.mark.parametrize("column", ["Work", "Rater"])
+    def test_numeric_ids_across_plan_and_actual(self, column):
+        data = pd.DataFrame(dict(Work=[1, 1, 2, 2], Rater=[3, 4, 3, 4], Score=[0, 1, 1, 0]))
+        plan = data.copy()
+        plan[column] = plan[column].astype(float)
+        options = dict(**BINARY, facets=["Rater"], rater="Rater", difference=("3", "4"))
+        with pytest.raises(ValueError, match="Ambiguous numeric IDs"):
+            mf.check_rater_contrast(data, planned_assignments=plan, **options)
+        plan[column] = plan[column].astype("Int64")
+        check = mf.check_rater_contrast(data, planned_assignments=plan, **options)
+        assert check["plan"]["observed_planned_cells"] == 4
+        plan["Work"] = ["001", "001", "002", "002"]
+        assert mf.check_rater_contrast(data, planned_assignments=plan, **options)["plan"]["observed_planned_cells"] == 0
+
     @pytest.mark.parametrize("categories", [2, 4, 101])
     def test_fractional_loadings_and_free_work_locations(self, categories):
         q = pd.DataFrame({"ability": [.09, 1.]}, index=pd.Index(["i", "j"], name="Item"))
@@ -230,6 +244,30 @@ class TestAssignment:
 
 
 class TestGroupDifference:
+    @pytest.mark.parametrize("column,value", [("Rater", np.nan), ("School", np.inf)])
+    def test_nonfinite_source_id_in_new_and_saved_group_comparisons(self, column, value, tmp_path):
+        data = pd.DataFrame([(w, w[0], r, (i+j) % 2)
+                             for i, w in enumerate(["A1", "A2", "B1", "B2"])
+                             for j, r in enumerate("XY")], columns=["Work", "School", "Rater", "Score"])
+        cols = dict(rater="Rater", group="School", cell_facet="Cell")
+        numeric = np.where(data[column] == data[column].iat[0], value, 2.)
+        data[column] = pd.arrays.FloatingArray(numeric, np.zeros(len(data), bool))
+        with pytest.raises(ValueError, match=f"finite.*{column}"):
+            mf.prepare_rater_dff_data(data, **cols)
+        literal = data.copy()
+        literal[column] = [str(v) for v in numeric]
+        prepared = mf.prepare_rater_dff_data(literal, **cols)
+        fit = mf.fit(prepared, **BINARY, facets=["Cell"], method="MML", noncenter_facet="Cell")
+        result = fit.with_rater_dff(**cols, difference=tuple(literal.Rater.unique()),
+                                    group_difference=tuple(literal.School.unique()))
+        assert restore(result, tmp_path).tables("rater_dff")
+        result["input_data"][column] = data[column]
+        result["content_fingerprint"] = project.content_fingerprint(result)
+        with pytest.warns(UserWarning, match=f"finite.*{column}.*refit"):
+            old = restore(result, tmp_path)
+        with pytest.raises(project.ProjectError, match="refit"):
+            old.export(tmp_path / "invalid", format="csv", kind="rater_dff")
+
     def test_index_names_cannot_hide_the_missing_link(self, tmp_path):
         plan = pd.DataFrame([(w, w[0], r) for w in ("A1", "A2", "B1", "B2") for r in "XY"],
                             columns=["Work", "School", "Rater"])
@@ -529,6 +567,156 @@ class TestInput:
         return pd.DataFrame({"Work": list("aabbccddeeff"), "Rater": list("AB"*6),
                              "Score": [0, 1, 1, 0]*3})
 
+    @staticmethod
+    def bridge():
+        return pd.DataFrame(dict(Work=[1., 1., 2., 2., 3., 3., 4., 4., np.nan, np.nan],
+                                 Rater=list("ABABCDCDBC"), Score=[0, 2, 2, 0, 0, 2, 2, 0, 1, 1]))
+
+    @pytest.mark.parametrize("kind", ["Float32", "Float64", "arrow", "inf", "mixed", "category"])
+    def test_nonfinite_ids_do_not_link_unrelated_ratings(self, kind, monkeypatch):
+        import pyarrow as pa
+
+        data = self.bridge()
+        values = data.Work.to_numpy()
+        if kind in ("Float32", "Float64"):
+            data["Work"] = pd.arrays.FloatingArray(values.astype(kind.lower()), np.zeros(len(data), bool))
+        elif kind == "arrow":
+            data["Work"] = pd.arrays.ArrowExtensionArray(pa.array(values, from_pandas=False))
+        else:
+            data["Work"] = data.Work.fillna(-np.inf)
+            if kind == "mixed":
+                data["Work"] = data.Work.astype(object)
+                data.loc[0, "Work"] = "Other"
+            if kind == "category":
+                data["Work"] = data.Work.astype("category")
+        data.index = [102] * len(data)
+        columns = dict(self.columns, rating_max=2)
+        pair = dict(rater="Rater", difference=("C", "B"))
+        monkeypatch.setattr(engine, "mfrm_estimate", lambda **kw: pytest.fail("Unexpected fit"))
+        check = mf.check_design(data, **columns)
+        assert not check["ok"] and check["status"] == "invalid_input"
+        assert "Work" in check["summary"] and "[9, 10]" in check["summary"]
+        for method in ("JMLE", "MML"):
+            with pytest.raises(ValueError, match=r"Work.*\[9, 10\]"):
+                mf.fit(data, **columns, method=method)
+        with pytest.raises(ValueError, match=r"Work.*\[9, 10\]"):
+            mf.check_rater_contrast(data, **columns, **pair)
+        with pytest.raises(ValueError, match=r"Work.*planned assignment.*\[9, 10\]"):
+            mf.check_rater_contrast(data.iloc[:8], **columns, **pair, planned_assignments=data)
+
+    def test_missing_and_text_ids_have_distinct_meanings(self):
+        data = self.bridge()
+        columns = dict(self.columns, rating_max=2)
+        pair = dict(rater="Rater", difference=("C", "B"))
+        for series in (data.Work, data.Work.astype("Float64"), data.Work.astype("double[pyarrow]")):
+            absent = data.assign(Work=series)
+            assert mf.check_design(absent, **columns)["included_rows"] == 8
+            check = mf.check_rater_contrast(absent, **columns, **pair)
+            assert not check["observation_estimable"] and check["overlap"][0]["kind"] == "none"
+        data["Work"] = data.Work.astype("string").fillna("nan")
+        data["Extra"] = np.inf
+        check = mf.check_rater_contrast(data, **columns, **pair)
+        assert check["included_rows"] == 10 and check["overlap"][0]["kind"] == "direct"
+        assert mf.fit(data, **columns)["input_data"].Work.iloc[-1] == "nan"
+
+    @pytest.mark.parametrize("dtype", ["object", "string", "category", "string[pyarrow]"])
+    def test_unreadable_scores_never_silently_remove_ratings(self, dtype, monkeypatch):
+        data = self.panel().astype({"Score": object})
+        data.loc[[1, 3, 5, 7], "Score"] = ["１", "", "NA", None]
+        data["Score"] = data.Score.astype(dtype)
+        data.index = [9] * len(data)
+        check = mf.check_design(data, **self.columns)
+        assert not check["ok"] and check["status"] == "invalid_input"
+        assert "Score" in check["summary"] and "[2, 6]" in check["summary"]
+        monkeypatch.setattr(engine, "mfrm_estimate", lambda **kw: pytest.fail("Unexpected fit"))
+        for method in ("JMLE", "MML"):
+            with pytest.raises(ValueError, match=r"Non-numeric score.*Score.*\[2, 6\]"):
+                mf.fit(data, method=method, **self.columns)
+        with pytest.raises(ValueError, match="Non-numeric score"):
+            mf.check_rater_contrast(data, **self.columns, **self.pair)
+
+    def test_csv_literal_missing_codes_require_an_explicit_choice(self, tmp_path):
+        path = tmp_path / "ratings.csv"
+        data = self.panel().astype({"Score": object})
+        data.loc[[1, 3, 5, 7, 9, 11], "Score"] = "NA"
+        data.to_csv(path, index=False)
+        raw = pd.read_csv(path, keep_default_na=False)
+        with pytest.raises(ValueError, match=r"Score.*first 5 of 6"):
+            mf.fit(raw, **self.columns)
+        marked = pd.read_csv(path, keep_default_na=False, na_values={"Score": ["NA"]})
+        assert mf.check_design(marked, **self.columns)["excluded_rows"] == 6
+
+    def test_blanks_and_explicit_missing_still_excluded(self, tmp_path):
+        data = self.panel().astype({"Score": object})
+        data.loc[[1, 3, 5, 7], "Score"] = ["1.0", "  ", pd.NA, None]
+        assert mf.check_design(data, **self.columns)["excluded_rows"] == 3
+        saved = restore(mf.fit(data, **self.columns), tmp_path)
+        assert saved.summary().set_index("Field").Value.RetainedRatings == "9"
+
+    def test_legacy_unreadable_score_requires_refit(self, tmp_path, monkeypatch):
+        from mfrmpy._core import _selection
+
+        data = self.panel().astype({"Score": object})
+        data.loc[1, "Score"] = "１"
+        path = tmp_path / "old.mfrm"
+        with monkeypatch.context() as patch:
+            patch.setattr(_selection, "validate_rating_values", lambda *a, **kw: None)
+            patch.setattr(project, "validate_rating_values", lambda *a, **kw: None)
+            mf.fit(data, **self.columns).save(path)
+        original = path.read_bytes()
+        with pytest.warns(UserWarning, match=r"Score.*\[2\].*refit"):
+            saved = mf.load_project(path)
+        assert "Refit required" in str(saved)
+        with pytest.raises(project.ProjectError, match="refit"):
+            saved.tables("design")
+        assert path.read_bytes() == original
+
+    def test_legacy_false_link_requires_refit(self, tmp_path, monkeypatch):
+        from mfrmpy._core import _selection
+
+        data = self.bridge()
+        data["Work"] = pd.arrays.FloatingArray(data.Work.to_numpy(), np.zeros(len(data), bool))
+        path = tmp_path / "legacy.mfrm"
+        with monkeypatch.context() as patch:
+            patch.setattr(_selection, "validate_rating_values", lambda *a, **kw: None)
+            patch.setattr(project, "validate_rating_values", lambda *a, **kw: None)
+            fitted = mf.fit(data, **dict(self.columns, rating_max=2), reltol=1e-11,
+                            interval_requests=[dict(facet="Rater", difference=("C", "B"))])
+            fitted.save(path)
+        before = path.read_bytes()
+        monkeypatch.setattr(engine, "mfrm_estimate", lambda **kw: pytest.fail("Unexpected refit"))
+        with pytest.warns(UserWarning, match=r"Work.*\[9, 10\].*refit"):
+            saved = mf.load_project(path)
+        assert "Refit required" in str(saved) and "logits" not in str(saved)
+        for get in (lambda: saved.tables("intervals"), lambda: saved.diagnose(outputs="measures")):
+            with pytest.raises(project.ProjectError, match="refit"):
+                get()
+        assert path.read_bytes() == before
+
+    @pytest.mark.parametrize("dtype", [complex, object])
+    def test_complex_scores_rejected_before_casting(self, dtype):
+        data = self.panel()
+        data["Score"] = data.Score.astype(dtype)
+        data.loc[1, "Score"] = 1j
+        check = mf.check_design(data, **self.columns)
+        assert check["status"] == "invalid_input" and "Complex" in check["summary"]
+        with pytest.raises(ValueError, match="Complex"):
+            mf.check_rater_contrast(data, **self.columns, **self.pair)
+        with pytest.raises(ValueError, match="Complex"):
+            mf.fit(data, **self.columns)
+
+    @pytest.mark.parametrize("name", ["InputRow", "OriginalIndex"])
+    def test_selected_columns_cannot_overwrite_audit_positions(self, name):
+        data = self.panel()
+        data[name] = np.repeat(np.arange(101, 107), 2)
+        assert mf.check_design(data, **self.columns)["ok"]
+        columns = dict(self.columns, person=name)
+        assert name in mf.check_design(data, **columns)["summary"]
+        with pytest.raises(ValueError, match=f"Rename.*{name}"):
+            mf.fit(data, **columns)
+        with pytest.raises(ValueError, match=f"Rename.*{name}"):
+            mf.check_rater_contrast(data, **columns, **self.pair)
+
     @pytest.mark.parametrize("name", ["theta", "steps", "population"])
     def test_parameter_names(self, name, monkeypatch):
         data = self.panel().rename(columns={"Rater": name})
@@ -674,8 +862,21 @@ class TestIntervalSummary:
     columns = dict(**EXAMPLE, facets=["Rater", "Task", "Criterion"])
     pair = dict(facet="Rater", difference=("R1", "R2"))
 
+    def test_request_at_fit_time_and_later_diagnosis(self):
+        data = mf.load_example()
+        fitted = mf.fit(data, **self.columns, interval_requests=[self.pair])
+        row = fitted.tables("intervals")[0][1].iloc[-1]
+        assert row.Status == "provided" and row.Estimate == pytest.approx(-.633, abs=.001)
+        assert not row.SupportsFormalInference
+        plain = mf.fit(data, **self.columns)
+        added = plain.diagnose(outputs=[], interval_requests=[self.pair])
+        assert added["fit_settings"]["reltol"] == plain["fit_settings"]["reltol"] == 1e-6
+        assert "reltol=1e-11" in str(added)
+        assert added.tables("intervals")[0][1].iloc[-1].Status == "stationarity_unverified"
+
     @pytest.mark.parametrize("options, expected", [
-        ({}, "1 withheld"),
+        ({}, "1 exploratory"),
+        ({"reltol": 1e-6}, "1 withheld"),
         ({"reltol": 1e-11}, "1 exploratory"),
         ({"maxit": 1}, "1 withheld"),
         ({"method": "MML"}, "1 withheld"),
@@ -689,7 +890,7 @@ class TestIntervalSummary:
         summary = saved.summary().set_index("Field").Value
         assert summary.index.is_unique
         assert summary.OptimizerTerminated == str("maxit" not in options)
-        assert float(summary.RelativeTolerance) == options.get("reltol", 1e-6)
+        assert float(summary.RelativeTolerance) == options.get("reltol", 1e-6 if options.get("method") == "MML" else 1e-11)
         assert summary.RequestedIntervals == expected
         assert summary.IntervalTarget == "Rater · R1 − R2"
         row = saved.tables("intervals")[0][1].iloc[-1]
@@ -699,8 +900,9 @@ class TestIntervalSummary:
         else:
             assert summary.IntervalHoldReason and pd.isna(row.SE)
             assert summary.IntervalPointEstimate == ("withheld" if pd.isna(row.Estimate) else "retained")
-            if not options:
-                assert "convergence" in summary.IntervalHoldReason and "reltol" in summary.IntervalHoldReason
+            if options.get("reltol") == 1e-6:
+                assert row.Status == "stationarity_unverified" and "reltol=1e-11" in row.Reason
+                assert "convergence" in summary.IntervalHoldReason and "reltol=1e-11" in summary.IntervalHoldReason
         # General, conditional bands can survive a hold on the joint comparison.
         measures = saved.tables("measures")[0][1]
         scaled = saved.tables("rescaled")[0][1]

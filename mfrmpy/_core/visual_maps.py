@@ -6,6 +6,7 @@ import pandas as pd
 import textwrap
 
 from mfrmpy._core import output_qualification
+from .measure_reporting import MeasureReport
 from mfrmpy._core.figure_presentation import figure_note
 
 # Viridis (ggplot2 option D). Keep its pale end off white-background lines.
@@ -57,7 +58,7 @@ MAP_GUIDES_EN = {
     "wright": (
         "Wright map",
         "Read the ordering and spacing of person locations (left) and facet locations (right) on the shared logit axis. "
-        "Under the usual coding, higher locations mean higher person measures, greater rater severity or greater task difficulty. "
+        "Higher person locations predict higher scores. Facet locations are oriented so higher values predict lower scores. Positive score coefficients are reversed for this map. "
         "Facet origins depend on identification constraints. Overlap alone does not establish targeting, floor/ceiling effects or validity; "
         "inspect score distributions, category boundaries and qualified precision estimates together.\n\n"
         "After reading locations, use the Pathway map to inspect fit (Boone, 2008).\n"
@@ -145,15 +146,7 @@ def pathway_map_values(diagnostics, statistic="Infit", *, result=None):
     required = {"Estimate", col_name, "Facet", "Level"}
     if not isinstance(measures, pd.DataFrame) or not required.issubset(measures):
         return pd.DataFrame(columns=sorted({"Estimate", str(statistic), "Facet", "Level"}))
-    from mfrmpy._core import engine
-    frame = engine.qualify_measures_for_reporting(measures, result, obs_df=diagnostics.get("obs"))
-    person = frame["Facet"].astype(str).eq("Person")
-    for col in ("FiniteJMLEEstimate", "PersonInferenceReady"):
-        if col in frame.columns:
-            held = person & frame[col].eq(False).fillna(False)
-            frame = frame.loc[~held]
-    if "UnboundedFacetEstimate" in frame.columns:
-        frame = frame.loc[~frame["UnboundedFacetEstimate"].eq(True).fillna(False)]
+    frame = MeasureReport(result, diagnostics).plot_rows(include_persons=True)
     for name in ("Estimate", col_name):
         frame[name] = pd.to_numeric(frame[name], errors="coerce")
     out = frame.loc[np.isfinite(frame["Estimate"]) & np.isfinite(frame[col_name])].copy()
@@ -169,7 +162,7 @@ def map_caution(result, lang="en"):
 def _caution(result, lang, reason):
     if not reason:
         boundary = (result.get("person_boundary") or {}) if isinstance(result, dict) else {}
-        if isinstance(boundary, dict) and boundary.get("status") == "extreme_persons_present":
+        if isinstance(boundary, dict) and boundary.get("status") == "extreme_persons_present" and _extreme_note(result):
             return ("最低点・最高点だけの人の位置は、有限のJMLEではなく計算の終端値です。個人の位置・適合度・分布は技術的な点検用として扱ってください。"
                     if lang == "ja" else "Extreme-score person locations are terminal calculation values, not finite JMLEs. Person locations, fit and distributions are for technical review only.")
         return ""
@@ -295,16 +288,19 @@ def _extreme_note(result):
     persons = result.get("facets", {}).get("person", pd.DataFrame())
     if "ExtremeScorePattern" not in persons:
         return ""
-    count = int(persons["ExtremeScorePattern"].fillna(False).astype(bool).sum())
+    from . import engine
+    count = len(engine._boundary_person_set(result))
     return (f" {count} extreme-score persons: displayed locations are approximations; finite JMLEs do not exist."
             if count else "")
 
 
 def diagnostic_note(fig, result, detail="", brief="", *, extreme=False, width=115,
-                    compare_locations=False, **style):
+                    compare_locations=False, omitted_persons=None, **style):
     """Keep active holds visible. General MML interval guidance belongs with interval displays."""
     reason = output_qualification.calibration_inference_hold_reason(result)
     caution = _caution(result, "en", reason)
+    if not reason and omitted_persons is not None:
+        caution = ""
     if compare_locations and reason == output_qualification.MML_DISCONNECTED_HOLD_REASON:
         # A standalone image can otherwise look like a ranking on an observed common scale.
         fig._mfrm_scale_warning = (
@@ -324,12 +320,41 @@ def diagnostic_note(fig, result, detail="", brief="", *, extreme=False, width=11
     figure_note(fig, textwrap.fill(full, width), shown, width=width, **style)
 
 
+def wright_rows(result, *, diagnostics=None):
+    """Orient estimates and both interval endpoints on the same lower-score axis."""
+    from . import engine
+    facets = result["facets"]
+    people = facets["person"]
+    finite, rows = wright_map_values(people, facets["others"])
+    shown = people.loc[finite.index].copy()
+    shown["Estimate"] = finite
+    shown = shown[~shown.Person.astype(str).isin(engine._boundary_person_set(result))]
+
+    q = MeasureReport(result, diagnostics).qualified if diagnostics is not None else None
+    if q is not None and not q.empty:
+        ci = q[["Facet", "Level", "CIUse", "CI_Level", "EffectiveCI_Lower", "EffectiveCI_Upper"]]
+        rows = rows.merge(ci, on=["Facet", "Level"], how="left", validate="one_to_one")
+
+    # A positive score coefficient reverses both the sign and the endpoint order.
+    direction = -rows.Facet.map(result["config"]["facet_signs"]).astype(float)
+    rows["Estimate"] *= direction
+    if q is not None and q.empty:
+        rows["show_interval"] = False
+    elif q is not None:
+        lo, hi = rows.EffectiveCI_Lower, rows.EffectiveCI_Upper
+        rows["lower"] = lo.where(direction.gt(0), -hi)
+        rows["upper"] = hi.where(direction.gt(0), -lo)
+        rows["show_interval"] = (rows.CIUse.eq("screening_only") & rows.CI_Level.eq(.95)
+                                 & np.isfinite(rows.lower) & np.isfinite(rows.upper)
+                                 & rows.Estimate.between(rows.lower, rows.upper)).fillna(False)
+    return shown, rows, len(people)-len(shown)
+
+
 def wright_figure(result):
     from matplotlib.figure import Figure
 
-    facets = result.get("facets", {})
-    person_table = facets.get("person", pd.DataFrame())
-    persons, elements = wright_map_values(person_table, facets.get("others", pd.DataFrame()))
+    shown, elements, omitted = wright_rows(result)
+    persons = shown.Estimate
     figure = Figure(figsize=(9, 4.8), layout="constrained")
     left, right = figure.subplots(1, 2, sharey=True, gridspec_kw={"width_ratios": [1, 2.5], "wspace": .08})
     if persons.empty:
@@ -342,7 +367,7 @@ def wright_figure(result):
         left.hist(values, bins=bins, orientation="horizontal",
                   color=PRIMARY, edgecolor="white", linewidth=.7)
     left.invert_xaxis()
-    left.set(xlabel="Persons (count)", ylabel="Measure (logits)", title=f"Persons · n = {len(persons)}")
+    left.set(xlabel="Persons (count)", ylabel="Measure (logits)", title=f"Persons · n = {len(persons)}" + (f" · {omitted} withheld" if omitted else ""))
     names = list(elements["Facet"].drop_duplicates()) if "Facet" in elements else []
     coordinates = np.r_[persons.to_numpy(), elements.get("Estimate", pd.Series(dtype=float)).to_numpy()]
     span = max(1., float(np.ptp(coordinates))) if len(coordinates) else 1.
@@ -371,11 +396,15 @@ def wright_figure(result):
     right.set_xlim(-.4, max(.6, len(names) - .15))
     if label_limits:
         right.set_ylim(min(label_limits) - .08 * span, max(label_limits) + .08 * span)
-    right.set(title="Facet locations")
+    right.set(title="Facet locations · higher predicts lower scores")
     for axes in (left, right):
         axes.axhline(0, color="#8593a4", linewidth=.8, linestyle="--", zorder=1)
     figure.suptitle("Wright map", fontsize=13, fontweight="bold", color="#17344b")
-    diagnostic_note(figure, result, extreme=True, compare_locations=True, width=120, color="#526274")
+    detail = "Higher facet locations predict lower scores. Positive score coefficients are sign-reversed."
+    if omitted:
+        detail += f" {omitted} withheld person locations excluded."
+    diagnostic_note(figure, result, detail=detail, omitted_persons=omitted,
+                    compare_locations=True, width=120, color="#526274")
     return style_figure(figure)
 
 

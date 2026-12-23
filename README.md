@@ -2,14 +2,12 @@
 
 Many-facet Rasch models and observed-score generalizability and decision studies in Python.
 
-These examples use **0.4.1.dev17**, a local development build. Use Python
+These examples use **0.4.1.dev25**, a local development build. Use Python
 3.12–3.14 for all features, or 3.11 for the core library and reports.
 
-With ratings in a pandas DataFrame, [check the design and fit once](#quick-start).
-To reuse the same rubric, [set your own defaults for one project](docs/python_library.md#reuse-your-own-fit-settings).
-With a fitted analysis or a saved project, [inspect the result](#inspect-or-save-the-result).
-For expected ratings or a future score, [choose the quantity to report](docs/python_library.md#which-score-do-you-need).
-For planning or a custom model, [choose a starting point](docs/python_library.md#where-to-start).
+[Start with 960 synthetic ratings](#quick-start) or
+[analyze published fluency ratings from OSF](docs/python_library.md#analyze-published-fluency-ratings-from-osf).
+Already fitted a model? [Inspect or save the result](#inspect-or-save-the-result).
 
 ## Installation
 
@@ -21,11 +19,12 @@ For planning or a custom model, [choose a starting point](docs/python_library.md
 | Bayesian rater models | `pymc` | Python ≥3.12, PyMC ≥6.4, arviz-stats ≥1.3 |
 | Running tests from source | `test` | pytest ≥8, plus the extras under test |
 
-From the source directory, install with `python -m pip install ".[figures,word]"`.
+For the quick start, run `python -m pip install .` from the source directory.
+For figures and editable Word tables, install with `python -m pip install ".[figures,word]"`.
 If you already have the locally built wheel, run these commands beside it in a fresh environment.
 
 ```bash
-python -m pip install "./mfrmpy-0.4.1.dev17-py3-none-any.whl[figures,word]"
+python -m pip install "./mfrmpy-0.4.1.dev25-py3-none-any.whl[figures,word]"
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
@@ -74,10 +73,18 @@ The difference is R1 minus R2. With the default coding, higher rater
 coefficients mean stricter scoring. Here R1 was less strict by an estimated
 0.614 logits. The interval is exploratory.
 
+For **JMLE with fixed person parameters**, omit the line starting with
+`method="MML"`. On these same ratings the JMLE difference is −0.633 logits
+with an exploratory 95% interval of [−0.834, −0.432]. Choose the model for
+your [rating design](#choosing-a-model) before interpreting the results.
+
 For a CSV, replace `mf.load_example()` with
-`pd.read_csv("ratings.csv", dtype={"Person": str, "Rater": str})` after
+`pd.read_csv("ratings.csv", dtype=str, keep_default_na=False)` after
 `import pandas as pd`. Match the ID columns, `rater`, `pair` and `columns`
-to your file. Use the full score range of the rubric, even if some scores
+to your file. Check `pd.crosstab(data[rater], data["Task"])` against your roster.
+Text input keeps task IDs `01` and `1` distinct and preserves literal `NA`.
+Correct unreadable scores or mark verified missing values explicitly.
+Use the full score range of the rubric, even if some scores
 never occur. [Check the design](docs/python_library.md#first-analysis) before
 interpreting a difference. To see whether the pair shares ratings directly
 or through another rater, [inspect the links](docs/python_library.md#which-ratings-support-a-rater-comparison).
@@ -98,13 +105,17 @@ and `AvailablePlots`. You can also call `analysis.tables()` for all current tabl
 print(analysis.summary().to_string(index=False))
 ```
 
-Read `RequestedIntervals` before reporting the difference. The optimizer
+Read `FitStatus` and `Use` first. A completed fit can support exploratory
+comparisons while formal tests remain unsupported. Read `RequestedIntervals`
+before reporting the difference. The optimizer
 can finish successfully while the comparison remains withheld. If that
 happens, check `IntervalHoldReason` and whether `IntervalPointEstimate`
 is retained. Keep `IntervalCaution` with any result that has one.
 
 For this comparison, **use `"interval"` for both the table and the plot**.
-The table list shows `intervals`, which also works for the table.
+Both `interval` and `intervals` work for either output.
+`AvailablePlots` lists supported figures. If `PlotRequirement` appears, install
+the figures extra or keep working with the tables.
 Each table comes with its title, a pandas DataFrame and a note.
 Keep the status, reason and permitted use with the numbers.
 
@@ -125,7 +136,8 @@ figure
 
 To add measures listed under `PendingOutputs`, you can save now and
 continue later. Reopening the file and adding measures reuse the fitted
-model. Choose an unused filename. If you already loaded a saved project,
+model. A project keeps the entire input table, including unused columns.
+Remove unnecessary personal details before fitting. Choose an unused filename. If you already loaded a saved project,
 skip the save and reload lines and use `restored = analysis`.
 
 ```python
@@ -153,6 +165,8 @@ scoring under the same reference conditions. A higher default rater
 coefficient means stricter scoring. Keep a withheld difference withheld
 even when both raters have predicted scores. For a particular task,
 [check conditional bias](docs/python_library.md#check-a-rater-on-a-particular-task).
+A positive `ObsExpAvg` means the observed score for that combination exceeded
+its model prediction. It cannot establish that the rater was lenient overall.
 
 ### Export files
 
@@ -169,7 +183,8 @@ files = details.export("results_csv", format="csv")
 index = pd.read_csv(files[0])
 print(index[["Title", "File"]].to_string(index=False))
 for entry in index.loc[index["Title"] == "Fair Average Scores"].itertuples():
-    fair = pd.read_csv(files[0].parent / entry.File)
+    fair = pd.read_csv(files[0].parent / entry.File, dtype={"Level": str},
+                       keep_default_na=False, na_values=[""])
     print(fair.head())
     print(entry.Note)
 ```
@@ -189,6 +204,15 @@ analysis.export("comparison.pdf", format="pdf", kind="interval")
 analysis.export("design.docx", format="docx", kind="design")
 details.export("writing_results.zip", format="zip", plots=["rater_severity", "fair_average"])
 ```
+
+## More examples
+
+To reuse the same rubric, [set your own defaults for one project](docs/python_library.md#reuse-your-own-fit-settings).
+For expected ratings or a future score, [choose the quantity to report](docs/python_library.md#which-score-do-you-need).
+[Read a Wright map with Fair Average bands or a large rater panel](docs/python_library.md#read-fair-average-bands-and-inspect-a-large-rater-panel).
+For Bayesian ratings, [check prior predictions and sensitivity](docs/python_library.md#check-priors-replicated-ratings-and-sensitivity-in-two-schools).
+For cross-software checks, [compare a severity interval in TAM and ConQuest](docs/python_library.md#compare-the-same-severity-interval-in-tam-and-conquest).
+For planning or a custom model, [choose a starting point](docs/python_library.md#where-to-start).
 
 ## Choosing a model
 

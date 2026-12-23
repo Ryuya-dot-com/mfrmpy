@@ -227,12 +227,16 @@ levels. JMLE checks each contrast as described above. In a simulation of
 rater difference was 1.2 logits. Each design used 500 replications of the
 same generating model with a separate ability fitted for each person.
 
-| Persons double rated and pairing | JMLE intervals returned at default tolerance | Returned at `reltol=1e-10` | True value inside returned 95% intervals at `1e-10` | Mean estimate minus truth when returned at `1e-10` |
+| Persons double rated and pairing | JMLE intervals returned at `reltol=1e-6` | Returned at `reltol=1e-10` | True value inside returned 95% intervals at `1e-10` | Mean estimate minus truth when returned at `1e-10` |
 |---|---:|---:|---:|---:|
 | 6, balanced | 14/500 | 383/500 | 353/383 (92.2%) | +0.565 |
 | 24, balanced | 44/500 | 496/500 | 398/496 (80.2%) | +0.519 |
 | 24, indirect link | 35/500 | 488/500 | 406/488 (83.2%) | +0.562 |
 | 60, balanced | 72/500 | 497/500 | 322/497 (64.8%) | +0.522 |
+
+These two tolerances describe the historical experiment. The current
+default for JMLE with intervals requested at fit time is `1e-11`. This
+table does not estimate coverage at that tolerance.
 
 Tighter optimization helped more fits pass the score check. In these
 designs even the most connected assignment still had only four ratings

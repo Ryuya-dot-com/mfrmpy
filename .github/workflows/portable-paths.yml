@@ -1,0 +1,28 @@
+name: Portable records
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  paths:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - name: Check tracked text without printing private values
+        shell: bash
+        run: |
+          check_paths() {
+            if git grep -IlE "$@"; then
+              echo "Use repository-relative paths in the listed files."
+              exit 1
+            else
+              test "$?" = 1
+            fi
+          }
+          check_paths '/(Users|home|var/folders|private/var/folders)/|[A-Za-z]:[\\/]+Users[\\/]+' -- .
+          check_paths '/(private/)?tmp/|[A-Za-z]:[\\/]+(Temp|Windows[\\/]+Temp)[\\/]+' -- validation/evidence

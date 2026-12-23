@@ -308,3 +308,34 @@ def test_sensitivity_matches_population_metric_and_saved_target(tmp_path):
     other = RatingDesign(q_matrix=q, a_matrix=a).rater_model(rows, person="work", score="score", rater="judge", **kw)
     with pytest.raises(ValueError, match="target measurement units"):
         compare_assumptions(rows, {"original": r1, "rescaled": other.group_scale(reference="A")}, **target)
+
+
+def test_pymc_workflow_prior_and_diagnostic_hold(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    pytest.importorskip("pymc", minversion="6.4")
+    pytest.importorskip("arviz_stats", minversion="1.3")
+    import xarray as xr
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "examples" / "peer_pymc"))
+    import workflow as wf
+
+    monkeypatch.setattr(wf, "PRIOR_DRAWS", 8)
+    monkeypatch.setattr(wf, "PRIORS", {"baseline": 1.})
+    root = tmp_path / "check"
+    checks, posterior = wf.run("prior", root)
+    assert posterior is None and len(checks) == 10
+    assert not (root / "baseline" / "posterior.nc").exists()
+    wf.check_inventory(root, "prior")
+    with pytest.raises(FileExistsError):
+        wf.run("prior", root)
+
+    rng = np.random.default_rng(24)
+    dims = ("chain", "draw")
+    posterior = xr.Dataset({"gap": (dims, rng.normal(size=(4, 1000)))})
+    stats = xr.Dataset({"energy": (dims, rng.normal(size=(4, 1000))),
+                        "diverging": (dims, np.zeros((4, 1000), dtype=bool)),
+                        "reached_max_treedepth": (dims, np.zeros((4, 1000), dtype=bool))})
+    stats["diverging"][0, 0] = True
+    trace = xr.DataTree.from_dict({"posterior": posterior, "sample_stats": stats})
+    assert "divergences" in wf.diagnostics(trace)["hold"]

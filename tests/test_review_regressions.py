@@ -55,10 +55,40 @@ def test_preflight_counts_rows_and_categories_with_insufficient_scores(kept):
     assert result["unused_categories"] == ([1, 3, 4, 5] if kept else [1, 2, 3, 4, 5])
 
 
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("compress", [False, True])
+def test_nullable_float_keeps_nan_distinct_from_missing(tmp_path, dtype, compress):
+    data = pd.DataFrame({"Person": ["A", "A", "B", "B"], "Rater": ["X", "Y"] * 2, "Score": [0, 1, 1, 0]})
+    data["Aux"] = pd.arrays.FloatingArray(np.array([np.nan, 1., 2., 3.], dtype=dtype),
+                                          np.array([False, False, False, True]))
+    fit = mfrmpy.fit(data, person="Person", facets=["Rater"], score="Score", rating_min=0, rating_max=1)
+    path = tmp_path / "aux.mfrm"
+    fit.save(path, compress=compress)
+    restored = mfrmpy.load_project(path)
+    aux = restored["input_data"]["Aux"]
+    assert aux.dtype == data.Aux.dtype
+    assert np.isnan(aux.iloc[0]) and aux.iloc[3] is pd.NA
+    assert aux.isna().tolist() == [False, False, False, True]
+    assert restored["content_fingerprint"] == fit["content_fingerprint"]
+
+
+def test_project_rejects_unsupported_array_before_replacing_existing_file(tmp_path):
+    data = pd.DataFrame({"Person": ["A", "A", "B", "B"], "Rater": ["X", "Y"] * 2, "Score": [0, 1, 1, 0]})
+    options = dict(person="Person", facets=["Rater"], score="Score", rating_min=0, rating_max=1)
+    path = tmp_path / "original.mfrm"
+    mfrmpy.fit(data, **options).save(path)
+    original = path.read_bytes()
+    data.attrs["raw"] = np.zeros(2, dtype="V4")
+    with pytest.raises(mfrmpy.ProjectError, match="dtype"):
+        mfrmpy.fit(data, **options).save(path)
+    assert path.read_bytes() == original
+    mfrmpy.load_project(path)
+
+
 def test_project_roundtrip_with_array_attrs_and_regional_timestamps(tmp_path):
     data = pd.DataFrame({"Person": ["A", "A", "B", "B"], "Rater": ["X", "Y"]*2, "Score": [0, 1, 3, 5]})
     winter = pd.Timestamp("2024-01-31 10:00", tz="America/New_York").as_unit("ns")
-    data.attrs.update(weights=np.array([0.4, 0.6]), session=winter)
+    data.attrs.update(weights=np.array([0.4, 0.6]), spectrum=np.array([1+2j, -3j]), session=winter)
     a = mfrmpy.fit(data, workflow="gd", gd_settings=dict(object_facet="Person", random_facets=["Rater"]))
     path = tmp_path / "session.mfrm"
     a.save(path)
@@ -66,6 +96,7 @@ def test_project_roundtrip_with_array_attrs_and_regional_timestamps(tmp_path):
     assert loaded["content_fingerprint"] == a["content_fingerprint"]
     attrs = loaded["input_data"].attrs
     np.testing.assert_array_equal(attrs["weights"], data.attrs["weights"])
+    np.testing.assert_array_equal(attrs["spectrum"], data.attrs["spectrum"])
     assert str(attrs["session"].tz) == "America/New_York" and attrs["session"].unit == winter.unit
     assert attrs["session"] + pd.DateOffset(months=6) == winter + pd.DateOffset(months=6)
 

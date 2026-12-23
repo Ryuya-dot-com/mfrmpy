@@ -110,3 +110,23 @@ def test_only_free_extreme_person_invalidates_fair_mean():
     assert predict(anchors).FairM.notna().all()
     free_max = predict(anchors[1:])
     assert free_max.FairM.isna().all() and free_max.FairZ.notna().all()
+
+
+@pytest.mark.parametrize("model", ["RSM","PCM"])
+@pytest.mark.parametrize("reverse", [False,True])
+def test_mean_constraint_preserves_finite_endpoint_persons(model, reverse, tmp_path):
+    groups = [dict(Facet="Person", Level=w, Group="all", GroupValue=0.) for w in "abcd"]
+    y = np.array([1,1,0,1,1,1,1,0])
+    fit = analyze("aabbccdd", "AB"*4, 1-y if reverse else y, model=model,
+                  group_anchors=groups, reltol=1e-11)
+    fit.save(tmp_path/"group.mfrm")
+    saved = mfrmpy.load_project(tmp_path/"group.mfrm")
+    rows = saved["result"]["person_boundary"]["persons"]
+    assert rows.ExtremeScorePattern.sum()==2 and rows.FiniteJMLEEstimate.all()
+    sign = -1 if reverse else 1
+    np.testing.assert_allclose(rows.ReportableEstimate, np.log(3)*sign*np.array([1,-1,1,-1]), atol=1e-6)
+    assert table(saved, facet="Person").Estimate.ne("").all()
+    np.testing.assert_allclose(table(saved, "fair_average").FairM, .5, atol=1e-6)
+    separated = analyze("aabbccdd", "AB"*4, [1,1,0,0,1,1,0,0], model=model, group_anchors=groups)
+    assert not separated["result"]["person_boundary"]["persons"].PersonInferenceReady.any()
+    assert table(separated, facet="Person").Estimate.eq("").all()

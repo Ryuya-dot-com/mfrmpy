@@ -18,6 +18,40 @@ def fitted(method):
                   method=method, rating_min=0, rating_max=1)
 
 
+@pytest.mark.parametrize("method,phase,index", [
+    ("MML", "numerical_review", None), ("JMLE", "estimating", "row"), ("JMLE", "estimating", None),
+])
+def test_first_fit_uses_same_ratings_for_estimation_and_storage(method, phase, index, tmp_path):
+    data = mf.load_example().rename_axis(index)
+    original = data.copy()
+    options = dict(person="Person", facets=["Rater", "Task", "Criterion"], score="Score",
+                   rating_min=0, rating_max=5, method=method, reltol=1e-11,
+                   interval_requests=[dict(facet="Rater", difference=("R4", "R1"))])
+    if method == "MML":
+        options.update(quad_points="adaptive", population_sd="estimate")
+
+    def notify(stage):
+        if stage == phase and data.equals(original):
+            data["Rater"] = data.Rater.replace({"R1": "R4", "R4": "R1"})
+
+    path = tmp_path / "first.mfrm"
+    mf.fit(data, progress=notify, **options).save(path)
+    assert not data.equals(original)
+    saved = mf.load_project(path)
+    pd.testing.assert_frame_equal(saved["input_data"], original)
+    expected = mf.fit(original, **options).tables("intervals")[-1][1]
+    pd.testing.assert_frame_equal(saved.tables("intervals")[-1][1], expected, check_exact=True)
+
+    # Older callbacks could change the stored labels after estimation.
+    saved["input_data"] = data
+    saved["content_fingerprint"] = project.content_fingerprint(saved)
+    saved.save(tmp_path / "previous.mfrm")
+    with pytest.warns(UserWarning, match="Rater.*refit"):
+        stale = mf.load_project(tmp_path / "previous.mfrm")
+    with pytest.raises(mf.ProjectError, match="refit"):
+        stale.tables("intervals")
+
+
 @pytest.mark.parametrize("method", ["JMLE", "MML"])
 @pytest.mark.parametrize("edit", ["score", "source", "rehash"])
 def test_mutation_inside_interval_callback_cannot_be_resealed(method, edit):

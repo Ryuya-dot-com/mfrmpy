@@ -6,6 +6,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from . import basic_analysis, engine, output_qualification, project, structural_intervals
+from ._selection import validate_rating_values
 from .rater_contrast import _finite, _overlap, _pair, check_rater_contrast, interval_landmarks
 
 
@@ -33,6 +34,7 @@ def prepare_rater_dff_data(data, *, rater, group, cell_facet):
             or cell_facet in {"Person", "Score", "Weight"}):
         raise ValueError("Select distinct rater and group columns and a new composite facet name")
     keys = data[[rater, group]]
+    validate_rating_values(keys, [rater, group])
     complete = ~keys.apply(engine._blank_or_na_mask).any(axis=1).to_numpy()
     labels = np.full(len(data), None, dtype=object)
     normalized = keys.iloc[complete].apply(engine.normalized_rating_ids)
@@ -180,6 +182,7 @@ def _check_assignments(analysis):
     settings = entry["settings"]
     cell = settings["cell_facet"]
     raw = _fitted_input(analysis)
+    validate_rating_values(raw, [settings["rater"], settings["group"]])
     fitted = analysis["result"]["prep"]["data"]
     if len(raw) != entry["audit"]["included_rows"]:
         raise ValueError("Fitted ratings and assignment evidence are different. Repeat with_rater_dff().")

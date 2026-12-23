@@ -1684,6 +1684,19 @@ def build_jmle_person_boundary_audit(
         .reindex(levels)
     )
     fixed = _fixed_level_lookup({"config": config})
+    # A group mean couples the intercepts. Only trust endpoints retained by
+    # the joint separation check on an identified, converged calibration.
+    theta = config.get("theta_spec") or {}
+    coupled = {str(level) for level, group in zip(theta.get("levels", []), theta.get("groups", []))
+               if group or theta.get("centered")}
+    if not (coupled and fit_inference_ready and config.get("model") in {"RSM", "PCM"}
+            and not config.get("facet_regularization_enabled")
+            and config.get("jmle_separation_reason") == "" and not config.get("jmle_facet_boundary_review")):
+        coupled.clear()
+    elif not theta.get("centered"):
+        rank = _jmle_boundary.calibration_rank(prep, config)
+        if rank is not None and rank["nullity"] != 0:
+            coupled.clear()
     rows = []
     for person in levels:
         score_row = score_stats.loc[person]
@@ -1697,7 +1710,7 @@ def build_jmle_person_boundary_audit(
         extreme = not anchored and (all_minimum or all_maximum)
         direction = "fixed" if anchored else "all_minimum" if all_minimum else "all_maximum" if all_maximum else "interior"
         estimate = float(estimate_map.get(person, np.nan))
-        finite_jmle = bool(not extreme and np.isfinite(estimate))
+        finite_jmle = bool((not extreme or person in coupled) and np.isfinite(estimate))
         person_ready = bool(finite_jmle and fit_inference_ready)
         rows.append({
             "Person": person,
@@ -1718,7 +1731,7 @@ def build_jmle_person_boundary_audit(
             "EstimateRole": (
                 "fixed_constraint" if anchored else
                 "optimizer_or_constraint_value_not_finite_person_mle"
-                if extreme else
+                if not finite_jmle else
                 "finite_jmle_estimate" if person_ready else
                 "finite_boundary_status_but_fit_not_inference_ready"
             ),
@@ -1741,8 +1754,7 @@ def build_jmle_person_boundary_audit(
         "FiniteJMLEPersons": finite_n,
         "PersonMeasureInferenceReady": person_ready,
         "Action": (
-            "Do not report finite JMLE Person measures for boundary-score Persons; "
-            "use ReportableEstimate and retain Estimate only as a technical terminal value."
+            "Use ReportableEstimate. An extreme score alone does not establish divergence under a mean constraint."
             if extreme_n else
             "No score-boundary Person was detected; retain structural, numerical, and model-fit checks."
         ),
@@ -3541,7 +3553,7 @@ def mfrm_loglik_jmle_value_grad(par, idx, config, sizes):
         )
         grad_parts.append(collapse_sum_zero_gradient(slope_full_grad))
 
-    grad = np.concatenate([g for g in grad_parts if g.size]) if grad_parts else np.array([], dtype=float)
+    grad = np.concatenate(grad_parts) if grad_parts else np.array([], dtype=float)
     if grad.size != len(par):
         raise RuntimeError(f"Internal gradient size mismatch: expected {len(par)}, got {grad.size}.")
     penalty_value, penalty_grad = facet_regularization_value_grad(par, sizes, config)
@@ -4879,7 +4891,7 @@ def _assemble_mml_gradient_from_contractions(
     if config["model"] == "GPCM" and sizes.get("log_slopes", 0) > 0:
         grad_parts.append(collapse_sum_zero_gradient(log_slope_grad_full))
 
-    grad = np.concatenate([g for g in grad_parts if g.size]) if grad_parts else np.array([], dtype=float)
+    grad = np.concatenate(grad_parts) if grad_parts else np.array([], dtype=float)
     if grad.size != len(par):
         raise RuntimeError(f"Internal MML gradient size mismatch: expected {len(par)}, got {grad.size}.")
     penalty_value, penalty_grad = facet_regularization_value_grad(par, sizes, config)
@@ -5151,58 +5163,60 @@ def mfrm_em_mml(start, idx, config, sizes, quad, maxit=200, reltol=1e-6):
                 break
         prev_ll = marginal_ll
 
-        # ── M-step (analytical gradient; constrained for GPCM) ─
-        method, options = optimizer_method_and_options(
-            sizes,
-            config,
-            # Retain the warm-start budget but let larger fits use the requested limit.
-            maxiter=max(50, maxit),
-            gtol=1e-5,
-            ftol=1e-7,
-        )
-        m_step_options = {"method": method, **options}
-        opt = minimize(
-            _m_step_expected_ll_value_grad,
-            par,
-            args=(idx, config, sizes, quad, post_weights),
-            jac=True,
-            method=method,
-            bounds=build_optimizer_bounds(sizes, config),
-            constraints=build_optimizer_constraints(sizes, config),
-            options=options,
-        )
-        total_nfev += opt.nfev
-        candidate = np.asarray(opt.x, dtype=float)
-        failure_reason = ""
-        if not opt.success:
-            failure_reason = "stat.mml_em.m_step_optimizer_failed"
-        elif candidate.shape != par.shape or not np.all(np.isfinite(candidate)):
-            failure_reason = "stat.mml_em.m_step_nonfinite"
-        else:
-            bounds = build_optimizer_bounds(sizes, config) or []
-            feasible = all((lo is None or value >= lo - 1e-8) and
-                           (hi is None or value <= hi + 1e-8)
-                           for value, (lo, hi) in zip(candidate, bounds))
-            for constraint in build_optimizer_constraints(sizes, config):
-                value = constraint.A @ candidate
-                feasible = feasible and bool(np.all(value >= constraint.lb - 1e-8)
-                                             and np.all(value <= constraint.ub + 1e-8))
-            if not feasible:
-                failure_reason = "stat.mml_em.m_step_infeasible"
+        # When only the population SD is free, its update below is the entire M-step.
+        if par.size:
+            # ── M-step (analytical gradient; constrained for GPCM) ─
+            method, options = optimizer_method_and_options(
+                sizes,
+                config,
+                # Retain the warm-start budget but let larger fits use the requested limit.
+                maxiter=max(50, maxit),
+                gtol=1e-5,
+                ftol=1e-7,
+            )
+            m_step_options = {"method": method, **options}
+            opt = minimize(
+                _m_step_expected_ll_value_grad,
+                par,
+                args=(idx, config, sizes, quad, post_weights),
+                jac=True,
+                method=method,
+                bounds=build_optimizer_bounds(sizes, config),
+                constraints=build_optimizer_constraints(sizes, config),
+                options=options,
+            )
+            total_nfev += opt.nfev
+            candidate = np.asarray(opt.x, dtype=float)
+            failure_reason = ""
+            if not opt.success:
+                failure_reason = "stat.mml_em.m_step_optimizer_failed"
+            elif candidate.shape != par.shape or not np.all(np.isfinite(candidate)):
+                failure_reason = "stat.mml_em.m_step_nonfinite"
             else:
-                old_q, _ = _m_step_expected_ll_value_grad(par, idx, config, sizes, quad, post_weights)
-                new_q, new_grad = _m_step_expected_ll_value_grad(candidate, idx, config, sizes, quad, post_weights)
-                total_nfev += 2
-                if not (np.isfinite(old_q) and np.isfinite(new_q) and np.all(np.isfinite(new_grad))):
-                    failure_reason = "stat.mml_em.m_step_nonfinite"
-                elif new_q > old_q + 1e-10 * (1.0 + abs(old_q)):
-                    failure_reason = "stat.mml_em.m_step_objective_increased"
-        if failure_reason:
-            m_step_failure = dict(reason=failure_reason, iteration=it + 1,
-                                  status=getattr(opt, "status", None), message=str(opt.message))
-            break
-        par = candidate
-        params = expand_params(par, sizes, config)
+                bounds = build_optimizer_bounds(sizes, config) or []
+                feasible = all((lo is None or value >= lo - 1e-8) and
+                               (hi is None or value <= hi + 1e-8)
+                               for value, (lo, hi) in zip(candidate, bounds))
+                for constraint in build_optimizer_constraints(sizes, config):
+                    value = constraint.A @ candidate
+                    feasible = feasible and bool(np.all(value >= constraint.lb - 1e-8)
+                                                 and np.all(value <= constraint.ub + 1e-8))
+                if not feasible:
+                    failure_reason = "stat.mml_em.m_step_infeasible"
+                else:
+                    old_q, _ = _m_step_expected_ll_value_grad(par, idx, config, sizes, quad, post_weights)
+                    new_q, new_grad = _m_step_expected_ll_value_grad(candidate, idx, config, sizes, quad, post_weights)
+                    total_nfev += 2
+                    if not (np.isfinite(old_q) and np.isfinite(new_q) and np.all(np.isfinite(new_grad))):
+                        failure_reason = "stat.mml_em.m_step_nonfinite"
+                    elif new_q > old_q + 1e-10 * (1.0 + abs(old_q)):
+                        failure_reason = "stat.mml_em.m_step_objective_increased"
+            if failure_reason:
+                m_step_failure = dict(reason=failure_reason, iteration=it + 1,
+                                      status=getattr(opt, "status", None), message=str(opt.message))
+                break
+            par = candidate
+            params = expand_params(par, sizes, config)
 
         # ── Population-variance M-step (Bock-Aitkin) ───────────
         # sigma^2 = (1/n_eff) Σ_j Σ_q post[j,q] · node_q^2, where node_q is the
@@ -6696,6 +6710,12 @@ def mfrm_estimate(
         step_init if model == "RSM" else np.tile(step_init, len(facet_levels[step_facet])),
         np.zeros(sizes.get("log_slopes", 0)),
     ])
+
+    if not start.size and not config["estimate_population_sd"]:
+        raise ValueError(
+            "No free parameters to estimate under the specified constraints. "
+            "Check the fixed levels, population settings and score range."
+        )
 
     fit_start_time = time.perf_counter()
     if method == "JMLE":
@@ -8447,6 +8467,34 @@ def facet_anchor_status(facet, levels, config, extreme_levels=None):
     return status
 
 
+def fair_reference(res):
+    """Shared reference locations and step offsets for Fair Average predictions."""
+    params, config = res["params"], res["config"]
+    facet_means = {f: float(np.nanmean(params["facets"][f])) for f in config["facet_names"]}
+
+    if config["model"] == "RSM":
+        step_cum_common = np.concatenate([[0.0], np.cumsum(params["steps"])])
+        step_cum_mean = step_cum_common
+        slope_by_step_level = np.array([], dtype=float)
+    else:
+        step_mat = params["steps_mat"]
+        if step_mat is None or len(step_mat) == 0:
+            step_cum_common = np.array([])
+            step_cum_mean = np.array([])
+        else:
+            step_mean = np.nanmean(step_mat, axis=0)
+            step_cum_common = np.vstack([
+                np.concatenate([[0.0], np.cumsum(row)]) for row in step_mat
+            ])
+            step_cum_mean = np.concatenate([[0.0], np.cumsum(step_mean)])
+        if config["model"] == "GPCM":
+            slope_by_step_level = np.asarray(params.get("slopes", []), dtype=float)
+        else:
+            slope_by_step_level = np.array([], dtype=float)
+
+    return facet_means, step_cum_common, step_cum_mean, slope_by_step_level
+
+
 def calc_facets_report_tbls(
     res,
     diagnostics,
@@ -8472,28 +8520,8 @@ def calc_facets_report_tbls(
 
     theta_hat = params["theta"] if config["method"] == "JMLE" else res["facets"]["person"]["Estimate"].to_numpy()
     theta_mean = float(np.mean(theta_hat)) if len(theta_hat) > 0 else 0.0
-    facet_means = {f: float(np.nanmean(params["facets"][f])) for f in config["facet_names"]}
+    facet_means, step_cum_common, step_cum_mean, slope_by_step_level = fair_reference(res)
     facet_signs = config.get("facet_signs", {f: -1 for f in config["facet_names"]})
-
-    if config["model"] == "RSM":
-        step_cum_common = np.concatenate([[0.0], np.cumsum(params["steps"])])
-        step_cum_mean = step_cum_common
-        slope_by_step_level = np.array([], dtype=float)
-    else:
-        step_mat = params["steps_mat"]
-        if step_mat is None or len(step_mat) == 0:
-            step_cum_common = np.array([])
-            step_cum_mean = np.array([])
-        else:
-            step_mean = np.nanmean(step_mat, axis=0)
-            step_cum_common = np.vstack([
-                np.concatenate([[0.0], np.cumsum(row)]) for row in step_mat
-            ])
-            step_cum_mean = np.concatenate([[0.0], np.cumsum(step_mean)])
-        if config["model"] == "GPCM":
-            slope_by_step_level = np.asarray(params.get("slopes", []), dtype=float)
-        else:
-            slope_by_step_level = np.array([], dtype=float)
 
     facet_names = ["Person"] + config["facet_names"]
     facet_levels_all = {

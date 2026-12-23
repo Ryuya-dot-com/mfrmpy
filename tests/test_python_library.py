@@ -2838,7 +2838,8 @@ def test_partial_outputs_summary_exports_and_pca(tmp_path, monkeypatch):
     assert "Computed outputs: none" in report
     assert "Measures and Fit" not in report
     outputs = fit.diagnose(outputs="agreement")
-    assert outputs.tables("measures") == []
+    with pytest.warns(UserWarning, match="outputs='measures'"):
+        assert outputs.tables("measures") == []
     assert outputs.tables("agreement")
     outputs = outputs.diagnose(outputs="pca")
     assert outputs["computed_outputs"] == ["agreement", "pca"]

@@ -103,8 +103,10 @@ def test_html_and_word_keep_the_requested_interval_level(high_level, tmp_path):
 def test_invalid_selection_preserves_file(analysis, tmp_path, monkeypatch):
     target = tmp_path / "existing"
     target.write_bytes(b"old")
+    with pytest.warns(UserWarning, match="outputs='measures'"), pytest.raises(ValueError, match="No retained tables"):
+        analysis.export(target, format="tex", kind="measures")
     for kwargs in [dict(format="docx", presentation="bad"), dict(format="csv", presentation="explained"),
-                   dict(format="docx", plots=[]), dict(format="tex", kind="measures"),
+                   dict(format="docx", plots=[]),
                    dict(format="svg", plots=[]), dict(format="pdf", plots=["wright", "category"]),
                    dict(format="svg", plots=["category"], kind="wright"),
                    dict(format="svg", kind=["wright"])]:
@@ -379,7 +381,7 @@ def test_bias_selection_and_long_labels_survive_reordered_exports(tmp_path, monk
     assert all(lo.y1 < hi.y0 for lo, hi in zip(boxes, boxes[1:]))
     fig.clear()
     html = restored.report("html", plots=plots)
-    headings = [part.split("</h2>")[0] for part in html.split("<figure>")[1:]]
+    headings = [part.split("</h2>")[0] for part in html.split('<figure id="figure-')[1:]]
     assert len(headings) == 2 and "Rater × Task" in headings[0] and "Rater × Criterion" in headings[1]
     with zipfile.ZipFile(restored.export(tmp_path / "report.zip", format="zip", kind="bias", plots=plots)) as z:
         figures = [r for r in json.loads(z.read("manifest.json"))["Files"] if r["File"].endswith(".svg")]

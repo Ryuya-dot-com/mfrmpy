@@ -8,7 +8,93 @@ restricted or removed from the core workflow. Consult
 using a result. Complete source changes remain in Git history; scientific
 methods and validation findings belong in their dedicated technical records.
 
-## mfrmpy 0.4.1.dev17 (local development)
+## mfrmpy 0.4.1.dev25 (local development)
+
+- Keep all CSV IDs as text in the first analysis. The
+  [OSF fluency example](docs/python_library.md#analyze-published-fluency-ratings-from-osf)
+  uses the authors' CSV and reports an exploratory ordinal comparison.
+- Use `"interval"` or `"intervals"` for both tables and plots. With the core
+  install, the summary and plotting error explain how to enable Matplotlib.
+- The typed fit options omit three stored flags. Use `population_sd="estimate"`
+  to request estimation. Legacy runtime validation and saved projects are unchanged.
+
+## mfrmpy 0.4.1.dev24 (earlier development build)
+
+- A JMLE fit with one or more interval requests now uses `reltol=1e-11`
+  when omitted. This includes FACETS-style scoring. Iteration counts, estimates
+  and which comparisons pass the score check may change. The estimator, score
+  check, iteration limit and exploratory status are unchanged.
+- Nonblank scores that cannot be converted to numbers now stop MFRM fitting.
+  The design check reports the column and input rows. Correct the original
+  ratings and refit if an older project excluded such scores.
+- Requesting a table for a pending diagnostic warns with the call to compute
+  it. Results still contain only available tables. G/D settings errors list
+  the unknown and accepted keys.
+- The MFRM summary leads with fit status, permitted use and requested
+  comparisons. Existing diagnostic fields remain available by name. The
+  summary and Fair Average notes explain the fitted coefficient directions.
+
+## mfrmpy 0.4.1.dev23 (earlier development build)
+
+- Tables and plots share the rules for displaying person and facet estimates,
+  Fair Average scores and requested comparisons. Rescaling uses the unrounded
+  values. Available plots and report choices use the same diagnostic requirements.
+- The public API, estimators and project format are unchanged from 0.4.1.dev22.
+  This update does not require a new fit or interval check for that build.
+
+## mfrmpy 0.4.1.dev22 (earlier development build)
+
+- [Wright panels](docs/python_library.md#read-fair-average-bands-and-inspect-a-large-rater-panel) support
+  FairM and FairZ expected-score bands, counts and up to four selected levels.
+  Positive score coefficients are reversed on the map so higher facet locations
+  predict lower ratings. Unconverged maps are withheld and terminal person
+  values are excluded from the distribution.
+- New JMLE fits check whether a mean constraint supports a finite estimate
+  for an extreme score. Refit earlier analyses to apply this check.
+- MML can estimate the population SD when all other coordinates are fixed.
+  A model without a free parameter returns an explicit input error.
+- After the engine change, [recheck saved fixed-SD intervals](docs/python_library.md#recheck-a-saved-fixed-sd-interval)
+  and explicitly refit saved joint interactions before using them.
+
+## mfrmpy 0.4.1.dev21 (earlier development build)
+
+- Check for inconsistent numeric ID labels across planned and observed
+  assignments and between calibration and receiving samples. A missing ID
+  can change an integer column to floats. Verify the work IDs before
+  comparing groups or propagating calibration uncertainty.
+- Check the original rater and group IDs before creating composite levels
+  and before reporting saved group comparisons. Correct nonfinite IDs
+  in the original ratings and refit.
+- Use the same input snapshot for estimation and storage, including when
+  progress callbacks run. Reopened fits that disagree with the original
+  IDs require verification and refitting.
+
+## mfrmpy 0.4.1.dev20 (earlier development build)
+
+- Check numeric person and facet IDs before converting them to text. An
+  unmasked NaN or an infinity could falsely link two groups of raters.
+  Check the indicated column and row positions in the original assignments.
+  If the saved fit used such an ID, correct the data and refit before reporting.
+  Ordinary missing IDs still exclude rows. Literal text IDs retain their meaning.
+- Reject complex category scores and flag selected columns named `InputRow`
+  or `OriginalIndex`. Rename these columns before fitting to protect the
+  row positions and original index in the audit.
+
+## mfrmpy 0.4.1.dev19 (earlier development build)
+
+- When the same severity contrast name refers to different weights on one
+  facet, show the subtraction order or weights in the printed analysis and
+  interval plots. Saved requests, table labels and numerical results are unchanged.
+
+## mfrmpy 0.4.1.dev18 (earlier development build)
+
+- Reopen projects containing unmasked NaNs alongside missing values in
+  pandas Float32 and Float64 columns, or complex NumPy arrays in DataFrame
+  attributes. Older files with these values can be read without refitting.
+  The same NumPy dtype checks now apply when writing and reading a project.
+  Unsupported array types are rejected before replacing an existing file.
+
+## mfrmpy 0.4.1.dev17 (earlier development build)
 
 - Explain disconnected groups in the Word and LaTeX rows for withheld
   coefficients. Keep the original reason in the data table and CSV.
@@ -321,6 +407,14 @@ See [candidate scope](docs/python_library.md#release-candidate-scope) and
 - Add `workflow="drift"` and `drift_settings` to `fit` for calibrated works. Use `tables("drift")` and `plot(level=...)` to inspect smoothed severity and the table for joint-posterior changes. Reports distinguish observations, interpolation and extrapolation.
 
 ### Migrating from 0.3.x
+
+To reproduce the former JMLE tolerance for a comparison requested in
+`fit()`, pass `reltol=1e-6`. JMLE without interval requests still uses
+that value. Adding a comparison to a saved result does not refit it.
+To reproduce intentional exclusions, verify each nonnumeric score against
+the original records and mark confirmed missing entries explicitly before
+fitting. See [checking scores and identifiers](docs/python_library.md#first-analysis).
+Select summary rows by `Field` because their order has changed.
 
 For [one-step prediction](docs/python_library.md#predict-the-next-rating-occasion),
 import `predict_next` from `mfrmpy.drift`. Pass raw ratings strictly before

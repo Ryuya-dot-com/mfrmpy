@@ -6,22 +6,25 @@ from unicodedata import east_asian_width
 
 import numpy as np
 import pandas as pd
-from matplotlib.figure import Figure
 from scipy.stats import norm
 
-from mfrmpy._core import basic_analysis as basic, desktop_analysis as desktop, engine, output_qualification, project, rater_dff, anchor_sensitivity
-from mfrmpy._core import interval_precision, visual_maps as maps
-from mfrmpy._core import contrast_intervals, joint_interaction as joint
-from mfrmpy._core.figure_presentation import DEFAULT_PRESENTATION, figure_note
+from . import anchor_sensitivity, basic_analysis as basic, engine, interval_reporting, output_qualification, project, rater_dff
+from .desktop_analysis import current_tables as current_tables
+from . import interval_precision, visual_maps as maps
+from .measure_reporting import MeasureReport, fair_scores
+from . import contrast_intervals, joint_interaction as joint
+from .figure_presentation import DEFAULT_PRESENTATION, figure_note
+from .plot_selection import (
+    CALIBRATION_PLOTS, FIGURES_HINT, KIND_ALIASES, figure_choices, pending_output, plot_requests, rater_facet, resolve_view,
+)
 
-KIND_ALIASES = {
-    'fit_pathway': 'pathway',
-    'ccc': 'category',
-    'jmle_contrasts': 'interval',
-    'thresholds': 'step',
-    'tcc': 'expected',
-    'residual_pca': 'pca',
-}
+try:
+    from matplotlib.figure import Figure
+except ModuleNotFoundError as exc:
+    if exc.name != "matplotlib":
+        raise
+    raise ModuleNotFoundError(FIGURES_HINT, name=exc.name) from exc
+
 
 DIAGNOSTIC_GUIDES = {
     'ja': {
@@ -70,74 +73,6 @@ def request_settings(analysis):
     if 'joint_analysis' in analysis:
         request['joint_settings'] = analysis['joint_analysis']['settings']
     return request
-
-
-current_tables = desktop.current_tables
-
-
-def figure_choices(analysis, *, language=None):
-    """Each choice has explicit model/level/pair provenance, including in reports."""
-    choices = []
-    if 'result' in analysis:
-        config = analysis['result']['config']
-        levels = config['facet_levels'][config['step_facet']] if config['model'] == 'PCM' else [None]
-        for kind, title in [('wright', 'Wright map'), ('category', 'カテゴリー確率')]:
-            for level in levels:
-                suffix = f" · {config['step_facet']} = {level}" if level is not None else ''
-                choices.append((title + suffix, dict(kind=kind, level=level)))
-        choices.insert(1, ('Pathway map', dict(kind='pathway')))
-        if (rater := desktop.rater_facet(analysis)) is not None:
-            label = '評価者の寛大さ' if config.get('facet_signs', {}).get(rater, -1) > 0 else '評価者の厳しさ'
-            choices.append((label, dict(kind='rater_severity')))
-        choices.extend([
-            ('相水準の推定値', dict(kind='facet')),
-            ('段階閾値ラダー', dict(kind='step')),
-            ('適合度バブルチャート', dict(kind='bubble')),
-            ('期待得点曲線', dict(kind='expected')),
-            ('情報量・条件付きSE曲線', dict(kind='information')),
-            ('公正平均 vs 観測平均', dict(kind='fair_average')),
-            ('予期しない応答', dict(kind='unexpected')),
-            ('標準化残差 Q-Q', dict(kind='residual_qq')),
-        ])
-    for i, entry in enumerate(analysis.get('bias_analyses', [])):
-        s = entry['settings']
-        choices.append((f"バイアス · {s['facet_a']} × {s['facet_b']}", dict(kind='bias', index=i)))
-        choices.append((f"バイアス順位 · {s['facet_a']} × {s['facet_b']}", dict(kind='bias_ranked', index=i)))
-    for i, entry in enumerate(contrast_intervals.entries(analysis)):
-        s = entry['settings']
-        suffix = ' / ' + ' − '.join(s['difference']) if s.get('difference') else ''
-        choices.append((f"指定区間 {i+1} · {s['facet']}{suffix}", dict(kind='interval', index=i)))
-    if 'drift_analysis' in analysis:
-        for rater in analysis['drift_analysis']['table'].Rater.unique():
-            choices.append((f"Rater drift · {rater}", dict(kind="drift", level=rater)))
-    if 'gd_analysis' in analysis:
-        choices.append(('D-Study · G / Phi', dict(kind='gd')))
-    if 'joint_analysis' in analysis:
-        s = analysis['joint_analysis']['settings']
-        choices.append((f"共同交互作用 · {s['facet_a']} × {s['facet_b']}", dict(kind='joint')))
-    if 'rater_dff' in analysis:
-        choices.append((rater_dff.TITLE, dict(kind='rater_dff')))
-    if 'anchor_sensitivity' in analysis:
-        choices.append((anchor_sensitivity.TITLE, dict(kind='anchor_sensitivity')))
-    if analysis.get('diagnostics', {}).get('pca_enabled'):
-        choices.append(('残差PCA · 固有値スクリー', dict(kind='pca')))
-        choices.append(('Residual PCA · loadings', dict(kind='pca_loadings')))
-    choices = [(title, opts) for title, opts in choices if not _pending_output(analysis, opts['kind'])]
-    from mfrmpy._core.desktop_i18n import text
-    return [(text(title, 'en'), opts) for title, opts in choices]
-
-
-def _pending_output(analysis, kind):
-    if 'computed_outputs' not in analysis:
-        return ''
-    done = analysis['computed_outputs']
-    if kind in {'pathway', 'facet', 'rater_severity', 'bubble', 'fair_average'} and 'measures' not in done:
-        return 'measures'
-    if kind in {'unexpected', 'residual_qq'} and 'obs' not in analysis.get('diagnostics', {}):
-        return 'measures'
-    if kind in {'pca', 'pca_loadings'} and 'pca' not in done:
-        return 'pca'
-    return ''
 
 
 def _steps(result, level):
@@ -214,10 +149,15 @@ def _anchor_support_figure(analysis):
         values = [textwrap.fill(row.Scenario, 22), kinds.eq("fixed").sum(), kinds.eq("group_mean").sum()]
         if has_calibration:
             block = intervals.loc[intervals.Scenario.eq(row.Scenario) & intervals.CalibrationWorks.notna()]
-            values += ["—", "—"] if block.empty else [int(block.CalibrationWorks.iloc[0]), int(block.OverlapWorks.iloc[0])]
+            values += ["—", "—"] if block.empty else [
+                int(block.CalibrationWorks.iloc[0]),
+                "Unverified" if pd.isna(block.OverlapWorks.iloc[0]) else int(block.OverlapWorks.iloc[0])]
         held = pd.isna(row.Estimate)
+        difference = "Withheld" if held else f"{row.Estimate:+.3f}"
+        if difference in ("-0.000", "+0.000"):
+            difference = "0.000"
         values.extend([textwrap.fill(row.AssignmentSupport.replace("_", " "), 24),
-                       "Withheld" if held else f"{row.Estimate:+.3f}"])
+                       difference])
         audit.axhspan(i-.47, i+.47, color="#f1f5f9" if i%2 == 0 else "#f8fafc")
         for j, (x, value) in enumerate(zip(positions, values, strict=True)):
             color = ("#92400e" if held else "#075985") if j == len(values)-1 else "#19344b"
@@ -489,18 +429,16 @@ def _contrast_figure(analysis, entry, view, presentation):
         raise ValueError("Request a difference or named contrasts to plot comparisons")
     if view == "levels" and (named or analysis["result"]["config"]["method"] == "JMLE"):
         raise ValueError("Level views require an MML request for facet levels or a pair")
-    frame, note = desktop._interval_table(analysis, entry, display=True)
+    frame, note = interval_reporting.interval_table(analysis, entry, display=True)
 
-    # A level can have exactly the same label as the comparison. The pair
-    # occupies the final row in both MML tables and the only row in JMLE.
     pair_only = bool(pair) and view != "levels"
     if pair_only:
-        frame = frame.tail(1)
+        frame = contrast_intervals.requested_rows(settings, frame)
     notices = {item["target"]: item for item in interval_precision.notices(
         analysis["result"], entry, frame)}
     labels = []
     for i, row in enumerate(frame.itertuples()):
-        label = row.Target
+        label = interval_reporting.contrast_label(analysis, settings, row.Target)
         if pair and not pair_only and i == len(frame)-1:
             label += " (difference)"
         if row.Use == "Fixed":
@@ -549,7 +487,7 @@ def _contrast_figure(analysis, entry, view, presentation):
         if pair_only:
             scale += " difference"
         ax.set_xlabel(f"{facet} {scale}", fontsize=9, parse_math=False)
-    pct = desktop._interval_percent(settings["level"])
+    pct = interval_reporting.interval_percent(settings["level"])
     if frame.CIEligible.any():
         values.set_title(f"Estimate\n[{pct}% exploratory interval]", fontsize=9)
     else:
@@ -565,9 +503,9 @@ def _contrast_figure(analysis, entry, view, presentation):
         _forest_point(ax, row.Estimate, row.Lower, row.Upper, pos, "#344955" if fixed else maps.PRIMARY,
                       "D" if fixed else "o", "forest")
         item = notices.get(row.Target) if not pair or i == len(frame)-1 else None
-        text = desktop._brief_number(row.Estimate)
+        text = interval_reporting.brief_number(row.Estimate)
         if row.CIEligible:
-            limits = desktop._brief_interval(row)
+            limits = interval_reporting.brief_interval(row)
             if len(text) + len(limits) > 30:
                 limits = limits.replace(", ", ",\n") if len(limits) > 30 else limits
                 text += "\n" + limits
@@ -738,7 +676,7 @@ def _facet_estimates_figure(analysis, *, facet=None, rater_default=False, top_n=
     result, diagnostics = _require_mfrm(analysis, 'rater_severity' if rater_default else 'facet')
     fnames = list(result.get('config', {}).get('facet_names') or [])
     if rater_default and facet is None:
-        facet = desktop.rater_facet(analysis)
+        facet = rater_facet(analysis)
         if facet is None:
             raise ValueError("Specify facet= for the rater profile when no rater facet is identified")
     raw = diagnostics.get('measures')
@@ -750,7 +688,7 @@ def _facet_estimates_figure(analysis, *, facet=None, rater_default=False, top_n=
     if facet is not None:
         positive = result['config'].get('facet_signs', {}).get(facet, -1) > 0 or facet == 'Person'
         xlabel += ' · higher values ' + ('raise' if positive else 'lower') + ' expected scores'
-        if rater_default and (facet.casefold() == 'rater' or facet == desktop.rater_facet(analysis)):
+        if rater_default and (facet.casefold() == 'rater' or facet == rater_facet(analysis)):
             title_base = 'Rater leniency profile' if positive else 'Rater severity profile'
         title_base += f' · {facet}'
 
@@ -763,24 +701,15 @@ def _facet_estimates_figure(analysis, *, facet=None, rater_default=False, top_n=
         figure_note(fig, textwrap.fill(maps.map_caution(result), 110))
         return maps.style_figure(fig)
 
-    q = engine.qualify_measures_for_reporting(
-        raw if isinstance(raw, pd.DataFrame) else pd.DataFrame(),
-        result,
-        obs_df=diagnostics.get('obs'),
-    )
+    report = MeasureReport(result, diagnostics)
+    q = report.qualified
     if q.empty or not {'Facet', 'Level', 'Estimate'}.issubset(q.columns):
         _empty(ax, 'No facet-level estimates available')
         fig.suptitle(title_base)
         return maps.style_figure(fig)
 
-    q['Estimate'] = pd.to_numeric(q['Estimate'], errors='coerce')
-    rows = q.loc[q['Facet'].astype(str).eq(str(facet)) if facet is not None else ~q['Facet'].astype(str).eq('Person')].copy()
-    if facet == 'Person':
-        for col in ('FiniteJMLEEstimate', 'PersonInferenceReady'):
-            if col in rows.columns:
-                rows = rows.loc[~rows[col].eq(False).fillna(False)]
-    if 'UnboundedFacetEstimate' in rows.columns:
-        rows = rows.loc[~rows['UnboundedFacetEstimate'].eq(True).fillna(False)]
+    rows = report.plot_rows(facet)
+    rows['Estimate'] = pd.to_numeric(rows['Estimate'], errors='coerce')
     rows = rows.loc[np.isfinite(rows['Estimate'])].copy()
     if rows.empty:
         _empty(ax, 'No finite estimates available for the selected facet')
@@ -911,20 +840,9 @@ def _bubble_figure(analysis, *, facet=None, statistic='Infit', top_n=60, mnsq_ra
     extra = raw['Facet'].astype(str).unique() if isinstance(raw, pd.DataFrame) and 'Facet' in raw.columns else ()
     _validate_facet_choice(facet, result, extra)
     top_n = max(1, int(top_n))
-    q = engine.qualify_measures_for_reporting(
-        raw if isinstance(raw, pd.DataFrame) else pd.DataFrame(),
-        result,
-        obs_df=diagnostics.get('obs'),
-    )
     fig = Figure(figsize=(9, 4.8), layout='constrained')
     ax = fig.subplots()
-    rows = q.loc[q['Facet'].astype(str).eq(str(facet)) if facet is not None else ~q['Facet'].astype(str).eq('Person')].copy() if not q.empty else pd.DataFrame()
-    if facet == 'Person' and not rows.empty:
-        for col in ('FiniteJMLEEstimate', 'PersonInferenceReady'):
-            if col in rows.columns:
-                rows = rows.loc[~rows[col].eq(False).fillna(False)]
-    if not rows.empty and 'UnboundedFacetEstimate' in rows.columns:
-        rows = rows.loc[~rows['UnboundedFacetEstimate'].eq(True).fillna(False)]
+    rows = MeasureReport(result, diagnostics).plot_rows(facet)
     guard_detail = ''
     if not rows.empty:
         f_statuses = set(rows.get('FitStatus', pd.Series(dtype=str)).astype(str))
@@ -1117,14 +1035,14 @@ def _fair_average_figure(analysis, *, facet=None, statistic='FairM', top_n=60):
     _validate_facet_choice(facet, result, report_tables.keys())
     metric = 'FairZ' if statistic == 'FairZ' else 'FairM'
     target_facets = [str(facet)] if facet is not None else [f for f in result['config']['facet_names'] if f in report_tables]
-    qualified = desktop._fair_average_table(analysis)
+    qualified = fair_scores(analysis)
     fig = Figure(figsize=(9, 4.8), layout='constrained')
     ax = fig.subplots()
     if qualified is None:
         _empty(ax, 'Fair-average table is unavailable')
         fig.suptitle('Fair vs observed average')
         return maps.style_figure(fig)
-    df = qualified[1].loc[qualified[1].Facet.isin(target_facets)].copy()
+    df = qualified.loc[qualified.Facet.isin(target_facets)].copy()
     df['ObservedAverage'] = pd.to_numeric(df['ObservedAverage'], errors='coerce')
     fallback_note = ''
     if metric not in df.columns or not np.isfinite(pd.to_numeric(df[metric], errors='coerce')).any():
@@ -1432,7 +1350,7 @@ def _interaction_panels(table, settings, *, observed=None, direction=None, style
         cells = table.loc[table.Kind.eq('cell')]
         allowed = cells.CIEligible.eq(True)
         xlabel = 'Additional predictor shift (logits)'
-        pct = desktop._interval_percent(settings['level'])
+        pct = interval_reporting.interval_percent(settings['level'])
         detail = joint.CAUTION + f" Intervals are {pct}% pointwise model approximations."
         cue = 'Positive interactions raise expected scores. Intervals are exploratory.'
         if (allowed & cells.Ratings.eq(0)).any():
@@ -1719,43 +1637,18 @@ def analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statisti
     from mfrmpy._core.figure_presentation import matplotlib_figure
     project.require_reportable_input(analysis)
     canonical = KIND_ALIASES.get(str(kind), str(kind))
-    if canonical == "rater_dff":
-        view = "difference" if view is None else view
-        if view not in ("difference", "support", "restoration") or levels is not None:
-            raise ValueError("Group DFF uses the retained pair. Choose view='difference', 'support' or 'restoration'")
-        if view == "difference" and (level is not None or style not in ("forest", "halfeye")):
-            raise ValueError("Use style='forest' or 'halfeye' for the DFF difference. level selects a rater in assignment views")
-        if view != "difference" and style != "forest":
-            raise ValueError("DFF assignment views have no distribution style")
-    elif canonical == "drift":
-        if view not in (None, "network") or levels is not None or style != "forest":
-            raise ValueError("For drift, select view='network' or omit view")
-    elif canonical in ("pca_loadings", "bias", "joint"):
-        views = {"pca_loadings": (None, "circle", "pc1"),
-                 "bias": (None, "panels", "heatmap"), "joint": (None, "panels")}
-        styles = ("forest", "halfeye") if canonical == "joint" else ("forest",)
-        if view not in views[canonical] or style not in styles or levels is not None:
-            raise ValueError(f"{canonical} supports view {views[canonical]} and style {styles}")
-    elif canonical == "interval":
-        if view not in (None, "difference", "levels") or style != "forest" or levels is not None:
-            raise ValueError("Interval plots support the default view, 'difference' or 'levels'")
-    elif canonical == "anchor_sensitivity":
-        view = "levels" if view is None else view
-        if level is not None:
-            raise ValueError("Use levels to select individual rater levels for anchor sensitivity")
-    elif view is not None or style != 'forest' or levels is not None:
-        raise ValueError('Use view for intervals, anchor sensitivity or group DFF comparisons')
+    view = resolve_view(canonical, level=level, view=view, statistic=statistic, levels=levels, style=style)
     if canonical == "rater_network":
         from mfrmpy.plots import rater_network
         result, _ = _require_mfrm(analysis, canonical)
-        name = facet if facet is not None else desktop.rater_facet(analysis)
+        name = facet if facet is not None else rater_facet(analysis)
         facets = result["config"]["facet_names"]
         if name not in facets:
             raise ValueError("Select the rater facet with facet=")
         return rater_network(result["prep"]["data"], rater=name, score="Score",
                              units=["Person", *(f for f in facets if f != name)],
                              presentation=presentation)
-    if pending := _pending_output(analysis, canonical):
+    if pending := pending_output(analysis, canonical):
         raise ValueError(f"Output not computed. Use details = analysis.diagnose(outputs='{pending}'), "
                          "then plot from details.")
     fig = _analysis_figure(analysis, canonical, level=level, index=index, facet=facet, statistic=statistic, gd_swap=gd_swap, top_n=top_n, view=view, style=style, levels=levels, presentation=presentation)
@@ -1802,7 +1695,7 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
         return _bias_figure(analysis, kind, index, view, top_n)
     result = analysis.get('result', {})
     if (result.get('config', {}).get('method') == 'JMLE'
-            and kind in {'wright', 'pathway', 'category', *DIAGNOSTIC_GUIDES['en']}):
+            and kind in CALIBRATION_PLOTS):
         reason = output_qualification.calibration_screening_block_reason(result)
         if reason in output_qualification.JMLE_SEPARATION_HOLDS:
             fig = Figure(figsize=(9, 3), layout='constrained')
@@ -1858,17 +1751,38 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
         return _pca_loadings_figure(analysis, facet=facet, top_n=top_n, view=view)
     if kind in {'wright', 'category'}:
         result, _ = _require_mfrm(analysis, kind)
+        if kind == 'wright':
+            block = output_qualification.calibration_screening_block_reason(result)
+            if block and block != output_qualification.MML_DISCONNECTED_HOLD_REASON:
+                fig = Figure(figsize=(9, 3), layout="constrained")
+                reason = output_qualification.calibration_screening_block_message(result)
+                if block == output_qualification.OPTIMIZER_TERMINATION_HOLD_REASON:
+                    reason = "Non-converged. " + reason
+                    if output_qualification.boundary_and_support_hold_reason(result) == output_qualification.MML_DISCONNECTED_HOLD_REASON:
+                        reason += " Do not compare unlinked groups."
+                _empty(fig.subplots(), "Wright map withheld. " + reason)
+                return maps.style_figure(fig)
+            if view == "panels":
+                from .wright_panels import panels
+                return panels(analysis, metric=None if statistic == "Infit" else statistic,
+                              facet=facet, levels=levels)
         steps, label = _steps(result, level)
         if not np.isfinite(steps).all():
             raise ValueError('Category steps must be finite')
         if kind == 'wright':
+            names = result["config"]["facet_names"]
+            if (any(len(v) > 10 for v in result["config"]["facet_levels"].values())
+                    and len(names) <= 5 and max(map(len, names)) <= 24
+                    and len(analysis.get("fit_settings", {}).get("person_col") or "") <= 24):
+                from .wright_panels import panels
+                return panels(analysis, offsets=(steps, label))
             fig = maps.wright_figure(result)
             ax = fig.axes[1]
             for step in steps:
                 ax.axhline(float(step), color='#656565', linestyle=':', linewidth=.8, zorder=0)
             lo, hi = ax.get_ylim()
             ax.set_ylim(min(lo, float(steps.min())-.2), max(hi, float(steps.max())+.2))
-            ax.set_title('Facet locations / step offsets\n' + label, fontsize=10)
+            ax.set_title('Higher facet locations predict lower scores\n' + label + ' · dotted step offsets', fontsize=10)
             return fig
         return maps.category_probability_figure(result, steps, title=label + ' · category probabilities', figsize=(9, 4.8))
     fig = Figure(figsize=(9, 4.8), layout='constrained')
@@ -1991,16 +1905,48 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
         fig.suptitle('Standardized residual PCA · scree plot')
         figure_note(fig, "Percentages use all retained eigenvalues. Inspect opposite poles alongside missingness overlap.")
     else:
-        if kind == "intervals":
-            raise ValueError("Use plot('interval') for the figure and tables('interval') for the table.")
         raise ValueError(f"Unknown plot {kind!r}. See AvailablePlots in analysis.summary().")
     return maps.style_figure(fig)
+
+
+def _report_limits(state):
+    """Keep reporting limits visible even when the numerical details are closed."""
+    reason = state["formal_hold_reason"]
+    if reason == output_qualification.MML_DISCONNECTED_HOLD_REASON:
+        yield ("Do not compare unlinked groups. Their relative locations depend on "
+               "the assumed population distribution. Check for shared ratings or anchors.")
+    elif reason == output_qualification.JMLE_AUDIT_SIZE_LIMIT_HOLD_REASON:
+        yield "The model was too large to verify that the ratings identify all estimates."
+    elif reason and reason not in (output_qualification.FIXED_SD_MML_INFERENCE_HOLD_REASON,
+                                  output_qualification.ESTIMATED_SD_MML_INFERENCE_HOLD_REASON):
+        yield state["formal_hold_message"]
+    if state["screening_block_reason"] == "stat.mml.general_numerical_review_unavailable":
+        yield ("Standard errors and intervals in the general tables are withheld. "
+               "Check the numerical accuracy of the fit before using them.")
+    elif state["screening_block_reason"] and state["screening_block_reason"] != reason:
+        yield state["screening_block_message"]
+
+
+def _interval_heading(analysis, settings, *, include_levels):
+    """Name the requested target even if its estimate or interval was withheld."""
+    facet = settings["facet"]
+    prefix = f"Requested {interval_reporting.interval_percent(settings['level'])}%"
+    if contrasts := settings.get("contrasts"):
+        if len(contrasts) == 1:
+            name = interval_reporting.contrast_label(analysis, settings, next(iter(contrasts)))
+            return f"{prefix} Interval for the {facet} Severity Contrast “{name}”"
+        return f"{prefix} Intervals for {len(contrasts)} {facet} Severity Contrasts"
+    if pair := settings.get("difference"):
+        difference = " − ".join(pair)
+        if not include_levels or analysis["result"]["config"]["method"] == "JMLE":
+            return f"{prefix} Interval for the {facet} Coefficient Difference ({difference})"
+        return f"{prefix} Intervals for {facet} Coefficients and the Difference {difference}"
+    return f"{prefix} Intervals for {facet} Coefficients"
 
 
 def report_html(analysis, *, pathway_facet=None, pathway_statistic='Infit', facet=None, statistic=None,
                 presentation=None, language=None, gd_swap=None, plots=None):
     """Offline HTML with every requested table and explicitly labelled figure."""
-    from mfrmpy._reports import plot_requests
     from mfrmpy._core.figure_presentation import REPORT_STYLE, caption_html
     from mfrmpy._core.desktop_i18n import text
     if facet is not None and pathway_facet is not None and facet != pathway_facet:
@@ -2017,37 +1963,63 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic='Infit', face
     gd_swap = (view.get('gd_swap') == '1') if gd_swap is None else bool(gd_swap)
     tables = current_tables(analysis)
     escape = html.escape
-    kind = ('Rater drift on calibrated works' if 'drift_analysis' in analysis else
-            'G/D-Study' if analysis['kind'] == 'gd-analysis-v2' else
-            analysis['fit_settings']['model'] + ' / ' + analysis['fit_settings']['method'])
+    if 'drift_analysis' in analysis:
+        title = 'Rater drift across occasions on calibrated works'
+    elif analysis['kind'] == 'gd-analysis-v2':
+        title = 'Generalizability and decision studies of observed scores'
+    else:
+        count = len(analysis['result']['prep']['data'])
+        title = f"Many-facet Rasch analysis of {count:,} {'rating' if count == 1 else 'ratings'}"
     parts = [f'<!doctype html><html lang="{language}"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
-        '<title>' + escape(kind) + ' | mfrmpy</title>',
+        '<title>' + escape(title) + ' | mfrmpy</title>',
         '<style>' + REPORT_STYLE + '</style></head><body><main>',
-        '<h1>' + escape(kind) + '</h1><p>Analysis ID: ' + escape(analysis['analysis_id']) + '</p>',
+        '<h1>' + escape(title) + '</h1>']
+    if 'result' in analysis:
+        result = analysis['result']
+        model, method = result['config']['model'], result['config']['method']
+        model_name = {'RSM': 'Rating scale model (RSM)', 'PCM': 'Partial credit model (PCM)'}.get(model, model)
+        estimator = {'MML': 'marginal maximum likelihood (MML)',
+                     'JMLE': 'joint maximum likelihood estimation (JMLE)'}.get(method, method)
+        parts.append('<p class="method">' + escape(f'{model_name} with {estimator}') + '</p>')
+        parts.append('<h2>Limits on comparisons and individual scores</h2>')
+        state = output_qualification.run_qualification_state(result)
+        parts.extend('<p><b>' + escape(note) + '</b></p>' for note in _report_limits(state) if note)
+        parts.append('<p>The general tables are exploratory. Check what you can report for each '
+                     'comparison and for individual scores separately. An interval that includes '
+                     'zero does not prove equivalence.</p>')
+        if 'joint_analysis' in analysis:
+            parts.append('<p>' + escape(text('通常の表・Wright map等は元の主効果モデルです。共同交互作用は別モデルとして再推定した結果を専用の表・図に示します。', language)) + '</p>')
+    parts.extend([
         '<p>' + escape(text('プロジェクトには入力データと識別子を含みます。表示・報告では再推定しません。', language)) + '</p>',
-        '<details><summary>Settings</summary><pre>' + escape(json.dumps(request_settings(analysis), ensure_ascii=False, indent=2)) + '</pre></details>']
+        '<details><summary>Data columns and analysis settings</summary><p>Analysis ID: ' + escape(analysis['analysis_id']) + '</p>',
+        '<pre>' + escape(json.dumps(request_settings(analysis), ensure_ascii=False, indent=2)) + '</pre>'])
     if 'computed_outputs' in analysis:
         parts.append('<p>Computed outputs: ' + escape(', '.join(analysis['computed_outputs']) or 'none')
                      + '. Other diagnostics have not been computed.</p>')
+    parts.append('</details>')
     if 'result' in analysis:
-        result = analysis['result']
-        current = basic.qualification_snapshot(result)
         original = analysis.get('qualification_at_save')
+        changed = isinstance(original, dict) and (
+            original.get('calibration_hold_reason') != state['formal_hold_reason']
+            or original.get('calibration_hold_message') != state['formal_hold_message']
+        )
+        if changed:
+            parts.append('<p>The reporting conditions have changed since this analysis was saved. '
+                         'Review the previous and current conditions below.</p>')
+        parts.append('<details><summary>Estimation and numerical checks</summary>')
         for note in (
             basic.reporting_facts.optimizer_termination_text(result),
             basic.reporting_facts.recorded_method_details(result),
-            f"Run qualification: state={current['run_state']}; SupportsFormalInference=FALSE; "
-            f"formal_hold_reason={current['calibration_hold_reason'] or 'none'}; "
-            f"screening_block_reason={current['screening_block_reason'] or 'none'}.",
-            current['calibration_hold_message'],
+            f"Run qualification: state={state['state']}; SupportsFormalInference=FALSE; "
+            f"formal_hold_reason={state['formal_hold_reason'] or 'none'}; "
+            f"screening_block_reason={state['screening_block_reason'] or 'none'}.",
+            state['formal_hold_message'],
+            state['screening_block_message'] if state['screening_block_reason'] != state['formal_hold_reason'] else '',
         ):
             if note:
                 parts.append('<p>' + escape(note) + '</p>')
-        if isinstance(original, dict) and (
-            original.get('calibration_hold_reason') != current['calibration_hold_reason']
-            or original.get('calibration_hold_message') != current['calibration_hold_message']
-        ):
+        if changed:
             saved_reason = str(original.get('calibration_hold_reason') or 'none')
             saved_msg = str(original.get('calibration_hold_message') or '')
             parts.append(
@@ -2056,17 +2028,26 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic='Infit', face
                     + (f" — {saved_msg}" if saved_msg else "")
                 ) + '</p>'
             )
-        parts.append('<p>' + escape(text('個人得点と一般表の利用条件を、指定区間の利用条件から判断しないでください。自動的な同等性の結論は保留です。', language)) + '</p>')
-        if 'joint_analysis' in analysis:
-            parts.append('<p>' + escape(text('通常の表・Wright map等は元の主効果モデルです。共同交互作用は別モデルとして再推定した結果を専用の表・図に示します。', language)) + '</p>')
+        parts.append('</details>')
+    index_position = len(parts)
+    contents = []
+    # The table list follows request order. Figures can select any order or view.
+    requests = contrast_intervals.entries(analysis)
+    interval_tables = iter(requests)
     for number, (title, table, note) in enumerate(tables, 1):
+        if title.startswith("Specified intervals: "):
+            heading = escape(_interval_heading(analysis, next(interval_tables)["settings"], include_levels=True))
+        else:
+            heading = escape(text(title, language))
+        contents.append(f'<li><a href="#table-{number}">Table {number}. {heading}</a></li>')
         parts.extend([
-            f'<div class="result"><strong>Table {number}</strong>',
-            '<h2>' + escape(text(title, language)) + '</h2><section>',
+            f'<div class="result" id="table-{number}"><strong>Table {number}</strong>',
+            '<h2>' + heading + '</h2><section>',
             table.to_html(index=False, escape=True, border=0, formatters={"IntervalLevel": str}),
             '</section><p><em>Note.</em> ' + escape(text(note, language)) + '</p></div>',
         ])
-    for i, (title, options) in enumerate(plot_requests(analysis, plots)):
+    selected = figure_choices(analysis) if plots is None else plot_requests(analysis, plots)
+    for i, (title, options) in enumerate(selected):
         options.setdefault('presentation', presentation)
         if options['kind'] == 'pathway':
             options.setdefault('facet', pathway_facet)
@@ -2075,10 +2056,15 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic='Infit', face
             options.setdefault('gd_swap', gd_swap)
         fig = analysis_figure(analysis, **options)
         svg = basic.figure_bytes(analysis, 'figure_' + str(i), figure=fig).decode('utf-8')
-        heading = text(title, language) if title else fig._mfrm_caption['title'] or f'Figure {i+1}'
-        parts.extend([f'<figure><strong>Figure {i+1}</strong>',
-                      '<h2>' + escape(heading) + '</h2>', svg[svg.index('<svg'):]])
         kind = KIND_ALIASES.get(options["kind"], options["kind"])
+        if kind == "interval":
+            settings = requests[options.get("index", 0)]["settings"]
+            heading = _interval_heading(analysis, settings, include_levels=options.get("view") == "levels")
+        else:
+            heading = text(title, language) if title else fig._mfrm_caption['title'] or f'Figure {i+1}'
+        contents.append(f'<li><a href="#figure-{i+1}">Figure {i+1}. {escape(heading)}</a></li>')
+        parts.extend([f'<figure id="figure-{i+1}"><strong>Figure {i+1}</strong>',
+                      '<h2>' + escape(heading) + '</h2>', svg[svg.index('<svg'):]])
         guide = (maps.MAP_GUIDES_EN[kind][1] if kind in maps.MAP_GUIDES_EN
                  else DIAGNOSTIC_GUIDES["en"].get(kind, ""))
         parts.append(caption_html(fig._mfrm_caption, heading=heading, guide=guide,
@@ -2086,6 +2072,12 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic='Infit', face
                                   explained=options["presentation"] == "explained"))
         fig.clear()
         parts.append('</figure>')
-    parts.append('<details><summary>Source</summary><pre>' + escape(json.dumps(analysis['source'], ensure_ascii=False, indent=2))
+    if len(contents) > 1:
+        kinds = "tables" if tables else "figures"
+        if 0 < len(tables) < len(contents):
+            kinds = "tables and figures"
+        parts.insert(index_position, f'<details class="contents"><summary>List of {kinds}</summary>'
+                     '<nav><ul>' + ''.join(contents) + '</ul></nav></details>')
+    parts.append('<details><summary>Software versions and source checksums</summary><pre>' + escape(json.dumps(analysis['source'], ensure_ascii=False, indent=2))
                  + '</pre></details></main></body></html>')
     return '\n'.join(parts)

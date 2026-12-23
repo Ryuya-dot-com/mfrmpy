@@ -49,6 +49,16 @@ PyMCの5カテゴリ確率を独立の隣接オッズ式、および `RatingDesi
 
 基準モデルの保存済み出力を再利用した。新しい2適合の入力CSVは基準とバイト単位で同一（SHA-256 `f18bdc07cfa98d2e42fa628434b0ddcbbfb3d473f5e884c8eb50aa9b9c110b6b`）。既知の非ゼロのずれを与えた照合では、全2,400確率がmfrmpyと最大3.89 × 10⁻¹⁶の差で一致した。追加した2適合はいずれも発散0、最大R-hatは1.0042以下だった。
 
+## Prior and posterior checks for a two-school comparison
+
+Use the [three-stage workflow](../../docs/python_library.md#check-priors-replicated-ratings-and-sensitivity-in-two-schools)
+to inspect prior predictions, fit three severity priors and replay the labelled
+draws. The [predictions before fitting](checked/prior.csv),
+[replicated ratings after fitting](checked/posterior.csv) and
+[severity comparisons](checked/sensitivity.csv) use the same 480 synthetic
+ratings. The separate [assumption comparison](sensitivity.py) reads saved
+summaries for different measurement assumptions.
+
 ## 同じAPIで2校の厳しさとピア評価を比較する
 
 2校を比べる場合、先に知りたい量を `(R3 − R1)のB校での値 − A校での値` と指定する。正なら、R1を基準にしてR3がB校でより厳しい。学校内の各作品に一つの能力、共通4課題にそれぞれの難度、5段階尺度に共通の4段階値を割り当てる。学校×評価者の厳しさを推定する。[入力CSV](school_ratings.csv) の `retained` はB校の一部の採点を欠測にする条件で残る行を表す。元の2件の保存プロジェクトと、採点者・作品・課題・学校・得点を行順も含めて照合した。[2校の実行例](schools.py)

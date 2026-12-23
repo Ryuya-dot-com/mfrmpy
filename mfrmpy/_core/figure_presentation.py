@@ -13,18 +13,23 @@ DEFAULT_PRESENTATION = 'manuscript'
 # narrow screens and leave the scientific SVG coordinates untouched.
 REPORT_STYLE = """
 body { margin: 2.5rem auto; padding: 0 1.5rem; max-width: 68rem;
-       color: #171717; background: white; font: 1rem/1.5 Georgia, "Times New Roman", serif; }
-h1 { font-size: 1.5rem; line-height: 1.25; margin: 0 0 1rem; }
-h2 { font-size: 1rem; margin: .4rem 0 1rem; }
-p { max-width: 82ch; margin: .6rem 0; overflow-wrap: anywhere; }
+       color: #202222; background: white; font: 1.0625rem/1.5 Georgia, "Times New Roman", serif;
+       font-variant-numeric: lining-nums; }
+h1, h2 { line-height: 1.25; text-wrap: pretty; overflow-wrap: anywhere; }
+h1 { font-size: 1.85rem; margin: 0 0 .5rem; }
+h2 { font-size: 1.125rem; margin: 1.35rem 0 .5rem; }
+p { max-width: 76ch; margin: .5rem 0; overflow-wrap: anywhere; }
+.method { margin: 0 0 1.1rem; font-style: italic; }
 pre { font: .875rem/1.45 monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-details { margin: 1rem 0; }
-summary { cursor: pointer; font-weight: bold; }
-.result, figure { margin: 2.5rem 0; }
-.result h2, figure h2 { font-style: italic; font-weight: normal; }
-strong, h2 { break-after: avoid; }
+details { margin: .5rem 0; }
+summary { cursor: pointer; color: #233f54; font-size: 1rem; font-weight: bold; padding: .15rem 0; }
+nav ul { margin: .25rem 0 1rem; padding-left: 1.25rem; list-style: none; }
+nav a { color: #233f54; text-underline-offset: .15em; overflow-wrap: anywhere; }
+.result, figure { margin: 2rem 0; scroll-margin-top: 1rem; }
+.result h2, figure h2 { font-size: 1.0625rem; font-style: italic; font-weight: normal; margin: .3rem 0 .75rem; }
+h1, strong, h2 { break-after: avoid; }
 section { overflow-x: auto; }
-table { border-collapse: collapse; border-block: 1.25pt solid; font-variant-numeric: tabular-nums; }
+table { font-size: 1rem; border-collapse: collapse; border-block: 1.25pt solid; font-variant-numeric: lining-nums tabular-nums; }
 th, td { padding: .35rem .75rem; vertical-align: top; }
 thead { border-bottom: 1px solid; }
 th { text-align: center; font-weight: normal; }
@@ -32,8 +37,17 @@ td { text-align: right; }
 th:first-child, td:first-child { text-align: left; }
 tr { break-inside: avoid; }
 svg { display: block; max-width: 100%; height: auto; }
+@media screen and (max-width: 46rem) {
+  body { margin: 1.25rem auto; padding: 0 1rem; font-size: 1rem; }
+  h1 { font-size: 1.55rem; }
+  td, th { padding: .3rem; }
+}
 @media print {
   body { margin: 0; padding: 0; font-size: 11pt; }
+  h1 { font-size: 16pt; }
+  h2, .result h2, figure h2 { font-size: 11pt; }
+  summary { color: black; }
+  .contents { display: none; }
   figure { break-inside: avoid; }
   section { overflow: visible; }
   table { width: 100%; font-size: 9pt; }

@@ -1,123 +1,13 @@
 """Dictionary-compatible analysis results and qualified output methods."""
-from contextlib import contextmanager
-import hashlib
-import os
-import tempfile
-import warnings
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
 import pandas as pd
 
-from . import __version__
 from ._category_design import category_design as _category_design
-from ._core import anchor_sensitivity, basic_analysis, desktop_analysis, drift, exports, jmle_boundary, output_qualification, project, rater_dff
+from ._core import anchor_sensitivity, basic_analysis, desktop_analysis, jmle_boundary, output_qualification, project, rater_dff
+from ._core import interval_reporting, measure_reporting, plot_selection, table_selection
 from ._core.figure_presentation import DEFAULT_PRESENTATION as _DEFAULT_PRESENTATION
-from ._core.facets_scoring import TITLE as _FACETS_TITLE
-from ._core.generalizability import GD_SECTION_ORDER
-
-
-_TABLE_ALIASES = {
-    "estimates": "measures",
-    "fit": "measures",
-    "category": "categories",
-    "step": "steps",
-    "thresholds": "steps",
-    "linking": "connectivity",
-    "anchors": "connectivity",
-    "separation": "reliability",
-    "interval": "intervals",
-    "jmle_contrasts": "intervals",
-    "joint_interaction": "joint",
-}
-
-_GD_SHORT_NAMES = {
-    "observed_coefficients": "observed",
-    "selected_d_study": "selected",
-    "variance_components": "variance",
-    "covariance_components": "covariance",
-}
-
-_TABLE_KINDS = {
-    "Analysis Design and Retained Ratings": "design",
-    drift.TITLE: "drift",
-    "MML Quadrature Review": "quadrature",
-    _FACETS_TITLE: "facets",
-    "Measures and Fit": "measures",
-    "Fair Average Scores": "fair_average",
-    "Observed Category Use": "categories",
-    "Step Thresholds": "steps",
-    "Connectivity and Scale Linking": "connectivity",
-    "Separation and Reliability by Facet": "reliability",
-    "Inter-rater Agreement and Krippendorff's Alpha": "agreement_summary",
-    "Rescaled Measures (Umean / Uscale)": "rescaled",
-    desktop_analysis.IN_MODEL_INTERACTIONS: "interactions",
-    desktop_analysis.IN_MODEL_INTERACTION_SUPPORT: "interactions",
-    "Joint model: main effects and steps": "joint",
-    **dict.fromkeys((rater_dff.TITLE, rater_dff.OVERLAP, rater_dff.SCORES, rater_dff.PLAN, rater_dff.GAPS), "rater_dff"),
-    **dict.fromkeys((anchor_sensitivity.TITLE, anchor_sensitivity.CONSTRAINTS, anchor_sensitivity.WORKS,
-                     anchor_sensitivity.INTERVALS, anchor_sensitivity.OCCASIONS, anchor_sensitivity.LEVELS),
-                    "anchor_sensitivity"),
-    **{"G/D: " + section: "gd_" + _GD_SHORT_NAMES.get(section, section) for section in GD_SECTION_ORDER},
-}
-
-_TABLE_PREFIXES = {
-    "Pairwise Agreement:": "pairwise_agreement",
-    "Bias:": "bias",
-    "Specified intervals:": "intervals",
-    "Joint interaction:": "joint",
-    "Residual PCA:": "pca",
-}
-
-_VALID_TABLE_KINDS = frozenset(_TABLE_KINDS.values()) | frozenset(_TABLE_PREFIXES.values())
-_TABLE_GROUPS = {
-    "agreement": {"agreement_summary", "pairwise_agreement"},
-    "gd": {kind for kind in _VALID_TABLE_KINDS if kind.startswith("gd_")},
-}
-_GROUP_BY_KIND = {kind: group for group, members in _TABLE_GROUPS.items() for kind in members}
-
-
-def _canonical_table_kind(title: str) -> str:
-    if title in _TABLE_KINDS:
-        return _TABLE_KINDS[title]
-    for prefix, kind in _TABLE_PREFIXES.items():
-        if title.startswith(prefix):
-            return kind
-    return "other"
-
-
-def _available_plot_kinds(analysis) -> list[str]:
-    kinds: list[str] = []
-    if "result" in analysis:
-        kinds.extend([
-            "wright", "pathway", "category", "facet", "rater_severity", "step",
-            "bubble", "expected", "information", "fair_average", "unexpected", "residual_qq",
-        ])
-        if desktop_analysis.rater_facet(analysis) is None:
-            kinds.remove("rater_severity")
-        else:
-            kinds.append("rater_network")
-    if analysis.get("bias_analyses"):
-        kinds.extend(["bias", "bias_ranked"])
-    if analysis.get("interval_analyses") or "jmle_contrasts" in analysis:
-        kinds.append("interval")
-    if "drift_analysis" in analysis:
-        kinds.append("drift")
-    if "gd_analysis" in analysis:
-        kinds.append("gd")
-    if "joint_analysis" in analysis:
-        kinds.append("joint")
-    if "rater_dff" in analysis:
-        kinds.append("rater_dff")
-    if "anchor_sensitivity" in analysis:
-        kinds.append("anchor_sensitivity")
-    if (analysis.get("diagnostics") or {}).get("pca_enabled"):
-        kinds.extend(["pca", "pca_loadings"])
-    if "computed_outputs" in analysis:
-        if "measures" not in analysis["computed_outputs"]:
-            kinds = [k for k in kinds if k not in {"pathway", "facet", "rater_severity", "bubble", "fair_average"}]
-        if "obs" not in analysis.get("diagnostics", {}):
-            kinds = [k for k in kinds if k not in {"unexpected", "residual_qq"}]
-    return kinds
 
 
 class Analysis(dict):
@@ -155,10 +45,10 @@ class Analysis(dict):
         detail = state["screening_block_message"].split(". ")[0] if state["screening_block_reason"] else ""
         if self.get("interval_analyses") or "jmle_contrasts" in self:
             from ._reports import _plain
-            if desktop_analysis._category_hold(state["screening_block_reason"]):
-                gap = desktop_analysis.category_gap(result)
+            if interval_reporting.category_hold(state["screening_block_reason"]):
+                gap = interval_reporting.category_gap(result)
                 detail = _plain(gap) if gap else detail
-            lines.extend(map(_plain, desktop_analysis.contrast_summary(self, common_gap=gap)))
+            lines.extend(map(_plain, interval_reporting.contrast_summary(self, common_gap=gap)))
         if state["screening_block_reason"]:
             lines.append("General uncertainty withheld · " + detail)
         elif state["state"] in {"disconnected_mml_cohorts", "audit_size_limit_unverified"}:
@@ -239,35 +129,15 @@ class Analysis(dict):
     def tables(self, kind=None):
         """Return (title, DataFrame, interpretation note) tuples without refitting.
 
-        A pending section returns an empty list. For example, use
+        Explicitly requesting pending diagnostics warns and returns only
+        available tables. To compute the Fair Average table, use
         ``analysis.diagnose(outputs="measures").tables("fair_average")``.
         Pass ``kind`` (e.g. ``"measures"``, ``"steps"``, ``"reliability"``,
         ``"agreement"``, ``"categories"``, ``"design"``, ``"facets"``, ``"quadrature"``, ``"bias"``, ``"intervals"``,
         ``"interactions"``, ``"joint"``, ``"rater_dff"``, ``"anchor_sensitivity"``,
         ``"gd"``, ``"drift"``, ``"pca"``) or an iterable of kinds to filter specific tables.
         """
-        if kind is None:
-            return desktop_analysis.current_tables(self)
-        requested = [kind] if isinstance(kind, str) else list(kind)
-        if not requested or any(not isinstance(k, str) or not k.strip() for k in requested):
-            raise ValueError("kind must be a nonblank table kind string or iterable of strings")
-        target_kinds: set[str] = set()
-        target_titles: set[str] = set()
-        for raw_k in requested:
-            norm_k = raw_k.strip().lower()
-            mapped = _TABLE_ALIASES.get(norm_k, norm_k)
-            if mapped in _TABLE_GROUPS:
-                target_kinds.update(_TABLE_GROUPS[mapped])
-            elif mapped in _VALID_TABLE_KINDS:
-                target_kinds.add(mapped)
-            else:
-                target_titles.add(norm_k)
-        selected = desktop_analysis.current_tables(
-            self, include=lambda title: _canonical_table_kind(title) in target_kinds or title.lower() in target_titles)
-        unknown = target_titles - {title.lower() for title, _, _ in selected}
-        if unknown:
-            raise ValueError(f"Unknown table kind {sorted(unknown)[0]!r}. See AvailableTables in analysis.summary().")
-        return selected
+        return table_selection.select_tables(self, kind)
 
     @jmle_boundary.reuse_calibration_rank
     def summary(self) -> pd.DataFrame:
@@ -276,47 +146,14 @@ class Analysis(dict):
             project.validate_analysis(self)
             return pd.DataFrame([("AnalysisID", self["analysis_id"]), ("RunQualificationState", "refit_required"),
                                  ("Reason", reason), ("SupportsFormalInference", "False")], columns=["Field", "Value"])
-        interval_frames = None
-        if "computed_outputs" in self:
-            project.validate_analysis(self)
-            available = ["design", "categories", "steps"]
-            if self["result"].get("numerical_review", {}).get("attempts"):
-                available.append("quadrature")
-            done = self["computed_outputs"]
-            if "interactions" in self["result"]:
-                available.append("interactions")
-            if "measures" in done:
-                available.extend(["measures", "reliability", "fair_average"])
-            if "agreement" in done:
-                available.append("agreement")
-            if "pca" in done:
-                available.append("pca")
-            settings = self["fit_settings"]
-            if "facets_xtreme" in settings:
-                available.append("facets")
-            connectivity = self["result"].get("identifiability", {}).get("connectivity")
-            if (settings.get("anchors") or settings.get("group_anchors")
-                    or isinstance(connectivity, pd.DataFrame) and not connectivity.empty and connectivity.Components.gt(1).any()):
-                available.append("connectivity")
-            if "measures" in done and (settings.get("umean", 0.), settings.get("uscale", 1.)) != (0., 1.):
-                available.append("rescaled")
-            for key, name in (("bias_analyses", "bias"), ("interval_analyses", "intervals"), ("gd_analysis", "gd"),
-                              ("jmle_contrasts", "intervals"),
-                              ("joint_analysis", "joint"), ("rater_dff", "rater_dff"), ("anchor_sensitivity", "anchor_sensitivity")):
-                if self.get(key):
-                    available.append(name)
-        else:
-            available, interval_frames = [], []
-            for title, frame, _ in desktop_analysis.current_tables(self):
-                kind = _canonical_table_kind(title)
-                available.append(kind)
-                if kind == "intervals":
-                    interval_frames.append(frame)
-        order = ("design", "measures", "fair_average", "categories", "steps", "connectivity", "reliability",
-                 "agreement", "rescaled", "bias", "intervals", "interactions", "joint", "rater_dff", "anchor_sensitivity", "gd", "pca")
-        names = {_GROUP_BY_KIND.get(kind, kind) for kind in available}
-        avail_tables = ", ".join([k for k in order if k in names] + sorted(names-set(order)))
-        avail_plots = ", ".join(_available_plot_kinds(self))
+        avail_tables, interval_frames = table_selection.table_overview(self)
+        avail_plots = ", ".join(plot_selection.available_plot_kinds(self))
+        inventory = [("AvailableTables", avail_tables), ("AvailablePlots", avail_plots)]
+        if avail_plots:
+            try:
+                distribution("matplotlib")
+            except PackageNotFoundError:
+                inventory.append(("PlotRequirement", plot_selection.FIGURES_HINT))
 
         if "drift_analysis" in self:
             table = self["drift_analysis"]["table"]
@@ -326,7 +163,7 @@ class Analysis(dict):
                 ("Ratings", str(table.Ratings.sum())), ("UnobservedStates", str(table.Ratings.eq(0).sum())),
                 ("IntervalMethod", "conditional_posterior_equal_tailed"),
                 ("SupportsFormalInference", "False"), ("CoverageQualified", "False"),
-                ("AvailableTables", avail_tables), ("AvailablePlots", avail_plots),
+                *inventory,
             ], columns=["Field", "Value"])
         if self.get("kind") == "gd-analysis-v2":
             gd_entry = self["gd_analysis"]
@@ -354,8 +191,7 @@ class Analysis(dict):
                 ("IntervalScope", "pointwise_normal_random_effects_approximation" if ci else "none"),
                 ("GIntervalStatus", ci.get("observed", {}).get("G_interval_status", "withheld")),
                 ("PhiIntervalStatus", ci.get("observed", {}).get("Phi_interval_status", "withheld")),
-                ("AvailableTables", avail_tables),
-                ("AvailablePlots", avail_plots),
+                *inventory,
             ]
             if "score_cols" in gd_cfg:
                 diagnostics = gd_res.get("multivariate", {}).get("component_diagnostics")
@@ -380,14 +216,27 @@ class Analysis(dict):
         result = self["result"]
         cfg = result.get("config") or {}
         prep = result.get("prep") or {}
-        snap = basic_analysis.qualification_snapshot(result)
+        state = output_qualification.run_qualification_state(result)
         fnames = list(cfg.get("facet_names") or ())
         flevels = cfg.get("facet_levels") or {}
         fsigns = cfg.get("facet_signs") or {}
         pos_facets = [f for f in fnames if int(fsigns.get(f, -1)) == 1]
         unused = prep.get("unused_score_categories") or []
-        rows = [
-            ("Workflow", "mfrm"),
+        rows = [("Workflow", "mfrm"),
+                ("FitStatus", "Fit completed" if state["converged"] else "Convergence unverified"),
+                ("Use", "Exploratory only. Formal tests are unsupported.")]
+        if state["screening_block_reason"]:
+            rows.append(("UncertaintyWithheld", state["screening_block_message"]))
+        elif state["state"] in {"disconnected_mml_cohorts", "audit_size_limit_unverified"}:
+            rows.append(("Caution", state["formal_hold_message"]))
+        rows.extend(interval_reporting.interval_overview(self, interval_frames))
+        rows.extend([
+            ("HigherCoefficients", " and ".join(measure_reporting.coefficient_directions(cfg))),
+            ("FairAverageDirection", "Higher values mean higher predicted scores."),
+        ])
+        if self.get("bias_analyses"):
+            rows.append(("ObsExpAvg", "Positive means a higher score than predicted."))
+        rows.extend([
             ("AnalysisID", str(self.get("analysis_id", ""))),
             ("Model", str(cfg.get("model", ""))),
             ("Method", str(cfg.get("method", ""))),
@@ -397,16 +246,8 @@ class Analysis(dict):
             ("NoncenterFacet", str(cfg.get("noncenter_facet") or "Person")),
             ("PositiveFacets", ", ".join(pos_facets) if pos_facets else "none"),
             ("ScoreRange", f"{prep.get('rating_min')}–{prep.get('rating_max')} (unused: {', '.join(map(str, unused)) if unused else 'none'})"),
-            ("OptimizerTerminated", str(bool(snap.get("optimizer_terminated")))),
-            ("RunQualificationState", str(snap.get("run_state", ""))),
-            ("IdentifiabilityState", str(snap.get("identifiability_state") or "n/a")),
-            ("FormalHoldReason", str(snap.get("calibration_hold_reason") or "none")),
-            ("ScreeningBlockReason", str(snap.get("screening_block_reason") or "none")),
-            ("SupportsFormalInference", "False"),
-            *desktop_analysis.interval_overview(self, interval_frames),
-            ("AvailableTables", avail_tables),
-            ("AvailablePlots", avail_plots),
-        ]
+            *inventory,
+        ])
         # Report the retained fit, even when today's defaults differ from an older archive.
         controls = [(label, str(cfg[key])) for key, label in (
             ("facets_xtreme", "FACETSPersonXtreme"), ("maxit", "IterationLimit"),
@@ -427,7 +268,7 @@ class Analysis(dict):
                     ("QuadratureRule", "adaptive" if cfg.get("adaptive_quadrature") else "fixed"),
                     ("QuadraturePoints", str(cfg["quad_points"])),
                 ])
-        rows[4:4] = controls
+        rows.extend(controls)
         if "computed_outputs" in self:
             rows.extend([
                 ("ComputedOutputs", ", ".join(self["computed_outputs"]) or "none"),
@@ -435,6 +276,14 @@ class Analysis(dict):
             ])
             if "measures" not in self["computed_outputs"]:
                 rows.append(("MeasuresHint", "details = analysis.diagnose(outputs='measures')  # fair_average, reliability"))
+        rows.extend([
+            ("OptimizerTerminated", str(bool(state["converged"]))),
+            ("RunQualificationState", state["state"]),
+            ("IdentifiabilityState", str(state["identifiability_state"] or "n/a")),
+            ("FormalHoldReason", str(state["formal_hold_reason"] or "none")),
+            ("ScreeningBlockReason", str(state["screening_block_reason"] or "none")),
+            ("SupportsFormalInference", "False"),
+        ])
         return pd.DataFrame(rows, columns=["Field", "Value"])
 
     @jmle_boundary.reuse_calibration_rank
@@ -472,9 +321,13 @@ class Analysis(dict):
         ``"category"`` (alias ``"ccc"``), ``"facet"``, ``"rater_severity"``, ``"rater_network"``,
         ``"step"`` (alias ``"thresholds"``), ``"bubble"``, ``"expected"`` (alias
         ``"tcc"``), ``"information"``, ``"fair_average"``, ``"unexpected"``,
-        ``"residual_qq"``, ``"bias"``, ``"bias_ranked"``, ``"interval"``,
+        ``"residual_qq"``, ``"bias"``, ``"bias_ranked"``, ``"interval"`` (alias ``"intervals"``),
         ``"joint"``, ``"rater_dff"``, ``"anchor_sensitivity"``, ``"gd"``, ``"drift"``, ``"pca"`` (alias ``"residual_pca"``), and
-        ``"pca_loadings"``. PCM Wright maps and category curves require ``level``.
+        ``"pca_loadings"``. PCM step offsets and category curves require ``level``.
+        For a Wright map, ``view="panels"`` separates facets at a fixed width.
+        Use ``statistic="FairM"`` or ``"FairZ"`` for rounded expected-score bands,
+        and ``facet="Rater", levels=["A", "B"]`` for a separate detail panel.
+        These bands use the person reference, with mean steps for PCM.
         ``anchor_sensitivity`` defaults to a colored forest of the selected levels.
         Choose ``view="difference"`` for the retained contrast, ``style="halfeye"``
         for a labelled normal approximation, or ``levels=[...]`` for other levels.
@@ -527,13 +380,12 @@ class Analysis(dict):
             return write_bundle(self, path, kind=kind, plots=plots)
         path = Path(path)
         if format in ("svg", "pdf"):
-            from ._reports import plot_requests
             if plots is None:
                 if kind is not None and not isinstance(kind, str):
                     raise ValueError("A vector export takes one plot kind")
                 options = {"kind": kind}
             else:
-                requests = plot_requests(self, plots)
+                requests = plot_selection.plot_requests(self, plots)
                 if kind is not None or len(requests) != 1:
                     raise ValueError("Select one plot using kind or a single entry in plots")
                 options = requests[0][1]
@@ -551,154 +403,9 @@ class Analysis(dict):
             project.write_bytes_atomic(path, table_bytes(self, kind, format, presentation=_DEFAULT_PRESENTATION if presentation is None else presentation))
             return path
         if format == "csv":
-            return _export_csv(self, path, self.tables(kind))
+            from ._csv_export import write_csv
+            return write_csv(self, path, self.tables(kind))
         if format == "out":
             project.write_bytes_atomic(path, self.report(kind=kind).encode("utf-8"))
             return path
         raise ValueError("Export format must be csv, out, zip, docx, latex, tex, svg or pdf")
-
-
-@contextmanager
-def _manifest_lock(directory):
-    # OS locks are released if a writer exits, including on Windows.
-    with (directory / ".mfrmpy-export.lock").open("a+b") as lock:
-        if os.name == "nt":
-            import msvcrt
-            lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
-
-
-def _previous_export(manifest):
-    if not manifest.exists():
-        return []
-    try:
-        previous = pd.read_csv(manifest, dtype=str, keep_default_na=False)
-    except pd.errors.EmptyDataError:
-        # Earlier empty exports wrote a single line ending and owned no tables.
-        if manifest.read_bytes() in (b"\n", b"\r\n"):
-            return []
-        raise
-    required = {"AnalysisID", "TableIndex", "File", "Title", "Rows", "RunQualificationState"}
-    if not required.issubset(previous):
-        raise ValueError(f"{manifest} already exists and is not an mfrmpy export manifest")
-    managed = []
-    for record in previous.to_dict("records"):
-        relative = Path(record["File"])
-        index = int(record["TableIndex"])
-        slug = exports.safe_export_name(record["Title"], default=f"table_{index}", max_len=64)
-        if relative.name != f"{index:02d}_{slug}.csv" or relative.is_absolute():
-            continue
-        if len(relative.parts) > 1 and (len(relative.parts) != 2 or not relative.parts[0].startswith("mfrmpy-tables-")):
-            continue
-        path = manifest.parent / relative
-        if path.is_symlink() or path.parent.is_symlink() or not path.is_file():
-            continue
-        if "SHA256" in record:
-            if hashlib.sha256(path.read_bytes()).hexdigest() != record["SHA256"]:
-                continue
-        else:
-            # 0.2.0 wrote flat tables without digests. Verify their provenance.
-            try:
-                table = pd.read_csv(path, dtype=str, usecols=["AnalysisID", "Table"], keep_default_na=False)
-            except (ValueError, UnicodeError):
-                continue
-            if (len(table) != int(record["Rows"]) or not table.AnalysisID.eq(record["AnalysisID"]).all()
-                    or not table.Table.eq(record["Title"]).all()):
-                continue
-        managed.append(path)
-    return managed
-
-
-def _table_has_interval(title, frame):
-    """Report whether any row actually presents an interval in this table."""
-    if title.startswith("G/D: "):
-        return any(frame[col].eq("approximate_normal_delta").any()
-                   for col in ("G_interval_status", "Phi_interval_status") if col in frame)
-    if title.startswith("Specified intervals:"):
-        return "Interval" in frame and frame["Use"].eq("Approximate").any()
-    if "CIEligible" in frame:
-        return bool(frame["CIEligible"].eq(True).any())
-    bounds = ("ScaledLower", "ScaledUpper") if _canonical_table_kind(title) == "rescaled" else ("Lower", "Upper")
-    if all(col in frame for col in bounds):
-        numeric = frame[list(bounds)].apply(pd.to_numeric, errors="coerce")
-        return bool(numeric.notna().all(axis=1).any())
-    return False
-
-
-def _export_csv(analysis, directory, qualified_tables):
-    if not qualified_tables:
-        return []
-    out_dir = Path(directory)
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    analysis_id = str(analysis.get("analysis_id", ""))
-    has_mfrm = "result" in analysis
-    current_snap = basic_analysis.qualification_snapshot(analysis["result"]) if has_mfrm else {}
-    saved_snap = analysis.get("qualification_at_save") if isinstance(analysis.get("qualification_at_save"), dict) else {}
-
-    # mkdtemp returns an absolute path on Python 3.12+ even for a relative directory.
-    generation_name = Path(tempfile.mkdtemp(prefix="mfrmpy-tables-", dir=out_dir)).name
-    generation = out_dir / generation_name
-    try:
-        manifest_rows: list[dict[str, object]] = []
-        written_paths: list[Path] = [out_dir / "00_manifest.csv"]
-        for idx, (title, frame, note) in enumerate(qualified_tables, start=1):
-            slug = exports.safe_export_name(title, default=f"table_{idx}", max_len=64)
-            filename = f"{idx:02d}_{slug}.csv"
-            target = generation / filename
-            out_frame = frame.copy()
-            provenance = {"AnalysisID": analysis_id, "ContentFingerprint": analysis["content_fingerprint"],
-                          "Table": title, "Note": note}
-            for name, value in provenance.items():
-                if name not in out_frame:
-                    out_frame[name] = value
-            payload = out_frame.to_csv(index=False).encode("utf-8")
-            project.write_bytes_atomic(target, payload)
-            written_paths.append(target)
-            manifest_rows.append({
-                "AnalysisID": analysis_id,
-                "TableIndex": idx,
-                "File": target.relative_to(out_dir).as_posix(),
-                "SHA256": hashlib.sha256(payload).hexdigest(),
-                "ContentFingerprint": analysis["content_fingerprint"],
-                "PackageVersion": __version__,
-                "Title": title,
-                "Rows": int(len(frame)),
-                "SupportsFormalInference": False,
-                "CoverageQualified": False,
-                "CIEligible": _table_has_interval(title, frame),
-                "IntervalBasis": "conditional_posterior" if title == drift.TITLE else (analysis.get("gd_analysis", {}).get("result", {}).get(
-                    "coefficient_intervals", {}).get("method", "not_requested") if title.startswith("G/D: ") else ""),
-                "RunQualificationState": str(current_snap.get("run_state", "posterior_smoothing" if title == drift.TITLE else "gd_observed_scores" if not has_mfrm else "")),
-                "FormalHoldReason": str(current_snap.get("calibration_hold_reason", "")),
-                "ScreeningBlockReason": str(current_snap.get("screening_block_reason", "")),
-                "SavedHoldReason": str(saved_snap.get("calibration_hold_reason", "")),
-                "SavedHoldMessage": str(saved_snap.get("calibration_hold_message", "")),
-                "Note": note,
-            })
-
-        manifest_df = pd.DataFrame(manifest_rows)
-        with _manifest_lock(out_dir):
-            previous = _previous_export(written_paths[0])
-            project.write_bytes_atomic(written_paths[0], manifest_df.to_csv(index=False).encode("utf-8"))
-    except Exception:
-        for path in generation.iterdir():
-            path.unlink()
-        generation.rmdir()
-        raise
-
-    for path in previous:
-        try:
-            path.unlink(missing_ok=True)
-        except OSError as exc:
-            warnings.warn(f"Previous export table retained: {exc}", stacklevel=2)
-    for directory in {p.parent for p in previous if p.parent != out_dir}:
-        try:
-            directory.rmdir()
-        except OSError:
-            pass  # Retain any user files added to that directory.
-    return written_paths

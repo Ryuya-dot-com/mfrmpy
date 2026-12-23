@@ -125,7 +125,7 @@ def test_drift_project_and_reports(tmp_path, monkeypatch):
     assert "R3" in b.plot().axes[0].get_xlabel()
     with pytest.raises(ValueError, match="rater"):
         b.plot("drift", level="R7")
-    assert "Rater drift" in b.report("html")
+    assert "<h1>Rater drift across occasions on calibrated works</h1>" in b.report("html")
     with ZipFile(b.export(tmp_path / "report.zip", format="zip")) as report:
         assert any(f.endswith(".svg") for f in report.namelist())
 

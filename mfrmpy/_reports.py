@@ -10,6 +10,9 @@ import zipfile
 import pandas as pd
 
 from mfrmpy._core import basic_analysis, exports
+from ._core.plot_selection import plot_requests
+from ._core.table_selection import table_kind
+from ._csv_export import write_csv
 
 
 def _plain(value):
@@ -23,8 +26,6 @@ def _report_sections(tables):
     https://www.winsteps.com/facetman64/outputtableindex.htm
     These numbers are navigation aids, not estimator or column equivalence.
     """
-    from ._analysis import _canonical_table_kind
-
     sections = (
         ("Table 2   Data Summary", ("design",)),
         ("Table 7   Facet Measurement Report",
@@ -34,7 +35,7 @@ def _report_sections(tables):
     )
     grouped = {}
     for table in tables:
-        grouped.setdefault(_canonical_table_kind(table[0]), []).append(table)
+        grouped.setdefault(table_kind(table[0]), []).append(table)
     for heading, kinds in sections:
         selected = [table for kind in kinds for table in grouped.pop(kind, ())]
         if selected:
@@ -111,29 +112,8 @@ def _text_table(frame, note):
     return lines
 
 
-def plot_requests(analysis, plots):
-    """Resolve the same ordered plot selection for offline HTML and ZIP."""
-    if plots is None:
-        from mfrmpy._core.desktop_outputs import figure_choices
-        return figure_choices(analysis)
-    if isinstance(plots, (str, dict)):
-        raise ValueError("plots must be a list of plot kinds/options, or [] for no figures")
-    requests = []
-    for request in plots:
-        options = {"kind": request} if isinstance(request, str) else dict(request)
-        if not isinstance(options.get("kind"), str) or not options["kind"].strip():
-            raise ValueError("Each plot requires a nonblank kind")
-        # NumPy integers also select rows and pages. Keep the ZIP manifest JSON numeric.
-        for key in ("index", "top_n"):
-            if basic_analysis._is_int(options.get(key)):
-                options[key] = int(options[key])
-        requests.append((None, options))
-    return requests
-
-
 def write_bundle(analysis, path, *, kind, plots):
     from . import __version__
-    from ._analysis import _export_csv
 
     qualified_tables = analysis.tables(kind)
     requests = plot_requests(analysis, plots)
@@ -145,7 +125,7 @@ def write_bundle(analysis, path, *, kind, plots):
         staging = Path(temporary)
         report = staging / "report.out"
         report.write_bytes(render_text(analysis, qualified_tables).encode("utf-8"))
-        csv_paths = _export_csv(analysis, staging / "csv", qualified_tables) if qualified_tables else []
+        csv_paths = write_csv(analysis, staging / "csv", qualified_tables)
         if csv_paths:
             manifest = pd.read_csv(csv_paths[0], keep_default_na=False)
             manifest["File"] = manifest["File"].map(lambda value: Path(value).name)

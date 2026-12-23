@@ -198,6 +198,68 @@ def test_direct_link_checks_fitted_ids_before_refitting(direct_link, fault, mess
         base.with_anchor_sensitivity(**args, scenarios={"Shared": dict(anchors=fixed, calibration=calibration)})
 
 
+@pytest.fixture(scope="module")
+def ambiguous_work_project(direct_link, tmp_path_factory):
+    from mfrmpy._core import anchor_sensitivity, engine
+
+    reference, settings, args, fixed = direct_link
+    data = reference["input_data"].copy()
+    data["Work"] = data.Work.astype(int)
+    base = mfrmpy.fit(data, **settings)
+    src = data.assign(Work=data.Work.where(data.Work % 3 == 0, data.Work + 100))
+    extra = pd.concat([src, src.iloc[:1].assign(Work=np.nan)], ignore_index=True)
+
+    def link(source):
+        shared = dict(kind="shared", analysis=source)
+        return base.with_anchor_sensitivity(**args, scenarios={"Test": dict(anchors=fixed, calibration=shared)})
+
+    title = "Anchor sensitivity intervals"
+    good = link(mfrmpy.fit(src, **settings)).tables(title)[0][1]
+    assert good.iloc[-1].OverlapWorks == 10
+    cleaned = extra.assign(Work=extra.Work.astype("Int64"))
+    restored = link(mfrmpy.fit(cleaned, **settings)).tables(title)[0][1]
+    assert restored.iloc[-1].OverlapWorks == 10
+    assert restored.iloc[-1].SE == pytest.approx(good.iloc[-1].SE)
+
+    promoted = mfrmpy.fit(extra, **settings)
+    with pytest.MonkeyPatch.context() as stop:
+        stop.setattr(engine, "mfrm_estimate", lambda **kw: pytest.fail("Unexpected fit"))
+        with pytest.raises(ValueError, match="Ambiguous numeric IDs"):
+            link(promoted)
+    path = tmp_path_factory.mktemp("work_ids") / "previous.mfrm"
+    with pytest.MonkeyPatch.context() as old:
+        old.setattr(anchor_sensitivity, "_work_id_issue", lambda *a: "")
+        link(promoted).save(path)
+    return path, good
+
+
+def test_excluded_row_cannot_erase_work_overlap(ambiguous_work_project, monkeypatch):
+    from mfrmpy._core import engine
+
+    path, good = ambiguous_work_project
+    title = "Anchor sensitivity intervals"
+    monkeypatch.setattr(engine, "mfrm_estimate", lambda **kw: pytest.fail("Unexpected refit"))
+    before = path.read_bytes()
+    saved = mfrmpy.load_project(path)
+    rows = saved.tables(title)[0][1].set_index("Basis")
+    assert rows.at["conditional", "SE"] == pytest.approx(good.iloc[-2].SE)
+    row = rows.loc["shared_calibration"]
+    assert row.Status == "withheld" and "Ambiguous numeric IDs" in row.Reason
+    assert row[["OverlapWorks", "OverlapWorkIDs", "SharedCrossTerm", "SE", "Lower", "Upper"]].isna().all()
+    levels = saved.tables("Anchor sensitivity levels")[0][1]
+    assert levels.loc[levels.Basis == "shared_calibration", ["SE", "JointCovariance"]].isna().all().all()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.figures
+def test_unverified_calibration_overlap_in_figure(ambiguous_work_project):
+    pytest.importorskip("matplotlib")
+    saved = mfrmpy.load_project(ambiguous_work_project[0])
+    fig = saved.plot("anchor_sensitivity", view="support")
+    shown = [text.get_text() for text in fig.axes[1].texts]
+    assert "Unverified" in shown and shown.count("0.000") == 2
+
+
 def test_partial_overlap_controls_signed_cross_term_and_event_replay(direct_link, tmp_path, monkeypatch):
     from mfrmpy._core import engine
     base, settings, args, fixed = direct_link

@@ -3,7 +3,7 @@
 Use fit() or load_project() to obtain an Analysis. Inspect or export results
 through its methods. Retained raw values do not override reporting limits.
 """
-__version__ = "0.4.1.dev17"
+__version__ = "0.4.1.dev25"
 
 from importlib.resources import files as _files
 from pathlib import Path as _Path
@@ -37,7 +37,10 @@ def fit(data, *, outputs=(), **settings) -> Analysis:
 
     For an ordinary rating scale, give person, facets (or design), score,
     rating_min and rating_max. The defaults are model="RSM", method="JMLE",
-    maxit=400 and reltol=1e-6. Use functools.partial(fit, **options) to
+    maxit=400 and reltol=1e-6. JMLE with interval_requests at fit time and
+    automatic or adaptive MML quadrature default to reltol=1e-11. Explicit
+    tolerances take precedence. Nonblank scores must be numeric. Check
+    original scores before marking missing values. Use functools.partial(fit, **options) to
     reuse your choices locally. Override a keyword on any single call.
     Inspect the retained settings with result.summary().
 
@@ -54,14 +57,13 @@ def fit(data, *, outputs=(), **settings) -> Analysis:
     FACETS-style person score table with facets_xtreme=0.3. Only unanchored
     additive designs with Person noncentered are supported for this option.
     Use result.tables("facets") for the conditional measures in logits.
-    Scoring leaves the JMLE tolerance unchanged (default 1e-6). Set reltol
+    Scoring uses the same tolerance as JMLE. Set reltol
     separately. An adjustment must be in (0, 1) and below half the score
     range of each extreme record.
 
-    Two-way facet interactions inside the fitted model are requested with
-    ``facet_interactions=[("Rater", "Group")]`` (JMLE only in this phase),
-    and a facet whose main effect is fixed at zero with
-    ``dummy_facets=["Group"]``. The facet design may instead be specified
+    With JMLE, use ``facet_interactions=[("Rater", "Group")]`` to fit a
+    two-way interaction in the model. Use ``dummy_facets=["Group"]`` to
+    fix the Group main effect at zero. The facet design may instead be specified
     once with ``design="Rater + Task + Rater:Group"`` (an optional leading
     ``~`` is accepted), which resolves to the same facet selection,
     in-model interactions and dummy facets as the explicit arguments. For
@@ -69,16 +71,18 @@ def fit(data, *, outputs=(), **settings) -> Analysis:
     instead of fixing it at ``population_prior_sd`` (the default
     ``population_sd="fixed"``), in the EM, Direct and Hybrid engines. With
     ``population_sd="estimate"``, an unspecified ``mml_engine`` defaults to
-    Hybrid and unspecified ``quad_points`` to 61 (the fit settings record
-    ``mml_engine_defaulted`` / ``quad_points_defaulted`` when this happens);
-    explicit engine and quadrature choices are always honored. For ordinary
+    Hybrid and unspecified ``quad_points`` to 61. Explicit engine and
+    quadrature choices take precedence. For ordinary
     unanchored MML, ``quad_points="auto"`` checks successively finer rules
     and refits when needed. Use quad_points="adaptive" for per-person
     mode and curvature adaptation with the same review. Inspect ``result.tables("quadrature")`` for the
     attempts. This option defaults to Direct and reltol=1e-11.
     """
     for key in settings:
-        if key not in _AnalysisSettings.__annotations__:
+        # Retain legacy validation for saved flags without advertising them as fit options.
+        if key not in _AnalysisSettings.__annotations__ and key not in {
+            "estimate_population_sd", "mml_engine_defaulted", "quad_points_defaulted",
+        }:
             raise TypeError(f"fit() got an unexpected keyword argument {key!r}")
     if isinstance(outputs, str) and outputs == "standard":
         outputs = None

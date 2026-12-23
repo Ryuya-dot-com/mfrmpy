@@ -92,6 +92,7 @@ def test_fit_keywords_match_the_workflow_and_calibration_layers(monkeypatch):
     workflow = keywords(desktop_analysis.run_analysis) - {"outputs"}
     calibration = keywords(desktop_analysis.basic.run_basic_analysis) - {
         "outputs", "progress", "_joint_requested",
+        "estimate_population_sd", "mml_engine_defaulted", "quad_points_defaulted",
     }
     aliases = {"person", "facets", "score"}
     assert FitSettings.__optional_keys__ == calibration | aliases
@@ -205,6 +206,21 @@ def test_interval_identity_uses_weights_and_keeps_the_last_label_order():
     assert left[1].Target.tolist() == ["A", "B"]
     assert right[1].Target.tolist() == ["B", "A"]
     assert a["interval_analyses"][0]["settings"]["contrasts"]["A"] == second
+    shown = str(a)
+    assert "A (R0 − R2)" in shown and "B (R1 − R2)" in shown and "B (R0 − R2)" in shown
+
+
+def test_repeated_name_shows_weights_only_for_distinct_comparisons():
+    terms = {"R0": 1, "R1": -.5, "R2": -.5}
+    req = dict(facet="Rater", contrasts={"Gap": terms})
+    a = mf.fit(ratings(), **SETTINGS, interval_requests=[
+        req, dict(facet="Rater", level=.9, contrasts={"Gap": dict(reversed(terms.items()))})])
+    assert "Gap (" not in str(a)
+    b = a.diagnose(outputs=[], interval_requests=[
+        dict(facet="Rater", contrasts={"Gap": {"R2": 1, "R0": -1}})])
+    assert "Gap (R0=1.0, R1=-0.5, R2=-0.5)" in str(b)
+    assert "Gap (R2 − R0)" in str(b)
+    assert all(frame.Target.tolist() == ["Gap"] for _, frame, _ in b.tables("intervals"))
 
 
 def test_table_aliases_and_group_members_select_each_table_once():
@@ -322,6 +338,7 @@ def test_default_plot_dispatch_and_gd_display(tmp_path):
         gd.save(tmp_path / "gd.mfrm")
         saved = mf.load_project(tmp_path / "gd.mfrm")
         assert str(saved) == str(gd) and "G/D" in repr(gd)
+        assert "<h1>Generalizability and decision studies of observed scores</h1>" in saved.report("html", plots=[])
         if len(data) == 36:
             assert "G =" in str(gd) and "Phi =" in str(gd)
         else:
@@ -337,13 +354,35 @@ def test_pending_measure_tables_explain_how_to_read_them(tmp_path, monkeypatch):
     hint = saved.summary().set_index("Field").Value.MeasuresHint
     assert "details = analysis.diagnose(outputs='measures')" in hint
     for kind in ("fair_average", "reliability"):
-        assert kind in hint and saved.tables(kind) == []
+        with pytest.warns(UserWarning, match=rf"outputs='measures'.*details.tables\('{kind}'\)"):
+            assert kind in hint and saved.tables(kind) == []
         with pytest.raises(ValueError, match=rf"outputs='measures'.*tables\('{kind}'\)"):
             saved.diagnose(outputs=kind)
     details = saved.diagnose(outputs="measures")
     assert details.tables("fair_average") and details.tables("reliability")
     assert "MeasuresHint" not in details.summary().Field.values
-    assert saved.tables("fair_average") == []
+    with pytest.warns(UserWarning, match=r"outputs=\['measures', 'agreement'\]"):
+        tables = saved.tables(["design", "fit", "fair_average", "agreement"])
+    assert [title for title, _, _ in tables] == ["Analysis Design and Retained Ratings"]
+    with pytest.warns(UserWarning, match="outputs='measures'"):
+        assert saved.tables("fair_average") == []
+
+
+@pytest.mark.parametrize("call", [mf.fit, mf.check_design])
+def test_unknown_gd_keys_identify_input_and_choices(call):
+    with pytest.raises(ValueError, match=r"Unknown G/D settings.*'scor'.*'typo'.*Valid keys:.*object_facet.*score_col"):
+        call(ratings(), workflow="gd", gd_settings=dict(GD, typo=True, scor="Score"))
+
+
+@pytest.mark.parametrize("positive,direction", [([], "lower"), (["Rater"], "higher")])
+def test_summary_uses_the_fitted_direction(positive, direction):
+    fit = mf.fit(ratings(), **SETTINGS, positive_facets=positive, outputs="measures")
+    summary = fit.summary().set_index("Field").Value
+    assert summary.FitStatus == "Fit completed" and "Exploratory" in summary.Use
+    assert summary.HigherCoefficients == f"{direction} scores for Rater"
+    assert "higher predicted scores" in summary.FairAverageDirection
+    assert summary.HigherCoefficients in fit.tables("fair_average")[0][2]
+    assert summary.index.get_loc("Use") < summary.index.get_loc("FormalHoldReason")
 
 
 def test_missing_settings_use_public_names(monkeypatch):
@@ -431,7 +470,83 @@ def test_plot_selection_explains_available_names():
     fitted = mf.fit(ratings(), **SETTINGS)
     with pytest.raises(ValueError, match="AvailablePlots"):
         fitted.plot("unknown")
-    with pytest.raises(ValueError, match=r"plot\('interval'\).*tables\('interval'\)"):
+    with pytest.raises(ValueError, match="No intervals requested"):
         fitted.plot("intervals")
+    requested = mf.fit(ratings(), **SETTINGS, interval_requests=[
+        dict(facet="Rater", difference=["R1", "R0"])])
+    singular, plural = requested.plot("interval"), requested.plot("intervals")
+    assert singular._mfrm_caption == plural._mfrm_caption
+    assert singular.axes[0].get_xlim() == plural.axes[0].get_xlim()
     with pytest.raises(ValueError, match=r"details = analysis.diagnose.*plot from details"):
         fitted.plot("fair_average")
+
+
+def test_measure_qualification_is_shared_only_within_a_request(monkeypatch, tmp_path):
+    from mfrmpy._core import measure_reporting
+
+    frame = ratings()
+    frame.loc[0, "Score"] = 1
+    fit = mf.fit(frame, **SETTINGS, method="MML", outputs="measures", umean=50, uscale=10)
+    fit.save(tmp_path / "scaled.mfrm")
+    saved = mf.load_project(tmp_path / "scaled.mfrm")
+    raw = saved["diagnostics"]["measures"].copy(deep=True)
+    calls = []
+
+    def counted(function):
+        def record(*args, **kwargs):
+            calls.append(function.__name__)
+            return function(*args, **kwargs)
+        return record
+
+    monkeypatch.setattr(engine, "qualify_measures_for_reporting", counted(engine.qualify_measures_for_reporting))
+    monkeypatch.setattr(measure_reporting, "fair_scores", counted(measure_reporting.fair_scores))
+    assert saved.tables("categories") and not calls
+    for _ in range(2):
+        calls.clear()
+        (_, main, _), (_, scaled, _), (_, fair, _) = saved.tables(["fit", "rescaled", "fair_average"])
+        assert sorted(calls) == ["fair_scores", "qualify_measures_for_reporting"]
+        pd.testing.assert_series_equal(scaled.ScaledMeasure, (raw.Estimate * 10 + 50).round(3), check_names=False)
+        assert (scaled.ScaledMeasure != (main.Estimate * 10 + 50).round(3)).any()
+        assert scaled.StatusReason.equals(main.StatusReason)
+        assert scaled.CIUse.equals(main.CIUse)
+        keys = ["Facet", "Level"]
+        pd.testing.assert_series_equal(scaled.set_index(keys).FairM.sort_index(),
+                                       fair.set_index(keys).FairM.sort_index().round(3))
+        main.loc[0, "Estimate"] = 100
+        fair.loc[0, "FairM"] = 100
+    pd.testing.assert_frame_equal(saved["diagnostics"]["measures"], raw)
+
+
+def test_plot_inventory_and_report_defaults_share_diagnostic_requirements():
+    from mfrmpy._core.plot_selection import figure_choices
+
+    fit = mf.fit(ratings(), **SETTINGS)
+    for obj, ready in ((fit, False), (fit.diagnose(outputs="measures"), True)):
+        summary = obj.summary().set_index("Field").Value
+        options = set(summary.AvailablePlots.split(", "))
+        defaults = {opts["kind"] for _, opts in figure_choices(obj)}
+        assert options == defaults | {"rater_network"}
+        assert "rater_network" not in defaults
+        assert "wright" in defaults and ("fair_average" in defaults) == ready
+        assert ("rater_severity" in defaults) == ready
+        assert ("unexpected" in defaults) == ready
+
+
+@pytest.mark.figures
+def test_pair_label_can_also_be_a_level_after_reload(tmp_path):
+    pytest.importorskip("matplotlib")
+    frame = ratings().replace({"Rater": {"R2": "R1 − R0"}})
+    frame.loc[0, "Score"] = 1
+    fit = mf.fit(frame, **SETTINGS, method="MML", quad_points=61,
+                 interval_requests=[dict(facet="Rater", difference=["R1", "R0"])])
+    fit.save(tmp_path / "pair.mfrm")
+    saved = mf.load_project(tmp_path / "pair.mfrm")
+    table = saved.tables("intervals")[0][1]
+    level, pair = table.loc[table.Target.eq("R1 − R0")].itertuples()
+    assert level.Estimate != pytest.approx(pair.Estimate)
+    assert level.AssignmentSupport == "" and pair.AssignmentSupport == "observed"
+    assert saved.summary().set_index("Field").Value.RequestedIntervals == "1 exploratory"
+    ax = saved.plot("interval").axes[0]
+    bar, = ax.containers
+    assert list(bar.lines[0].get_xdata()) == pytest.approx([pair.Estimate])
+    assert len(saved.plot("interval", view="levels").axes[0].get_yticklabels()) == len(table)

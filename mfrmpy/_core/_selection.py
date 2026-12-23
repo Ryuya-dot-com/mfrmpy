@@ -1,8 +1,10 @@
 """Short diagnostics for column names and fitted labels."""
+from decimal import Decimal
 from itertools import islice
 import re
 import warnings
 
+import numpy as np
 import pandas as pd
 
 
@@ -35,8 +37,88 @@ def outside_rubric(retained_scores, bounds):
     return not scores.between(low, high).all()
 
 
-def rating_frame(data, score):
+def _nonfinite_id(value):
+    if isinstance(value, Decimal):
+        return not value.is_finite()
+    return isinstance(value, (float, complex, np.floating, np.complexfloating)) and not np.isfinite(value)
+
+
+def numeric_id_issue(values, other_labels):
+    """An excluded blank may have promoted an entire integer ID column to floats."""
+    if not len(other_labels) or pd.api.types.infer_dtype(values, skipna=True) in {"string", "bytes"}:
+        return ""
+    other = set(other_labels)
+    for value in values.unique() if pd.api.types.is_numeric_dtype(values) else values:
+        if not isinstance(value, (int, float, np.integer, np.floating, Decimal)) or isinstance(value, bool):
+            continue
+        if _nonfinite_id(value) or value != int(value):
+            continue
+        label = str(value)
+        integer = int(value)
+        variants = {str(integer), f"{integer}.0"}
+        if integer.bit_length() < 1024 and int(float(integer)) == integer:
+            variants.add(str(float(integer)))
+        if integer == 0:
+            variants.add("-0.0")
+        alternatives = (variants - {label}) & other
+        if alternatives:
+            return (f"Ambiguous numeric IDs {label!r} and {min(alternatives)!r} in {values.name!r} across tables. "
+                    "Verify the original assignments and use consistent IDs in both tables.")
+    return ""
+
+
+def validate_rating_values(data, ids, score=None, *, source="input", included=None):
+    """Check selected values before ID formatting or numeric score conversion."""
+    def reject(col, bad, message, *, retained_only=True):
+        if retained_only and included is not None:
+            bad = bad & included
+        positions = np.flatnonzero(bad)
+        if positions.size:
+            rows = (positions[:5] + 1).tolist()
+            more = f" (first 5 of {positions.size})" if positions.size > len(rows) else ""
+            raise ValueError(f"{message} Check column {col!r}, {source} row(s) {rows}{more}.")
+
+    for col in ids:
+        values = data[col]
+        if values.dtype.kind in "fc":
+            # Nullable pandas and Arrow floats can contain both nulls and valid NaNs.
+            bad = (~np.isfinite(values) & values.notna()).to_numpy(dtype=bool, na_value=False)
+        elif values.dtype.kind == "O":
+            labels = values.cat.categories if isinstance(values.dtype, pd.CategoricalDtype) else values
+            if pd.api.types.infer_dtype(labels, skipna=True) in {"string", "bytes", "integer", "boolean"}:
+                continue
+            bad = np.fromiter(map(_nonfinite_id, values), dtype=bool, count=len(values))
+            bad &= values.notna().to_numpy()
+        else:
+            continue
+        reject(col, bad, "Numeric IDs must be finite. Verify the original IDs before comparing ratings.")
+
+    if score is not None:
+        values = data[score]
+        if values.dtype.kind == "c":
+            bad = values.notna().to_numpy()
+        elif values.dtype.kind == "O":
+            bad = np.fromiter((isinstance(v, (complex, np.complexfloating)) for v in values),
+                              dtype=bool, count=len(values))
+        else:
+            bad = None
+        if bad is not None:
+            reject(score, bad, "Scores must be real integer category codes. Complex scores are unsupported.")
+        if not pd.api.types.is_numeric_dtype(values) and not temporal_score(values.dtype):
+            # Older fits silently dropped unparseable scores. Check excluded rows too.
+            bad = (values.notna() & pd.to_numeric(values, errors="coerce").isna()).to_numpy(dtype=bool, copy=True)
+            if bad.any():
+                bad[bad] = values.iloc[bad].map(lambda v: bool(str(v).strip())).to_numpy(dtype=bool)
+                reject(score, bad, "Non-numeric score. Use numeric category codes or explicitly mark missing scores.",
+                       retained_only=False)
+
+
+def rating_frame(data, score, ids):
     """Use row positions for fitting. The project retains the original index and dtypes."""
+    conflicts = [col for col in (*ids, score) if col in {"InputRow", "OriginalIndex"}]
+    if conflicts:
+        raise ValueError(f"Rename the selected columns {names(conflicts)}. These names identify input rows in the audit.")
+    validate_rating_values(data, ids, score)
     dtype = data[score].dtype
     if temporal_score(dtype):
         raise ValueError("Scores must be integer category codes. Convert dates or durations explicitly.")

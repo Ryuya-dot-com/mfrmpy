@@ -6,6 +6,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from . import anchor_intervals, anchor_levels, basic_analysis, output_qualification, project, shared_calibration
+from ._selection import numeric_id_issue
 from .rater_contrast import _finite, _overlap, check_rater_contrast, interval_landmarks
 
 
@@ -185,6 +186,8 @@ def with_anchor_sensitivity(analysis, *, rater, difference, scenarios, intervals
                 sources[name] = source
                 calibration = dict(kind="shared", work_ids=list(source["result"]["prep"]["levels"]["Person"]))
             calibration = anchor_intervals.calibration_settings(calibration, sourced_fixed, sourced_means, rater, receiving)
+            if issue := _work_id_issue(analysis, calibration, sources.get(name)):
+                raise ValueError(issue)
             if source_record is not None:
                 calibration["source"] = source_record
         prepared.append((name, audit, sourced_fixed, sourced_means, sd, calibration, scenario_origin))
@@ -472,19 +475,39 @@ def _validate_intervals(analysis, entry, row):
         raise project.ProjectError("An unavailable propagated interval requires a reason")
 
 
+def _work_id_issue(analysis, calibration, source=None):
+    if not calibration or not calibration.get("work_ids"):
+        return ""
+    def ids(sample):
+        return shared_calibration._fitted_column(sample, sample["fit_settings"]["person_col"])
+
+    if source is not None:
+        issue = numeric_id_issue(ids(source), analysis["result"]["prep"]["levels"]["Person"])
+        if issue:
+            return issue
+    return numeric_id_issue(ids(analysis), calibration["work_ids"])
+
+
 def reporting_entry(analysis):
     """Apply current holds to older archives without altering their fingerprint."""
     entry = analysis["anchor_sensitivity"]
-    if "occasion" in entry and "rating_id_occasion" not in entry:
-        # Older direct links matched works and scores but skipped the occasion.
-        scenarios = []
-        for row in entry["scenarios"]:
-            calibration = row.get("calibration") or {}
-            source = calibration.get("source") or {}
-            if source.get("reused_ratings") and "level_map" not in source:
-                row = dict(row, calibration=dict(calibration, source=dict(source, reused_ratings=None)))
-            scenarios.append(row)
-        entry = dict(entry, scenarios=scenarios)
+    unchecked_occasion = "occasion" in entry and "rating_id_occasion" not in entry
+    scenarios = []
+    for row in entry["scenarios"]:
+        calibration = row.get("calibration") or {}
+        source = calibration.get("source") or {}
+        if issue := _work_id_issue(analysis, calibration):
+            # The conditional interval does not use the cross-sample covariance.
+            row = dict(row, work_id_issue=issue, interval=dict(
+                row["interval"], propagated_se=None, propagation_reason=issue))
+            if row.get("level_estimates"):
+                row["level_estimates"] = dict(row["level_estimates"], propagated_covariance=None,
+                                              propagation_reason=issue)
+        elif unchecked_occasion and source.get("reused_ratings") and "level_map" not in source:
+            # Older direct links matched works and scores but skipped the occasion.
+            row = dict(row, calibration=dict(calibration, source=dict(source, reused_ratings=None)))
+        scenarios.append(row)
+    entry = dict(entry, scenarios=scenarios)
     if entry["rater"] in analysis["fit_settings"].get("dummy_facets", ()):
         status, reason = "fixed_by_model", _HOLD["fixed_by_model"]
         if all(row["support"] == status for row in entry["scenarios"]):
@@ -581,7 +604,10 @@ def tables(analysis, *, include):
                 "Conditional holds the anchor values fixed. Independent calibration adds their full covariance "
                 "without a cross-sample term. Shared calibration combines both stages' influence for each work. "
                 "Interpret these diagnostic intervals using coverage evidence for the sampling model and assignment.")
-            if any(item["RatingIDColumn"] and item["ReusedRatings"] is None for item in intervals):
+            if any(row.get("work_id_issue") for row in scenarios):
+                note += " Unverified work IDs leave overlap and reuse counts blank. Check the original work IDs."
+            if any(item["RatingIDColumn"] and item["ReusedRatings"] is None
+                   and item["OverlapWorks"] is not None for item in intervals):
                 note += " Reused rating counts are blank where the saved analysis did not check occasions."
             tables.append((INTERVALS, pd.DataFrame(intervals), note))
     if OCCASIONS in selected and (info := entry.get("occasion")):
@@ -616,16 +642,17 @@ def _interval_rows(row, sd, threshold):
         uses_covariance = basis == "calibration_propagated" and calibration["covariance"] is not None
         source = calibration.get("source") or {}
         shared = info.get("shared", {}) if basis == "shared_calibration" and se is not None else {}
+        verified = kind in ("independent", "shared") and not row.get("work_id_issue")
         rows.append(dict(Scenario=row["name"], PersonSD=sd, Basis=basis, CalibrationKind=kind,
                          CalibrationWorks=len(calibration["work_ids"]) if kind in ("independent", "shared") else None,
-                         OverlapWorks=len(calibration["overlap"]) if kind in ("independent", "shared") else None,
-                         OverlapWorkIDs=json.dumps(calibration["overlap"], ensure_ascii=False) if kind in ("independent", "shared") else None,
+                         OverlapWorks=len(calibration["overlap"]) if verified else None,
+                         OverlapWorkIDs=json.dumps(calibration["overlap"], ensure_ascii=False) if verified else None,
                          CalibrationAnalysisID=source.get("analysis_id"), CalibrationPersonSD=source.get("population_sd"),
                          CalibrationQuadraturePoints=source.get("quadrature_points"), RatingIDColumn=source.get("rating_id"),
                          CalibrationFacet=source.get("facet"),
                          CalibrationLevelMap=json.dumps(source["level_map"], ensure_ascii=False) if "level_map" in source else None,
                          CalibrationEstimates=json.dumps(source["estimates"], ensure_ascii=False) if "estimates" in source else None,
-                         ReusedRatings=source.get("reused_ratings"), CalibrationVariance=shared.get("calibration_variance"),
+                         ReusedRatings=source.get("reused_ratings") if verified else None, CalibrationVariance=shared.get("calibration_variance"),
                          ReceivingVariance=shared.get("receiving_variance"), SharedCrossTerm=shared.get("cross_term"),
                          AnchorLevels=json.dumps(calibration["levels"], ensure_ascii=False) if uses_covariance or shared else None,
                          AnchorCovariance=json.dumps(calibration["covariance"]) if uses_covariance else None,

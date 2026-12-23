@@ -77,6 +77,23 @@ def test_html_shows_directional_evidence(fitted):
     assert MESSAGE in html and "increasing quadrature from 15 to 29" in html
 
 
+@pytest.mark.figures
+def test_html_headings_follow_table_and_figure_order(fitted):
+    pytest.importorskip("matplotlib")
+    reverse = dict(PAIR, difference=("R00", "R01"), level=.9)
+    fit = compare(fitted, PAIR, reverse)
+    source = fit.report("html", plots=[dict(kind="interval", index=1),
+                                      dict(kind="interval", index=0, view="levels")])
+    toc = source.split("<nav>")[1].split("</nav>")[0]
+    first = "Requested 95% Intervals for Rater Coefficients and the Difference R01 − R00"
+    second = "Requested 90% Intervals for Rater Coefficients and the Difference R00 − R01"
+    assert toc.index(first) < toc.index(second)
+    assert f"Figure 1. Requested 90% Interval for the Rater Coefficient Difference (R00 − R01)" in toc
+    assert f"Figure 2. {first}" in toc
+    assert source.count(f"<h2>{first}</h2>") == 2
+    assert source.count(f"<h2>{second}</h2>") == 1
+
+
 def test_stable_comparisons_and_level_only_requests_skip_refinement(fitted, monkeypatch):
     monkeypatch.setattr(interval_precision, "_finer_covariance", fail)
     assert str(compare(fitted, dict(facet="Rater"))) == str(fitted)
@@ -308,12 +325,32 @@ def test_pair_figure_matches_table_and_keeps_warning_without_caption(fitted, mon
     assert title.get_window_extent(canvas.get_renderer()).x1 <= all_rows.bbox.x1
     assert sum("depends on precision" in t.get_text() for t in all_rows.axes[1].texts) == 1
     html = a.report("html", plots=["interval"])
-    figure = html.split("<figure>")[-1].split("</figure>")[0]
+    figure = html.split('<figure id="figure-1">')[1].split("</figure>")[0]
     after_svg = figure.split("</svg>")[-1]
     visible, details = after_svg.split("<details><summary>Figure notes</summary>")
     assert not visible.strip()
     assert "increasing quadrature from 15 to 29" in " ".join(details.split())
     assert "depends on precision" in figure
+
+
+@pytest.mark.figures
+def test_reused_name_keeps_direction_and_precision_notice_after_reload(fitted, tmp_path, monkeypatch):
+    pytest.importorskip("matplotlib")
+    a = compare(fitted, dict(facet="Rater", contrasts={"Gap": {"R00": -1, "R01": 1}}))
+    b = compare(a, dict(facet="Rater", contrasts={"Gap": {"R00": 1, "R01": -1}}))
+    path = tmp_path / "reversed.mfrm"
+    b.save(path)
+    monkeypatch.setattr(engine, "mfrm_estimate", fail)
+    saved = mf.load_project(path)
+    report = saved.report("html", plots=[])
+    for index, direction in enumerate(("R01 − R00", "R00 − R01")):
+        fig = saved.plot("interval", index=index)
+        expected = f"Gap ({direction})"
+        assert f"Rater Severity Contrast “{expected}”</h2>" in report
+        assert expected in str(saved)
+        assert fig.axes[0].get_yticklabels()[0].get_text() == expected
+        assert "depends on precision" in fig.axes[1].texts[-1].get_text()
+    assert a.plot("interval").axes[0].get_yticklabels()[0].get_text() == "Gap"
 
 
 @pytest.mark.figures

@@ -11,7 +11,7 @@ import re
 import numpy as np
 import pandas as pd
 
-from ._core import bias_analysis, desktop_analysis, rater_dff
+from ._core import bias_analysis, interval_reporting, rater_dff
 from ._core.basic_analysis import qualification_snapshot
 from ._core.figure_presentation import DEFAULT_PRESENTATION, mode
 from ._reports import _plain
@@ -194,8 +194,8 @@ def _panels(tables, context, analysis=None) -> Iterator[_Panel]:
         if (title.startswith("Specified intervals: ") and "Facet" in frame and frame.Use.eq("Withheld").all()
                 and ("Estimate" not in frame or (frame.Estimate.isna().all()
                                                  and frame.Scale.eq("Facet coefficient").all()))):
-            rows = [[_plain(r.Facet), _plain(r.Target), desktop_analysis._interval_percent(r.IntervalLevel) + "%",
-                     "Withheld", _plain(desktop_analysis._brief_hold(analysis, r.Reason, fallback=r.Reason))]
+            rows = [[_plain(r.Facet), _plain(r.Target), interval_reporting.interval_percent(r.IntervalLevel) + "%",
+                     "Withheld", _plain(interval_reporting.brief_hold(analysis, r.Reason, fallback=r.Reason))]
                     for r in frame.itertuples()]
             yield _Panel(number, _plain(title), ["Facet", "Target", "Requested level", "Interval", "Reason"],
                          rows, [False] * 5, [.12, .18, .18, .16, .36], context + " " + _plain(note))

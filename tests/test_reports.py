@@ -127,7 +127,8 @@ def test_pending_diagnostics_and_gd_report(tmp_path):
     fitted = mfrmpy.fit(data, person="P", facets=["R"], score="Y", rating_min=0, rating_max=2)
     text = fitted.report()
     assert "Computed outputs: none" in text and "Fair Average Scores" not in text
-    assert not fitted.tables("fair_average")
+    with pytest.warns(UserWarning, match="outputs='measures'"):
+        assert not fitted.tables("fair_average")
     gd = mfrmpy.fit(data, workflow="gd", gd_settings=dict(object_facet="P", random_facets=["R"], score_col="Y"))
     assert "G/D: observed_coefficients" in gd.report()
     assert "FACETS" not in gd.report()
@@ -200,8 +201,23 @@ def test_print_defaults_and_separate_html_numbering(analysis):
     figures = [{"kind": "category", **options}, "fair_average"]
     report = analysis.report("html", plots=figures)
     assert '<html lang="en">' in report and "受験者034" in report
+    intro, checks = report.split("<details><summary>Estimation and numerical checks</summary>")
+    assert "<h1>Many-facet Rasch analysis of 315 ratings</h1>" in intro
+    config = analysis["result"]["config"]
+    assert {"RSM": "Rating scale model (RSM)", "PCM": "Partial credit model (PCM)"}[config["model"]] in intro
+    assert {"MML": "marginal maximum likelihood (MML)",
+            "JMLE": "joint maximum likelihood estimation (JMLE)"}[config["method"]] in intro
+    assert "general tables are exploratory" in intro and "Run qualification:" not in intro
+    assert "SupportsFormalInference=FALSE" in checks.split("</details>")[0]
     assert report.count("<strong>Table ") == len(analysis.tables())
     assert report.count("<strong>Figure ") == report.count("<svg") == 2
+    contents = report.split("<nav>")[1].split("</nav>")[0]
+    for kind, count in (("Table", len(analysis.tables())), ("Figure", 2)):
+        for number in range(1, count + 1):
+            target = f"{kind.lower()}-{number}"
+            assert report.count(f'id="{target}"') == 1
+            title = report.split(f'id="{target}"')[1].split("<h2>")[1].split("</h2>")[0]
+            assert f'href="#{target}">{kind} {number}. {title}</a>' in contents
     assert report.index("<strong>Figure 1") < report.index("<svg") < report.index("<strong>Figure 2")
     assert '<em>Note.</em>' in report and '<table border="1"' not in report
 
@@ -219,7 +235,7 @@ def test_short_figure_notes_keep_detailed_metadata_and_html_controls(analysis):
             np.testing.assert_equal(a.get_xydata(), b.get_xydata())
     for mode in ("manuscript", "explained"):
         html = analysis.report("html", plots=["information"], presentation=mode)
-        fragment = html.split("<figure>")[1].split("</figure>")[0].split("</svg>")[-1]
+        fragment = html.split('<figure id="figure-1">')[1].split("</figure>")[0].split("</svg>")[-1]
         visible, extra = fragment.split("<details><summary>Figure notes</summary>")
         assert "SupportsFormalInference" not in visible
         assert visible.count(sentence) == int(mode == "manuscript")
@@ -244,6 +260,9 @@ def test_disconnected_mml_warning_stays_in_standalone_figures(tmp_path, monkeypa
     assert pd.isna(compared.tables("interval")[0][1].Estimate.iloc[-1])
     assert "Interval withheld. The point estimate is also withheld." in str(compared)
     assert "Do not compare unlinked groups" in str(compared)
+    intro = compared.report("html", plots=[]).split("<details>")[0]
+    assert "<h1>Many-facet Rasch analysis of 480 ratings</h1>" in intro
+    assert "Do not compare unlinked groups" in intro and "population distribution" in intro
     for kind in ("wright", "facet", "rater_severity", "pathway", "fit_pathway", "bubble", "fair_average"):
         fig = restored.plot(kind)
         explained = fit.plot(kind, presentation="explained")
@@ -288,3 +307,75 @@ def test_figure_details_are_escaped_and_deduplicated():
     assert "<extra>" not in html and "A &amp; B" in html
     assert html.index(warning) < html.index("<details>")
     assert not caption_html(dict(notes=[]))
+
+
+@pytest.mark.figures
+@pytest.mark.parametrize("metric", ["FairM", "FairZ"])
+def test_person_fair_average_bands(analysis, metric, tmp_path):
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    path = tmp_path / "bands.mfrm"
+    analysis.save(path)
+    opened = mfrmpy.load_project(path)
+    fig = opened.plot("wright", view="panels", statistic=metric)
+    FigureCanvasAgg(fig).draw()
+    left = fig.axes[0]
+    assert len(left.patches) == 3
+    cuts = np.array([bar.get_y() for bar in left.patches[1:]])
+    result = opened["result"]
+    cfg, params = result["config"], result["params"]
+    steps = params["steps"] if cfg["model"] == "RSM" else params["steps_mat"].mean(axis=0)
+    shift = sum(cfg["facet_signs"][name]*v.mean() for name,v in params["facets"].items())
+    for i, theta in enumerate(cuts):
+        eta = theta + (shift if metric == "FairM" else 0.)
+        weights = [1., np.exp(eta-steps[0]), np.exp(2*eta-sum(steps))]
+        assert np.average([1,2,3], weights=weights) == pytest.approx(i+1.5, abs=1e-10)
+    people = result["facets"]["person"]
+    fair = opened.tables("fair_average")[0][1].query('Facet=="Person"').set_index("Level")
+    np.testing.assert_array_equal(np.searchsorted(cuts, people.Estimate)+1,
+                                  np.floor(fair.loc[people.Person, metric]+.5))
+    # Positive rater coefficients must appear as leniency in the table and be inverted for severity.
+    np.testing.assert_allclose(fig.axes[1].collections[0].get_offsets()[:,1], -params["facets"]["Rater"])
+    assert metric in " ".join(fig._mfrm_caption["notes"])
+    assert all(ax.get_ylim()==left.get_ylim() for ax in fig.axes)
+    if cfg["model"]=="PCM":
+        with pytest.raises(ValueError, match="single step"):
+            opened.plot("wright", view="panels", statistic=metric, level="T0")
+
+
+@pytest.mark.figures
+def test_anchored_fair_average_bands_are_not_category_steps():
+    df = pd.DataFrame(dict(Work=list("aabbccdd"), Rater=list("AB"*4), Score=[0,1,1,0,0,1,1,0]))
+    fit = mfrmpy.fit(df, method="JMLE", person="Work", facets=["Rater"], score="Score",
+                     rating_min=0, rating_max=1, outputs="measures",
+                     anchors=[dict(Facet="Rater", Level=r, Anchor=1.25) for r in "AB"])
+    for metric, expected in [("FairM",1.25),("FairZ",0.)]:
+        fig = fit.plot("wright", view="panels", statistic=metric)
+        assert fig.axes[0].patches[1].get_y() == pytest.approx(expected)
+    with pytest.raises(ValueError, match="panels"):
+        fit.plot("wright", statistic="FairM")
+    with pytest.raises(ValueError, match="distinct"):
+        fit.plot("wright", view="panels", levels=["A","A"])
+    with pytest.raises(ValueError, match="available"):
+        fit.plot("wright", view="panels", levels=["C"])
+
+
+@pytest.mark.figures
+def test_wright_map_never_counts_free_endpoint_proxies(tmp_path):
+    df = pd.DataFrame(dict(Work=list("aabbccdd"), Rater=list("AB"*4), Score=[1,1,0,1,1,1,1,0]))
+    args = dict(person="Work", facets=["Rater"], score="Score", rating_min=0, rating_max=1,
+                method="JMLE", outputs="measures")
+    for tol in (1e-5,1e-11):
+        fit = mfrmpy.fit(df, **args, reltol=tol)
+        fit.save(tmp_path/f"{tol}.mfrm")
+        saved = mfrmpy.load_project(tmp_path/f"{tol}.mfrm")
+        ax = saved.plot().axes[0]
+        assert sum(b.get_width() for b in ax.patches)==2
+        assert "2 withheld" in ax.get_title()
+        assert ax.get_ylim()[1]<2
+        left = saved.plot(view="panels").axes[0]
+        assert len(left.collections[0].get_offsets())==2
+    unfinished = mfrmpy.fit(df, **args, maxit=1)
+    for view in (None,"panels"):
+        ax = unfinished.plot(view=view).axes[0]
+        assert not ax.collections and not ax.patches
+        assert "Non-converged" in ax.texts[0].get_text()

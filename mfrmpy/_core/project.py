@@ -28,7 +28,7 @@ import pyarrow as pa
 from scipy.optimize import OptimizeResult
 
 from mfrmpy._core import engine
-from mfrmpy._core._selection import names, report_field_conflicts, temporal_score, warn_ignored_weight
+from mfrmpy._core._selection import names, report_field_conflicts, temporal_score, validate_rating_values, warn_ignored_weight
 
 FORMAT = "mfrm.basic-project"
 SCHEMA_VERSION = 3
@@ -114,6 +114,13 @@ def _arrow_storage_type(arrow_type):
     raise ProjectError(f"Unsupported Arrow project dtype: {arrow_type}")
 
 
+def _project_numpy_dtype(dtype):
+    if (dtype.fields or dtype.subdtype or dtype.kind not in "biufcUSOmM"
+            or not 0 < dtype.itemsize <= MAX_PROJECT_BYTES):
+        raise ProjectError(f"Unsupported NumPy project dtype: {dtype}")
+    return dtype
+
+
 def _dtype_encode(dtype):
     if isinstance(dtype, pd.ArrowDtype):
         arrow_type = dtype.pyarrow_dtype
@@ -140,9 +147,7 @@ def _dtype_encode(dtype):
     if isinstance(dtype, pd.StringDtype):
         return ["string", dtype.storage, _encode(dtype.na_value)]
     if isinstance(dtype, np.dtype):
-        if dtype.fields or dtype.subdtype:
-            raise ProjectError("Structured array dtypes are not supported in project files")
-        return ["numpy", dtype.str]
+        return ["numpy", _project_numpy_dtype(dtype).str]
     if str(dtype) in {"boolean", "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float32", "Float64"}:
         return ["nullable", str(dtype)]
     raise ProjectError(f"Unsupported dtype: {dtype}")
@@ -179,9 +184,7 @@ def _dtype_decode(spec):
     if kind == "nullable" and spec[1] in {"boolean", "Int8", "Int16", "Int32", "Int64", "UInt8", "UInt16", "UInt32", "UInt64", "Float32", "Float64"}:
         return pd.api.types.pandas_dtype(spec[1])
     if kind == "numpy" and isinstance(spec[1], str):
-        dtype = np.dtype(spec[1])
-        if not dtype.fields and not dtype.subdtype and dtype.kind in "biufUSOmM" and 0 < dtype.itemsize <= MAX_PROJECT_BYTES:
-            return dtype
+        return _project_numpy_dtype(np.dtype(spec[1]))
     raise ProjectError("Unsupported stored dtype")
 
 
@@ -226,6 +229,12 @@ def _restore_column(dtype, items):
         return pd.Categorical.from_codes(items, dtype=dtype)
     if not isinstance(items, list):
         raise ProjectError("Invalid stored column values")
+    if isinstance(dtype, (pd.Float32Dtype, pd.Float64Dtype)):
+        # Constructing a nullable Series from a list also masks valid NaNs.
+        mask = np.fromiter((v is pd.NA for v in items), dtype=bool, count=len(items))
+        values = np.fromiter((np.nan if v is pd.NA else v for v in items),
+                             dtype=dtype.numpy_dtype, count=len(items))
+        return pd.arrays.FloatingArray(values, mask)
     return items
 
 
@@ -1060,7 +1069,17 @@ def input_refit_reason(analysis):
         return ""
     if "IncludedInLikelihood" not in audit or len(audit) != len(raw):
         return ""
-    included = raw.iloc[audit["IncludedInLikelihood"].to_numpy(dtype=bool)]
+    keep = audit["IncludedInLikelihood"].to_numpy(dtype=bool)
+    ids = [settings["person_col"], *settings["facet_cols"]]
+    checked = list(ids)
+    if "rater_dff" in analysis:
+        dff = analysis["rater_dff"]["settings"]
+        checked.extend([dff["rater"], dff["group"]])
+    try:
+        validate_rating_values(raw, checked, settings["score_col"], included=keep)
+    except ValueError as exc:
+        return f"{exc} Correct the original ratings and refit."
+    included = raw.iloc[keep]
     if len(included) != len(fitted):
         return ""
     if temporal_score(included[settings["score_col"]].dtype):
@@ -1068,17 +1087,14 @@ def input_refit_reason(analysis):
     scores = pd.to_numeric(included[settings["score_col"]], errors="coerce").to_numpy(dtype=float)
     if not np.array_equal(np.rint(scores), fitted["Score"].to_numpy(dtype=float)):
         return "Saved fitted categories differ from rounded input scores. Refit the original ratings with mfrmpy 0.2.1 or later."
-    for col in [settings["person_col"], *settings["facet_cols"]]:
-        ids = included[col]
-        source = ids.cat.categories if isinstance(ids.dtype, pd.CategoricalDtype) else ids
-        if pd.api.types.infer_dtype(source, skipna=True).startswith("mixed"):
-            try:
-                engine.normalized_rating_ids(ids)
-            except ValueError as exc:
-                return f"{exc}. Assign distinct IDs and refit the original ratings."
-    if "score_k" in settings["facet_cols"] and "score_index_col" not in prep:
-        if not np.array_equal(included["score_k"].astype(str), fitted["score_k"].astype(str)):
-            return "Saved score_k facet levels differ from the input IDs. Refit the original ratings with mfrmpy 0.2.1 or later."
+    for col in ids:
+        try:
+            labels = engine.normalized_rating_ids(included[col])
+        except ValueError as exc:
+            return f"{exc}. Assign distinct IDs and refit the original ratings."
+        fitted_col = "Person" if col == settings["person_col"] else col
+        if not np.array_equal(labels.to_numpy(), fitted[fitted_col].astype(str).to_numpy()):
+            return f"Saved {col} facet levels differ from the input IDs. Check the original ratings and refit."
     return ""
 
 

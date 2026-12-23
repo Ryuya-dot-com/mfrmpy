@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 from mfrmpy._core import engine, jmle_boundary, output_qualification, project, reporting_facts
+from .measure_reporting import MeasureReport
 from mfrmpy._core._resources import metric_note
 from mfrmpy._core._selection import outside_rubric, rating_frame, warn_ignored_weight
 
@@ -186,6 +187,13 @@ def normalize_scale_orientation(
     return norm_nc, [f for f in facet_cols if f in pos_set]
 
 
+INTERACTION_METHOD_NOTE = (
+    "Interaction terms in design or facet_interactions are JMLE-only. "
+    "For MML, specify only main effects and use joint_settings for a separate "
+    "interaction fit with unit weights and a fixed N(0, 1) population."
+)
+
+
 def normalize_facet_interactions(pairs, *, facet_cols: list[str]) -> list[list[str]]:
     """Validate and canonicalize in-model two-way facet interaction pairs."""
     if pairs is None:
@@ -275,7 +283,7 @@ def _finish_analysis(result, data, settings, progress, *, outputs=None):
         "analysis_id": engine.build_result_analysis_identity(result).analysis_id,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "source": _source_versions(),
-        "input_data": data.copy(deep=True),
+        "input_data": data,
         "fit_settings": dict(settings),
         "result": result,
         "qualification_at_save": qualification_snapshot(result),
@@ -481,8 +489,9 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
     if f_umean == 0.0:
         f_umean = 0.0
 
-    original = data
-    data = rating_frame(original, score_col)
+    # Progress callbacks may edit the caller's frame between fit and review.
+    original = data.copy(deep=True)
+    data = rating_frame(original, score_col, [person_col, *facet_cols])
     warn_ignored_weight(data, person_col, facet_cols, score_col)
     audit_rows = engine.build_response_data_audit(data, person_col=person_col, facet_cols=facet_cols, score_col=score_col)
     engine.validate_rating_scores(audit_rows["rows"])
@@ -521,10 +530,12 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
     mean_mode = population_mean
     engine_defaulted = False
     if method == "MML":
+        if norm_interactions:
+            raise ValueError(INTERACTION_METHOD_NOTE)
         if mean_mode == "auto":
             mean_mode = "estimate" if anchored_facets else "fixed_zero"
         if auto and (mean_mode != "fixed_zero" or norm_anchors or norm_groups or norm_dummy
-                     or norm_interactions or _joint_requested):
+                     or _joint_requested):
             raise ValueError("Automatic quadrature requires ordinary unanchored MML with fixed zero mean")
         if adaptive and mml_engine not in (None, "Direct"):
             raise ValueError("Adaptive quadrature requires mml_engine='Direct'")
@@ -626,7 +637,7 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
     return _finish_analysis(result, original, settings, progress, outputs=outputs)
 
 
-def current_tables(analysis, *, extended: bool = False, include=None, _validated=False):
+def current_tables(analysis, *, extended: bool = False, include=None, _validated=False, _measures=None):
     """Reapply current display qualification without refitting or rewriting provenance."""
     if not _validated:
         project.validate_analysis(analysis)
@@ -658,9 +669,8 @@ def current_tables(analysis, *, extended: bool = False, include=None, _validated
     if "computed_outputs" in analysis and "measures" not in analysis["computed_outputs"]:
         return tables
     fit_note = metric_note("fit")
-    measures, note = reporting_facts.publication_measure_table(
-        result, analysis["diagnostics"], fit_note=fit_note, extended=extended
-    )
+    report = _measures or MeasureReport(result, analysis["diagnostics"])
+    measures, note = reporting_facts.measure_table(report, fit_note=fit_note, extended=extended)
     note = note.replace("Method details and source values: measures CSV.",
                         "Method details and source values are retained in this project.")
     tables.insert(1, ("Measures and Fit", measures, note))

@@ -131,7 +131,7 @@ def notices(result, entry, table):
     if ("CIEligible" not in table or result["config"]["method"] != "MML"
             or not (settings.get("difference") or settings.get("contrasts"))):
         return
-    requested = table.tail(1) if settings.get("difference") else table
+    requested = contrast_intervals.requested_rows(settings, table)
     visible = requested.loc[requested.CIEligible]
     if visible.empty:
         return

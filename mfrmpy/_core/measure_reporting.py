@@ -124,6 +124,75 @@ def coefficient_directions(config):
             yield f"{direction} scores for {', '.join(facets)}"
 
 
+PERSON_TITLE = "Person scores and reference ratings"
+
+
+def person_scores_available(analysis):
+    cfg = analysis.get("result", {}).get("config", {})
+    return (cfg.get("method") == "MML" and not cfg.get("facet_interactions")
+            and not analysis.get("fit_settings", {}).get("anchors")
+            and not analysis.get("fit_settings", {}).get("group_anchors"))
+
+
+def person_score_table(report, scores):
+    """Read qualified measures and FairM by person ID. Never restore hidden values."""
+    from .numerical_qualification import valid_record
+
+    if report.identifier_hold:
+        return PERSON_TITLE, pd.DataFrame(), report.identifier_hold
+    result = report.result
+    cfg = result["config"]
+    q = report.qualified
+    people = q.Facet.eq("Person")
+    data = pd.DataFrame({
+        "Person": q.Level.astype(str),
+        "EAP": report.estimates,
+        "PosteriorSD": report.number("ModelSE", report.se_eligible & q.Basis.eq("Posterior SD")),
+        "StatusReason": q.StatusReason,
+    }).loc[people].copy()
+    counts = result["prep"]["data"].groupby("Person", observed=True).size()
+    data.insert(1, "Ratings", data.Person.map(counts))
+    fair = scores.loc[scores.Facet.eq("Person"), ["Level", "FairM", "FairMStatus"]]
+    data = data.join(fair.set_index("Level"), on="Person", validate="one_to_one")
+    review = valid_record(result) or {}
+    passed = review.get("passed") is True and bool(result["convergence"].Converged.item())
+    point = np.isfinite(data.EAP)
+    precision = point & passed & np.isfinite(data.PosteriorSD)
+    state = output_qualification.run_qualification_state(result)["state"]
+    link_hold = {
+        "disconnected_mml_cohorts": "Unlinked rating groups. Do not compare people across groups.",
+        "audit_size_limit_unverified": "Design support unverified.",
+    }.get(state, "")
+    reference = (precision & data.FairMStatus.eq("point_only").fillna(False)
+                 & np.isfinite(data.FairM) & (not link_hold))
+    data["EAP"] = data.EAP.where(point)
+    data["PosteriorSD"] = data.PosteriorSD.where(precision)
+    data["FairM"] = data.FairM.where(reference)
+    data["Use"] = np.select(
+        [~point, ~precision, ~reference],
+        ["Estimate withheld", "EAP only", "EAP and posterior SD only"],
+        default="Exploratory reference rating",
+    )
+    data["HoldReason"] = np.select(
+        [~point, ~precision, ~reference],
+        ["Person estimate unavailable",
+         "Posterior SD unavailable" if passed else "Numerical review required",
+         link_hold or "Reference rating unavailable"], default="",
+    )
+    if link_hold:
+        data["ComparisonCaution"] = link_hold
+    data["PopulationSD"] = "estimated" if cfg.get("estimate_population_sd") else "fixed"
+    data["Sigma"] = cfg["population_prior_sd"]
+    data["ReviewPassed"] = passed
+    data["SupportsFormalInference"] = False
+    data = data.drop(columns="FairMStatus")
+    return PERSON_TITLE, data, (
+        "EAP and conditional posterior SD are in logits. FairM is the expected rating at the "
+        "person estimate and mean reference locations, in points. It is not a grade or a "
+        "posterior average of ratings. No score interval is provided. A blank is not zero."
+    )
+
+
 def fair_average_table(scores, config):
     directions = " and ".join(coefficient_directions(config))
     note = (
@@ -134,8 +203,11 @@ def fair_average_table(scores, config):
         "FairZ holds other locations at zero. These are predictions at reference locations, not averages of predictions. "
         "PCM uses the target step-owner's thresholds, or mean thresholds for other targets. "
         "An unbounded person mean makes nonperson FairM unavailable; FairZ remains a distinct zero-reference quantity. "
-        "Boundary and calibration holds are retained. No fair-score SE or interval is implemented; logit SEs cannot be reused."
+        "Boundary and calibration holds are retained. No fair-score SE or interval is implemented; logit SEs cannot be reused. "
+        "Do not subtract predictions to replace a withheld comparison or use them as final grades."
     )
+    if scores.StatusReason.eq("stat.mml.population_assumption_linked").any():
+        note = "Unlinked groups. Do not compare their predictions. " + note
     return "Fair Average Scores", scores, note
 
 

@@ -6,7 +6,7 @@ import pandas as pd
 from . import anchor_sensitivity, desktop_analysis, drift, project, rater_dff
 from .facets_scoring import TITLE as _FACETS_TITLE
 from .generalizability import GD_SECTION_ORDER
-from .measure_reporting import rescaling
+from .measure_reporting import PERSON_TITLE, person_scores_available, rescaling
 
 _TABLE_ALIASES = {
     "estimates": "measures",
@@ -36,6 +36,7 @@ _TABLE_KINDS = {
     _FACETS_TITLE: "facets",
     "Measures and Fit": "measures",
     "Fair Average Scores": "fair_average",
+    PERSON_TITLE: "person_scores",
     "Observed Category Use": "categories",
     "Step Thresholds": "steps",
     "Connectivity and Scale Linking": "connectivity",
@@ -67,7 +68,7 @@ _TABLE_GROUPS = {
 }
 _GROUP_BY_KIND = {kind: group for group, members in _TABLE_GROUPS.items() for kind in members}
 _DIAGNOSTIC_TABLES = {
-    "measures": {"measures", "fair_average", "reliability"},
+    "measures": {"measures", "fair_average", "reliability", "person_scores"},
     "agreement": _TABLE_GROUPS["agreement"],
     "pca": {"pca"},
 }
@@ -128,6 +129,8 @@ def table_overview(analysis):
             available.append("interactions")
         if "measures" in done:
             available.extend(["measures", "reliability", "fair_average"])
+            if person_scores_available(analysis):
+                available.append("person_scores")
         if "agreement" in done:
             available.append("agreement")
         if "pca" in done:

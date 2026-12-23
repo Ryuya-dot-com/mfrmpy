@@ -35,7 +35,7 @@ def test_first_fit_uses_same_ratings_for_estimation_and_storage(method, phase, i
             data["Rater"] = data.Rater.replace({"R1": "R4", "R4": "R1"})
 
     path = tmp_path / "first.mfrm"
-    mf.fit(data, progress=notify, **options).save(path)
+    mf.fit(data, progress=notify, **options).save(path, include_extra_data=True)
     assert not data.equals(original)
     saved = mf.load_project(path)
     pd.testing.assert_frame_equal(saved["input_data"], original)
@@ -45,7 +45,7 @@ def test_first_fit_uses_same_ratings_for_estimation_and_storage(method, phase, i
     # Older callbacks could change the stored labels after estimation.
     saved["input_data"] = data
     saved["content_fingerprint"] = project.content_fingerprint(saved)
-    saved.save(tmp_path / "previous.mfrm")
+    saved.save(tmp_path / "previous.mfrm", include_extra_data=True)
     with pytest.warns(UserWarning, match="Rater.*refit"):
         stale = mf.load_project(tmp_path / "previous.mfrm")
     with pytest.raises(mf.ProjectError, match="refit"):

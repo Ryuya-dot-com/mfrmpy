@@ -179,6 +179,8 @@ def interval_overview(analysis, frames=None):
             target = row.Target
             if target:
                 details.append(("IntervalTarget", f"{facet} · {target}"))
+            if row.get("PersonOverlap"):
+                details.append(("PersonOverlap", row.PersonOverlap))
             if row.Use == "Withheld":
                 point = "retained" if pd.notna(row.get("Estimate")) else "withheld"
                 details.append(("IntervalPointEstimate", point))
@@ -250,6 +252,14 @@ def contrast_summary(analysis, *, common_gap=""):
                 bounds = brief_interval(row)
                 pct = interval_percent(row.IntervalLevel)
                 lines.append(f"{label} = {brief_number(row.Estimate)} logits · {pct}% interval {bounds}")
+                if settings.get("difference"):
+                    if getattr(row, "PersonOverlap", ""):
+                        lines.append(row.PersonOverlap)
+                    if not any(contrast_intervals.assignment_warnings(row)) and row.Estimate != 0:
+                        sign = analysis["result"]["config"]["facet_signs"][settings["facet"]]
+                        direction = "higher" if row.Estimate * sign > 0 else "lower"
+                        lines.append(f"At otherwise equal settings, the point estimate predicts {direction} "
+                                     "ratings for the first level.")
                 if row.Target in notices:
                     lines.append(interval_precision.warning(notices[row.Target]))
             elif row.Use == "Fixed":

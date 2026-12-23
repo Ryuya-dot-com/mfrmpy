@@ -306,7 +306,8 @@ ASSIGNMENT_WARNINGS = {
                              "It is not identified with separate work locations."),
     "unverified": "Support for this comparison with separate work locations is unverified.",
     "different_persons": ("The compared levels cover different people. Check the ability mix across assignments. "
-                          "MML may attribute ability differences to the facet."),
+                          "MML may attribute ability differences to the facet. "
+                          "Do not use this interval as a test. Review how people were assigned."),
 }
 
 
@@ -364,6 +365,15 @@ def assignment_support(result, request, table):
     # Keep the original schema when no comparison needs the new caution.
     if any(differences.values()):
         table["DifferentPersons"] = [differences.get(index, "") for index in table.index]
+        table["AssignmentAdvice"] = [
+            ASSIGNMENT_WARNINGS["different_persons"] if differences.get(index) else ""
+            for index in table.index
+        ]
+        if pair:
+            first, second = (people[label] for label in pair)
+            shared = len(first & second)
+            counts = f"{shared} shared people ({len(first)} in the first level, {len(second)} in the second)."
+            table["PersonOverlap"] = [counts if differences.get(index) else "" for index in table.index]
     warnings = {key for row in table.itertuples() for key in assignment_warnings(row)}
     return "".join(" " + text for status, text in ASSIGNMENT_WARNINGS.items()
                    if status in warnings)

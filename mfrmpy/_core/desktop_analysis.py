@@ -1726,9 +1726,13 @@ def current_additional_tables(analysis, *, extended: bool = False, include=None,
         scale = (measure_reporting.rescaling(analysis.get("fit_settings", {}))
                  if include("Rescaled Measures (Umean / Uscale)") else None)
         show_fair = include("Fair Average Scores")
-        scores = measure_reporting.fair_scores(analysis) if scale or show_fair else None
+        show_people = (include(measure_reporting.PERSON_TITLE)
+                       and measure_reporting.person_scores_available(analysis))
+        scores = measure_reporting.fair_scores(analysis) if scale or show_fair or show_people else None
+        report = _measures or measure_reporting.MeasureReport(analysis["result"], analysis.get("diagnostics"))
+        if show_people and scores is not None:
+            tables.append(measure_reporting.person_score_table(report, scores))
         if scale:
-            report = _measures or measure_reporting.MeasureReport(analysis["result"], analysis.get("diagnostics"))
             if scaled := measure_reporting.rescaled_table(report, scores, *scale):
                 tables.append(scaled)
         if show_fair and scores is not None:

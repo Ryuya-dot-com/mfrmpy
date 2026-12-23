@@ -43,7 +43,7 @@ def test_omit_shared_anchor_across_both_years(annual, tmp_path, monkeypatch):
     from mfrmpy._core import engine
     monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("Unexpected refit"))
     path = tmp_path / "omit.mfrm"
-    auto.save(path)
+    auto.save(path, include_extra_data=True)
     saved = mfrmpy.load_project(path)
     frame = saved.tables("Anchor sensitivity")[0][1]
     assert frame.OmittedAnchor.dropna().tolist() == ["R1", "R2"]
@@ -71,7 +71,7 @@ def test_old_shared_quadrature_evidence_is_held_without_refitting(annual, tmp_pa
     import scipy.optimize
     monkeypatch.setattr(scipy.optimize, 'minimize', lambda *a, **k: pytest.fail('Unexpected refit'))
     path = tmp_path/'legacy-shared.mfrm'
-    linked.save(path)
+    linked.save(path, include_extra_data=True)
     restored = mfrmpy.load_project(path)
     contrast = restored.tables('Anchor sensitivity intervals')[0][1]
     shared = contrast.loc[contrast.Basis.eq('shared_calibration')].iloc[0]
@@ -106,7 +106,7 @@ def test_annual_contrast_matches_independent_saved_calculation(annual, tmp_path,
     from mfrmpy._core import engine
     monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("Refit on export"))
     path = tmp_path / "annual.mfrm"
-    linked.save(path)
+    linked.save(path, include_extra_data=True)
     loaded = mfrmpy.load_project(path)
     pd.testing.assert_frame_equal(table, loaded.tables("Anchor sensitivity intervals")[0][1])
     text = loaded.export(tmp_path / "annual.out", format="out", kind="anchor_sensitivity").read_text(encoding="utf-8")
@@ -229,7 +229,7 @@ def ambiguous_work_project(direct_link, tmp_path_factory):
     path = tmp_path_factory.mktemp("work_ids") / "previous.mfrm"
     with pytest.MonkeyPatch.context() as old:
         old.setattr(anchor_sensitivity, "_work_id_issue", lambda *a: "")
-        link(promoted).save(path)
+        link(promoted).save(path, include_extra_data=True)
     return path, good
 
 
@@ -293,12 +293,12 @@ def test_partial_overlap_controls_signed_cross_term_and_event_replay(direct_link
         assert row.SE**2 == pytest.approx(row.CalibrationVariance + row.ReceivingVariance + row.SharedCrossTerm)
     monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("Unexpected refit"))
     path = tmp_path / "shared.mfrm"
-    analysis.save(path)
+    analysis.save(path, include_extra_data=True)
     loaded = mfrmpy.load_project(path)
     pd.testing.assert_frame_equal(loaded.tables(title)[0][1], table)
     del loaded["anchor_sensitivity"]["rating_id_occasion"]
     loaded["content_fingerprint"] = project.content_fingerprint(loaded)
-    loaded.save(tmp_path / "legacy.mfrm")
+    loaded.save(tmp_path / "legacy.mfrm", include_extra_data=True)
     legacy = mfrmpy.load_project(tmp_path / "legacy.mfrm")
     _, displayed, note = legacy.tables(title)[0]
     assert displayed.ReusedRatings.isna().all() and "did not check occasions" in note
@@ -316,7 +316,7 @@ def test_annual_mode_confounding_is_withheld(annual, tmp_path):
     table = held.tables("Anchor sensitivity")[0][1]
     assert table.AssignmentSupport.eq("unsupported").all() and table.Estimate.isna().all()
     path = tmp_path / "confounded.mfrm"
-    held.save(path)
+    held.save(path, include_extra_data=True)
     assert "unidentified" in mfrmpy.load_project(path).report(kind="anchor_sensitivity")
 
 
@@ -386,7 +386,7 @@ def test_level_evidence_validation_and_legacy_reopen(annual, tmp_path, monkeypat
         scenario.pop("level_estimates")
     old["content_fingerprint"] = project.content_fingerprint(old)
     path = tmp_path / "old.mfrm"
-    old.save(path)
+    old.save(path, include_extra_data=True)
     reopened = mfrmpy.load_project(path)
     table = reopened.tables("Anchor sensitivity levels")[0][1]
     assert table.loc[table.Scenario.eq("No anchors"), "Estimate"].notna().all()
@@ -424,7 +424,7 @@ def test_annual_assignment_support_and_selected_reports(annual, tmp_path, monkey
     from mfrmpy._core import engine
 
     path = tmp_path / "shared.mfrm"
-    annual[4].save(path)
+    annual[4].save(path, include_extra_data=True)
     monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("Refit on drawing"))
     linked = mfrmpy.load_project(path)
     assert "B-R3 − A-R3" in str(linked)
@@ -500,7 +500,7 @@ def test_formula_and_positive_orientation_recover_shared_severity(annual, tmp_pa
     result = positive.with_anchor_sensitivity(**dict(args, difference=[" B-R3 ", " A-R3"]),
                                            scenarios={"Previous values": spec})
     path = tmp_path / "signed.mfrm"
-    result.save(path)
+    result.save(path, include_extra_data=True)
     restored = mfrmpy.load_project(path)
     assert restored["fit_settings"]["design"] == "WorkYear + RaterYear"
     assert restored["anchor_sensitivity"]["occasion"] == linked["anchor_sensitivity"]["occasion"]
@@ -523,7 +523,7 @@ def test_dummy_rater_holds_all_contrasts_and_reopens(annual, tmp_path, monkeypat
     monkeypatch.setattr(basic_analysis, "run_basic_analysis", lambda *a, **k: pytest.fail("Unexpected refit"))
     result = dummy.with_anchor_sensitivity(**args, scenarios={"Alternate SD": {"population_prior_sd": 1.2}})
     path = tmp_path / "dummy.mfrm"
-    result.save(path)
+    result.save(path, include_extra_data=True)
     loaded = mfrmpy.load_project(path)
     main, intervals, levels = [loaded.tables(title)[0][1] for title in
                                ("Anchor sensitivity", "Anchor sensitivity intervals", "Anchor sensitivity levels")]
@@ -544,7 +544,7 @@ def test_dummy_rater_holds_all_contrasts_and_reopens(annual, tmp_path, monkeypat
         info = row["level_estimates"]
         info["estimates"] = [0.] * len(info["labels"])
     old["content_fingerprint"] = project.content_fingerprint(old)
-    old.save(path)
+    old.save(path, include_extra_data=True)
     reopened = mfrmpy.load_project(path)
     for title in ("Anchor sensitivity", "Anchor sensitivity levels", "Anchor sensitivity intervals"):
         table = reopened.tables(title)[0][1]
@@ -602,7 +602,7 @@ def test_session_time_columns_survive_public_fit_and_archive(annual, tmp_path):
     data["BandEdges"] = pd.arrays.IntervalArray.from_breaks(range(len(data)+1), closed="both")
     fit = mfrmpy.fit(data, **settings, facets=["WorkYear", "RaterYear"], noncenter_facet="RaterYear")
     path = tmp_path / "session.mfrm"
-    fit.save(path)
+    fit.save(path, include_extra_data=True)
     restored = mfrmpy.load_project(path)
     pd.testing.assert_frame_equal(restored["input_data"], data)
     assert restored["content_fingerprint"] == fit["content_fingerprint"]

@@ -192,7 +192,7 @@ def test_minque_retained_outputs_and_components_only(tmp_path, monkeypatch, mult
     monkeypatch.setattr(unbalanced_gd, 'kernel_audit', lambda *a, **k: pytest.fail('must not re-audit'))
     for i, a in enumerate(analyses):
         path = tmp_path/f'{i}.mfrm'
-        a.save(path)
+        a.save(path, include_extra_data=True)
         restored = mfrmpy.load_project(path)
         assert restored['content_fingerprint'] == a['content_fingerprint']
         summary = restored.summary().set_index('Field').Value
@@ -242,7 +242,7 @@ def test_minque_boundaries_and_archive_validation(tmp_path):
         altered.save(tmp_path/'bad-rank.mfrm')
     failed = run(data.iloc[:0], cfg)
     assert failed['gd_analysis']['result']['reason_code'] == 'missing_data'
-    failed.save(tmp_path/'empty.mfrm')
+    failed.save(tmp_path/'empty.mfrm', include_extra_data=True)
     assert not mfrmpy.load_project(tmp_path/'empty.mfrm')['gd_analysis']['result']['available']
     for update in [dict(nesting={'Rater':['Task']}), dict(method='reml'), dict(method='anova', missing='omit')]:
         with pytest.raises(ValueError):
@@ -264,7 +264,7 @@ def test_minque_figures_and_html(tmp_path, monkeypatch, multi):
     monkeypatch.setattr(unbalanced_gd, 'kernel_audit', lambda *a, **k: pytest.fail('must not re-audit'))
     for i, a in enumerate(cases):
         path = tmp_path/f'{i}.mfrm'
-        a.save(path)
+        a.save(path, include_extra_data=True)
         restored = mfrmpy.load_project(path)
         html = restored.report("html")
         assert 'MINQUE(0)' in html and 'no_balanced_observed_design' in html

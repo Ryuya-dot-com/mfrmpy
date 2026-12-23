@@ -1003,9 +1003,53 @@ def serialize_project(analysis, *, compress=True, assign_fingerprint=False):
     return data
 
 
-def save_project(path, analysis, *, compress=True):
+def _check_project_input(analysis):
+    """Do not include unrelated input in a project without explicit consent."""
+    frame = analysis["input_data"]
+    used = set()
+    if "fit_settings" in analysis:
+        fit = analysis["fit_settings"]
+        used.update([fit["person_col"], fit["score_col"], *fit["facet_cols"]])
+    if "occasion" in analysis.get("anchor_sensitivity", {}):
+        used.add(analysis["anchor_sensitivity"]["occasion"]["column"])
+    if "rater_dff" in analysis:
+        dff = analysis["rater_dff"]["settings"]
+        used.update([dff["rater"], dff["group"]])
+    if "gd_analysis" in analysis:
+        gd = analysis["gd_analysis"]["settings"]
+        used.update([gd["object_facet"], *gd["random_facets"]])
+        used.update(gd["score_cols"] if "score_cols" in gd else [gd["score_col"]])
+        if "fixed_condition" in gd:
+            used.add(gd["fixed_condition"]["facet"])
+    if "drift_analysis" in analysis:
+        drift = analysis["drift_analysis"]["settings"]
+        used.update(drift[key] for key in ("rater", "work", "occasion", "score"))
+    reasons = []
+    extra = sum(column not in used for column in frame.columns)
+    if extra:
+        reasons.append(f"{extra} extra input column(s)")
+    if not frame.columns.is_unique:
+        reasons.append("repeated column labels")
+    if frame.index.name is not None or not frame.index.equals(pd.RangeIndex(len(frame))):
+        reasons.append("a custom row index")
+    if frame.attrs or frame.columns.name is not None:
+        reasons.append("input metadata")
+    if reasons:
+        raise ProjectError(
+            "Project not saved. The input includes " + ", ".join(reasons) + ". "
+            "Select only necessary columns, reset the index and clear metadata before fitting, "
+            "or review the full input and use save(..., include_extra_data=True) to retain it. "
+            "Projects always include ratings and identifiers."
+        )
+
+
+def save_project(path, analysis, *, compress=True, include_extra_data=False):
     """Atomically save a validated snapshot; never damage an existing file on failure."""
+    if type(include_extra_data) is not bool:
+        raise TypeError("include_extra_data must be True or False")
     data = serialize_project(analysis, compress=compress)
+    if not include_extra_data:
+        _check_project_input(analysis)
     write_bytes_atomic(path, data)
 
 

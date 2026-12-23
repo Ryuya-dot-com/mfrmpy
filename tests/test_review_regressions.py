@@ -63,7 +63,7 @@ def test_nullable_float_keeps_nan_distinct_from_missing(tmp_path, dtype, compres
                                           np.array([False, False, False, True]))
     fit = mfrmpy.fit(data, person="Person", facets=["Rater"], score="Score", rating_min=0, rating_max=1)
     path = tmp_path / "aux.mfrm"
-    fit.save(path, compress=compress)
+    fit.save(path, compress=compress, include_extra_data=True)
     restored = mfrmpy.load_project(path)
     aux = restored["input_data"]["Aux"]
     assert aux.dtype == data.Aux.dtype
@@ -91,7 +91,7 @@ def test_project_roundtrip_with_array_attrs_and_regional_timestamps(tmp_path):
     data.attrs.update(weights=np.array([0.4, 0.6]), spectrum=np.array([1+2j, -3j]), session=winter)
     a = mfrmpy.fit(data, workflow="gd", gd_settings=dict(object_facet="Person", random_facets=["Rater"]))
     path = tmp_path / "session.mfrm"
-    a.save(path)
+    a.save(path, include_extra_data=True)
     loaded = mfrmpy.load_project(path)
     assert loaded["content_fingerprint"] == a["content_fingerprint"]
     attrs = loaded["input_data"].attrs
@@ -113,7 +113,7 @@ def test_project_timestamp_attrs_preserve_instants_across_dst_fallback(tmp_path)
     data.attrs.update(start=early, end=late, seconds_offset=early.tz_convert(timezone(timedelta(seconds=42))))
     fit = mfrmpy.fit(data, workflow="gd", gd_settings=dict(object_facet="Person", random_facets=["Rater"]))
     path = tmp_path / "session.mfrm"
-    fit.save(path)
+    fit.save(path, include_extra_data=True)
     restored = mfrmpy.load_project(path)
     attrs = restored["input_data"].attrs
     for key in ("start", "end", "seconds_offset"):

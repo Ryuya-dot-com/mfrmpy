@@ -223,7 +223,9 @@ def check_plot(analysis, row, folder, baseline):
 def check_case(data, linked, folder, *, baseline, previous):
     folder.mkdir()
     fit = check_design_and_fit(data, linked)
-    fit.save(folder / "analysis.mfrm")
+    # The split synthetic example keeps its original row index.
+    options = {} if baseline else {"include_extra_data": True}
+    fit.save(folder / "analysis.mfrm", **options)
     with patch.object(engine, "mfrm_estimate", side_effect=AssertionError("Unexpected refit")):
         reference = check_tables(fit, linked)
         paths = [folder / "analysis.mfrm"]
@@ -233,7 +235,7 @@ def check_case(data, linked, folder, *, baseline, previous):
             before = path.read_bytes()
             restored = mf.load_project(path)
             copy = folder / "copy.mfrm"
-            restored.save(copy)
+            restored.save(copy, **options)
             for obj in (restored, mf.load_project(copy)):
                 tables = check_tables(obj, linked)
                 for (title, frame, note), (name, expected, detail) in zip(tables, reference, strict=True):

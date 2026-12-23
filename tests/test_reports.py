@@ -253,7 +253,7 @@ def test_disconnected_mml_warning_stays_in_standalone_figures(tmp_path, monkeypa
     fit = mfrmpy.fit(split, person="Person", score="Score", facets=["Rater", "Task", "Criterion"],
                      rating_min=0, rating_max=5, method="MML", outputs="measures",
                      population_sd="estimate", quad_points="adaptive")
-    fit.save(tmp_path / "split.mfrm")
+    fit.save(tmp_path / "split.mfrm", include_extra_data=True)
     monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("unexpected refit"))
     restored = mfrmpy.load_project(tmp_path / "split.mfrm")
     compared = restored.diagnose(outputs=[], interval_requests=[dict(facet="Rater", difference=("R1", "R2"))])

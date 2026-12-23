@@ -335,7 +335,7 @@ def test_default_plot_dispatch_and_gd_display(tmp_path):
     assert mfrm.plot().axes
     for data in (ratings(), ratings().iloc[1:]):
         gd = mf.fit(data, workflow="gd", gd_settings=GD)
-        gd.save(tmp_path / "gd.mfrm")
+        gd.save(tmp_path / "gd.mfrm", include_extra_data=True)
         saved = mf.load_project(tmp_path / "gd.mfrm")
         assert str(saved) == str(gd) and "G/D" in repr(gd)
         assert "<h1>Generalizability and decision studies of observed scores</h1>" in saved.report("html", plots=[])

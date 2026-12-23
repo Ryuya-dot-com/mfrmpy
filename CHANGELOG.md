@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.0 development preview
+
+- **Check inputs before saving.** If a project contains extra columns,
+  custom indexes or input metadata, `save()` raises `ProjectError` before
+  writing. [Choose the input before fitting](docs/python_library.md#choose-what-goes-into-a-project).
+  Existing projects still open. To intentionally retain all reviewed input,
+  use `analysis.save(path, include_extra_data=True)` even when resaving.
+- Inspect the direction of a requested pair in the printed analysis. For a
+  supported MML pair covering different people, the interval table includes
+  overlap counts and assignment advice. Estimation and interval rules are unchanged.
+- [Read individual EAP, conditional posterior SD and reference points](docs/python_library.md#read-person-scores)
+  together with reasons for withholding a value. Select tables by name
+  because the set of available tables can grow.
+
 ## mfrmpy 0.4.1
 
 **Upgrading from 0.3.x requires changes to scripts.** Use `mf.fit()` in

@@ -255,7 +255,7 @@ def test_heatmap_distinguishes_missing_withheld_and_rounded_zero(positive, tmp_p
                  positive_facets=["Rater"] if positive else [],
                  bias_requests=[dict(facet_a="Rater", facet_b="Task")])
     path = tmp_path / "cells.mfrm"
-    fit.save(path)
+    fit.save(path, include_extra_data=True)
 
     def forbidden(*args, **kwargs):
         pytest.fail("Rendering must use the retained calibration and diagnostics")
@@ -326,7 +326,7 @@ def test_sparse_heatmap_uses_ratings_when_diagnostic_row_is_missing(tmp_path, mo
     missing = (raw.FacetA_Level.eq("E05") & raw.FacetB_Level.eq("Content")) | raw.FacetA_Level.eq("E08")
     bundle["table"] = raw.loc[~missing].iloc[::-1].copy()
     result["content_fingerprint"] = project.content_fingerprint(result)
-    result.save(tmp_path / "partial.mfrm")
+    result.save(tmp_path / "partial.mfrm", include_extra_data=True)
     monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **kw: pytest.fail("unexpected refit"))
     restored = mf.load_project(tmp_path / "partial.mfrm")
     fig = restored.plot("bias", index=1, view="heatmap")

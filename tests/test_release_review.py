@@ -13,9 +13,9 @@ BINARY = dict(person="Work", score="Score", rating_min=0, rating_max=1)
 EXAMPLE = dict(person="Person", score="Score", rating_min=0, rating_max=5)
 
 
-def restore(fit, tmp_path):
+def restore(fit, tmp_path, *, include_extra_data=False):
     path = tmp_path / "review.mfrm"
-    fit.save(path)
+    fit.save(path, include_extra_data=include_extra_data)
     return mf.load_project(path)
 
 
@@ -280,7 +280,7 @@ class TestGroupDifference:
         assert [e["restores_contrast"] for e in audit["plan"]["missing"]] == [True, True]
         prepared = mf.prepare_rater_dff_data(data, rater="Rater", group="School", cell_facet="Cell")
         fit = mf.fit(prepared, **BINARY, facets=["Cell"], method="MML", noncenter_facet="Cell")
-        result = restore(fit.with_rater_dff(**pair, cell_facet="Cell"), tmp_path)
+        result = restore(fit.with_rater_dff(**pair, cell_facet="Cell"), tmp_path, include_extra_data=True)
         assert result["input_data"].index.equals(data.index)
         assert result["rater_dff"]["audit"]["plan"] == audit["plan"]
         tables = {title: frame for title, frame, _ in result.tables("rater_dff")}
@@ -299,7 +299,7 @@ class TestGroupDifference:
             if supported:
                 audit.pop("plan")  # A restoration result also implies a failed design check.
             result["content_fingerprint"] = project.content_fingerprint(result)
-            (table,) = restore(result, tmp_path).tables("rater_dff")
+            (table,) = restore(result, tmp_path, include_extra_data=True).tables("rater_dff")
             row = table[1].iloc[0]
             assert row.Status == "withheld" and row.AssignmentSupport == "unverified"
             assert row[["Estimate", "SE", "Lower", "Upper", "WaldP", "IncludesZero",
@@ -745,7 +745,7 @@ class TestInput:
         for check in (mf.check_design(data, **self.columns),
                       mf.check_rater_contrast(data, **self.columns, **self.pair)):
             assert (check["included_rows"], check["excluded_rows"]) == (9, 3)
-        fit = restore(mf.fit(data, **self.columns, outputs="standard"), tmp_path)
+        fit = restore(mf.fit(data, **self.columns, outputs="standard"), tmp_path, include_extra_data=True)
         pd.testing.assert_frame_equal(data, original)
         pd.testing.assert_frame_equal(fit["input_data"], original)
         audit = fit["result"]["prep"]["row_audit"]
@@ -764,7 +764,7 @@ class TestInput:
         with pytest.warns(UserWarning, match="Weight"):
             fit = mf.fit(data, **self.columns)
         with pytest.warns(UserWarning, match="Weight"):
-            saved = restore(fit, tmp_path)
+            saved = restore(fit, tmp_path, include_extra_data=True)
         assert saved["result"]["prep"]["data"].Weight.eq(1).all()
         assert len(saved["result"]["prep"]["data"]) == len(data)
 

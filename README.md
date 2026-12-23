@@ -5,6 +5,21 @@ Use the [960 synthetic ratings](#quick-start) to compare two raters, or
 [analyze published fluency ratings from OSF](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#analyze-published-fluency-ratings-from-osf).
 Both examples use the core library.
 
+## Development preview on GitHub
+
+The development branch identifies itself as `0.5.0.dev1`. From a checkout of
+this branch in a fresh environment, use `python -m pip install .`. The next
+planned PyPI release is 1.0.0. The installation instructions below are for
+the stable GitHub release.
+
+- Before fitting, select the required columns and reset the row index.
+  The [project save check](docs/python_library.md#choose-what-goes-into-a-project)
+  stops accidental inclusion of extra data. Ratings and IDs are still retained.
+- For a requested MML comparison across different sets of people, check the
+  overlap and assignment advice before interpreting the interval.
+- For an unanchored additive MML fit, read the [person score table](docs/python_library.md#read-person-scores)
+  to see when precision or a reference rating is unavailable.
+
 ## Installation
 
 Use Python 3.11–3.14. In a [fresh virtual environment](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#choose-dependencies-for-your-analysis),
@@ -72,7 +87,7 @@ your [rating design](#choosing-a-model) before interpreting the results.
 ### Use your own ratings
 
 Use one row per rating. Remove unnecessary personal details before fitting.
-A saved project retains unused columns, and exported tables can include IDs.
+Version 0.4.1 saves unused columns too. Exported tables can include IDs.
 For a CSV, replace `mf.load_example()` with
 `pd.read_csv("ratings.csv", dtype=str, keep_default_na=False)` after
 `import pandas as pd`. Match the ID columns, `rater`, `pair` and `columns`

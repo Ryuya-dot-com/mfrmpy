@@ -394,8 +394,8 @@ Compare `pd.crosstab(data["Rater"], data["Task"])` with the roster. Read all
 IDs as text to preserve distinct task labels such as `01` and `1`. This keeps codes such as
 `NA` visible. If the codebook defines `NA` as missing **only in Score**,
 add `na_values={"Score": ["NA"]}` to that call.
-Remove unnecessary personal information before fitting. Saved projects
-retain unselected columns as well as the columns used in the analysis.
+[Select the input before fitting](#choose-what-goes-into-a-project). A project
+retains the original table, including rows excluded from estimation.
 
 For a single facet use `facets=["Rater"]`. Names are case sensitive.
 `data.columns.tolist()` shows the original spelling and any extra spaces.
@@ -535,6 +535,69 @@ Use `tables("quadrature")` to see each attempt.
 Use `diagnose()` to add measures without fitting the base model again.
 Bias or joint analyses can fit additional models. To change the estimator
 or its stopping rule, call `fit()` again.
+
+## Choose what goes into a project
+
+In the 0.5.0 development preview, `save()` stops before writing if the
+input has extra columns, repeated column labels, a custom row index,
+a column-axis name or DataFrame attributes. Version 0.4.1 saves those
+without asking. This check applies to reopening and resaving too.
+It does not anonymize the data. Review identifiers, free text, category
+labels, settings and exported reports separately.
+
+For example, with a copy of the writing data, keep just the model columns.
+Substitute study IDs for names **before** doing this with real ratings.
+Also retain fields required by any supplementary analyses you plan to run.
+
+```python
+import mfrmpy as mf
+
+data = mf.load_example().assign(Contact="synthetic")
+required = ["Person", "Rater", "Task", "Criterion", "Score"]
+if not data.columns.is_unique:
+    raise ValueError("Resolve duplicate columns first.")
+ratings = data.loc[:, required].reset_index(drop=True)
+ratings.attrs.clear()
+ratings.columns.name = None
+analysis = mf.fit(ratings, person="Person", facets=["Rater", "Task", "Criterion"],
+                  score="Score", rating_min=0, rating_max=5,
+                  method="MML", population_sd="estimate", quad_points="adaptive")
+analysis.save("selected-ratings.mfrm")
+```
+
+An existing fit cannot discard fields silently because its stored evidence
+describes the original input. If you have checked all that input and intend
+to keep it, use `analysis.save("full-input.mfrm", include_extra_data=True)`.
+Otherwise prepare a reduced input and fit it separately. Check for changes
+in repeated-rating diagnostics. To share only a table, review its contents
+and use a targeted export. A project is a resumable analysis, not an
+anonymous report.
+
+## Read person scores
+
+With the unanchored additive MML fit above, inspect the person rows together.
+
+```python
+details = analysis.diagnose(outputs="measures")
+title, people, note = details.tables("person_scores")[0]
+print(people[["Person", "Ratings", "EAP", "PosteriorSD", "FairM", "Use", "HoldReason"]].head())
+print(note)
+details.export("person-results", format="csv", kind="person_scores")
+```
+
+Read `Use` and `HoldReason` before using a number. EAP is the mean
+of the person's posterior distribution in logits. The posterior SD
+conditions on fitted calibration values. `PopulationSD` records whether
+the population SD was fixed or estimated, and `Sigma` gives its value.
+
+FairM converts the EAP to expected points at mean reference locations.
+The new table leaves this column blank when the numerical review or
+individual precision is unavailable, or when the rating groups cannot be
+compared. The original Fair Average table can still show separate model
+predictions. Never use them to reconstruct a withheld difference.
+The point conversion is nonlinear. Averaging predictions across the
+posterior can change rankings. This table does not implement that second
+quantity or provide a grade, a classification or a score interval.
 
 ## Save the fit before diagnostics
 
@@ -1030,6 +1093,15 @@ severity assumption and the retention bound. This method requires
 `cluster` and cannot use `additional_raters`.
 
 ### A comparison through other raters
+
+In the development preview, a requested MML pair with different person
+sets reports `PersonOverlap` and `AssignmentAdvice` when the interval is
+available. A count of shared people cannot establish that the assigned
+groups have similar abilities. Check the roster and how it was assigned.
+For a single independent work per person with common steps, the conditional
+comparison below can avoid a common ability distribution assumption. Sparse
+links may leave one or both limits infinite. Do not treat repeated criteria
+on a single work as independent rows.
 
 When A and B score different works, C may provide a link by scoring works
 with both. Name the additional rater columns before examining the results.
@@ -2785,7 +2857,8 @@ linked = base.with_anchor_sensitivity(rater="RaterYear", difference=("B-R3", "A-
 linked.export("annual.out", format="out", kind="anchor_sensitivity")
 linked.export("annual.zip", format="zip", kind="anchor_sensitivity",
                      plots=["anchor_sensitivity"])
-linked.save("annual.mfrm")
+# This synthetic calibration uses event and occasion labels beyond the main model.
+linked.save("annual.mfrm", include_extra_data=True)
 ```
 
 `calibration.facet` names the source facet. `level_map` maps **every receiving
@@ -3824,7 +3897,7 @@ multi_ratings = ratings.assign(
     Language=0.7*ratings["Score"] + 0.2*ratings["Rater"].astype(int),
 )
 multi = mfrmpy.fit(
-    multi_ratings,
+    multi_ratings[["Person", "Rater", "Task", "Content", "Language"]],
     workflow="gd",
     gd_settings={
         "object_facet": "Person",
@@ -4316,7 +4389,7 @@ interaction model or alternative anchoring scenarios.
 | `analysis.plot(kind=None, **options)` | Matplotlib figure. Defaults to the Wright map for MFRM and a D-study plot for standalone G/D. For PCM step offsets, choose a step owner with `level` |
 | `analysis.report(format="text", ...)` | String. Text accepts `kind`. HTML includes all tables and accepts `plots`, presentation and pathway options. HTML needs the figures extra |
 | `analysis.export(path, *, format, kind=None, plots=None)` | CSV directory (`format="csv"`) returns a list of paths. Text (`"out"`), ZIP, [Word, LaTeX, SVG and PDF](#editable-tables-and-vector-figures) each return a path. ZIP, SVG and PDF accept `plots` |
-| `analysis.save(path, compress=True)` | Atomically save a validated `.mfrm` project, returning `None` |
+| `analysis.save(path, compress=True, include_extra_data=False)` | Atomically save a validated `.mfrm` project, returning `None` |
 
 Use the table names in `analysis.summary()` under `AvailableTables`. The
 following aliases select the same tables. Combining a group, a member or an
@@ -4767,8 +4840,9 @@ Keep the experiments separate and avoid ranking listeners across these groups.
 
 ## Privacy, license and citation
 
-Calculations run locally. Saved projects include the entire input table, even columns
-not selected for fitting. Remove unnecessary personal details before fitting.
+Calculations run locally. Saved projects include the entire input table.
+[Check columns, row labels and metadata](#choose-what-goes-into-a-project)
+and remove unnecessary personal details before fitting.
 Projects and exported reports can retain
 ratings and person/rater IDs; store and share them according to your research
 requirements. Use synthetic data for bug reports.

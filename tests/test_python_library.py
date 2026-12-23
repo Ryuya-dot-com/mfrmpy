@@ -355,7 +355,7 @@ def test_shared_anchor_calibration_links_events_and_reopens(tmp_path, monkeypatc
 
     forbid_refit(monkeypatch)
     path = tmp_path / "shared.mfrm"
-    analysis.save(path)
+    analysis.save(path, include_extra_data=True)
     replay = mfrmpy.load_project(path)
     pd.testing.assert_frame_equal(replay.tables("Anchor sensitivity intervals")[0][1], table)
     manifest = replay.export(tmp_path / "csv", format="csv")[0]
@@ -441,7 +441,7 @@ def test_joint_panels_exclude_contrast_and_reuse_cell_intervals(tmp_path, monkey
         data = data.loc[~(data.Rater.eq("R2") & data.Task.eq("T0"))]
     fit = mfrmpy.fit(data, outputs="standard", **settings(method="MML"),
         joint_settings=dict(facet_a="Rater", facet_b="Task", level=.9999, difference=(("R2", "T0"), ("R0", "T0"))))
-    fit.save(tmp_path / "joint.mfrm")
+    fit.save(tmp_path / "joint.mfrm", include_extra_data=True)
     forbid_refit(monkeypatch)
     restored = mfrmpy.load_project(tmp_path / "joint.mfrm")
     table = restored.tables("joint")[0][1]
@@ -549,7 +549,7 @@ def test_dff_zero_counts_threshold_and_planned_only_rater(tmp_path, monkeypatch)
             fit.with_rater_dff(**args, min_ratings=invalid)
     first = fit.with_rater_dff(**args)
     path = tmp_path / "counts.mfrm"
-    fit.with_rater_dff(**args, min_ratings=3).save(path)
+    fit.with_rater_dff(**args, min_ratings=3).save(path, include_extra_data=True)
     result = mfrmpy.load_project(path)
     pd.testing.assert_frame_equal(first.tables("rater_dff")[0][1], result.tables("rater_dff")[0][1])
     frame = result.tables("Group DFF category use")[0][1]
@@ -948,7 +948,7 @@ def test_gd_planning_and_unavailable_design(two_facets, tmp_path, monkeypatch):
     forbid_refit(monkeypatch)
     for index, value in enumerate((analysis, missing)):
         path = tmp_path / f"gd-{index}.mfrm"
-        value.save(path)
+        value.save(path, include_extra_data=True)
         restored = mfrmpy.load_project(path)
         assert restored["content_fingerprint"] == value["content_fingerprint"]
         assert restored.tables()
@@ -1219,7 +1219,7 @@ def test_multivariate_input_support_and_fixed_composite(tmp_path):
         unavailable = mfrmpy.fit(frame, workflow="gd", gd_settings=cfg)
         assert unavailable["gd_analysis"]["result"]["reason_code"] == reason
         path = tmp_path / (reason+".mfrm")
-        unavailable.save(path)
+        unavailable.save(path, include_extra_data=True)
         assert mfrmpy.load_project(path).tables("gd_metadata")
     fixed_cfg = dict(cfg, random_facets=["Rater"], fixed_condition=dict(facet="Task", mode="mean", level=None))
     conditional = mfrmpy.fit(data, workflow="gd", gd_settings=fixed_cfg)
@@ -1293,7 +1293,7 @@ def test_arrow_backend_fit_and_project_roundtrip(tmp_path, monkeypatch):
     analysis = mfrmpy.fit(arrow, outputs="standard", **settings())
     forbid_refit(monkeypatch)
     path = tmp_path / "arrow.mfrm"
-    analysis.save(path)
+    analysis.save(path, include_extra_data=True)
     restored = mfrmpy.load_project(path)
     pd.testing.assert_frame_equal(restored["input_data"], arrow)
     values = restored["input_data"]["Quality"].array.__arrow_array__()
@@ -1322,7 +1322,7 @@ def test_project_retains_string_storage_missing_values_and_fingerprints(storage,
     analysis = mfrmpy.fit(data, outputs="standard", **settings())
     forbid_refit(monkeypatch)
     path = tmp_path / "typed-strings.mfrm"
-    analysis.save(path)
+    analysis.save(path, include_extra_data=True)
     restored = mfrmpy.load_project(path)
     assert restored["content_fingerprint"] == analysis["content_fingerprint"]
     assert restored["analysis_id"] == analysis["analysis_id"]
@@ -2860,7 +2860,7 @@ def test_partial_anchor_links_only_estimable_levels(tmp_path):
     anchor = dict(Facet="Rater", Level="R0", Anchor=-0.6)
     fit = mfrmpy.fit(data, outputs="standard", **cols, method="MML", anchors=[anchor])
     path = tmp_path / "partial.mfrm"
-    fit.save(path)
+    fit.save(path, include_extra_data=True)
     for record in [fit, mfrmpy.load_project(path)]:
         table = record.tables("measures")[0][1].set_index(["Facet", "Level"])
         assert table.loc[("Rater", "R2"), "SEUse"] == "withheld"

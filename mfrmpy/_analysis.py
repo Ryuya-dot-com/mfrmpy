@@ -73,9 +73,14 @@ class Analysis(dict):
         except project.ProjectError:
             return "<Analysis: invalid or modified, output withheld>"
 
-    def save(self, path, *, compress=True):
-        """Save a validated .mfrm project atomically, including its input data."""
-        project.save_project(path, self, compress=compress)
+    def save(self, path, *, compress=True, include_extra_data=False):
+        """Save a full project with its ratings and identifiers.
+
+        Extra input columns, custom indexes or metadata require explicit
+        consent. For a smaller project, select and de-identify inputs before
+        fitting. Saving never strips fields from an existing analysis.
+        """
+        project.save_project(path, self, compress=compress, include_extra_data=include_extra_data)
 
     def with_anchor_sensitivity(self, *, rater, difference, scenarios, intervals=False,
                                 important_difference=None, occasion=None):
@@ -132,7 +137,7 @@ class Analysis(dict):
         Explicitly requesting pending diagnostics warns and returns only
         available tables. To compute the Fair Average table, use
         ``analysis.diagnose(outputs="measures").tables("fair_average")``.
-        Pass ``kind`` (e.g. ``"measures"``, ``"steps"``, ``"reliability"``,
+        Pass ``kind`` (e.g. ``"measures"``, ``"person_scores"``, ``"steps"``, ``"reliability"``,
         ``"agreement"``, ``"categories"``, ``"design"``, ``"facets"``, ``"quadrature"``, ``"bias"``, ``"intervals"``,
         ``"interactions"``, ``"joint"``, ``"rater_dff"``, ``"anchor_sensitivity"``,
         ``"gd"``, ``"drift"``, ``"pca"``) or an iterable of kinds to filter specific tables.

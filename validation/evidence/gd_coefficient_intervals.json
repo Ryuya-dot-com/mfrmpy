@@ -445,7 +445,7 @@
   "source_sha256": {
     "mfrm_app/gd_intervals.py": "eb3eaa28d559a43b8a35388c44ea268039572a52a783cc10608c3ceb017c557c",
     "mfrm_app/generalizability.py": "03d4801dbf1f3486f5e04b755c41bd68319227b4ea4637552422f14e2f476293",
-    "/Users/tohokusla/Developer/mfrmpy-pkg/validation/gd_coefficient_intervals.py": "25da27b6b0cc4769e0e907225aa763edc452fb3d0acd51185c2cc992a24a7269"
+    "validation/gd_coefficient_intervals.py": "25da27b6b0cc4769e0e907225aa763edc452fb3d0acd51185c2cc992a24a7269"
   },
   "post_validation_changes": "Only output fields for interval width/method/confidence/assumption were added to gd_intervals.py after numerical verification; covariance, logit endpoints, and hold decisions are unchanged. Output roundtrip tests were rerun.",
   "final_interval_source_sha256": "4cf9c5b9483687cede06c3b893bed3b38d81a5f7ffecd64a4cdf46fab0d20478"

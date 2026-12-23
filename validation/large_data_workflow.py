@@ -88,9 +88,9 @@ if __name__ == "__main__":
         paths = [Path("mfrmpy/_core") / name for name in (
             "basic_analysis.py", "engine.py", "design_rank.py", "rater_contrast.py",
             "output_qualification.py", "project.py", "desktop_analysis.py")]
-        paths += [Path("mfrmpy/__init__.py"), Path(__file__)]
+        paths += [Path("mfrmpy/__init__.py"), Path("validation/large_data_workflow.py")]
         evidence = dict(python=sys.version, platform=platform.platform(), numpy=np.__version__, pandas=pd.__version__,
                         measurement="Tracemalloc peak per phase; process RSS peak cumulative within each fresh scenario.",
-                        source_sha256={str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}, runs=runs)
+                        source_sha256={p.as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}, runs=runs)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(evidence, indent=2) + "\n")

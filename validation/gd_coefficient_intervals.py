@@ -118,12 +118,12 @@ def main():
         frames.append(frame); summaries.extend(summary)
         print(json.dumps(summary),flush=True)
     pd.concat(frames,ignore_index=True).to_csv(output/"gd_interval_replicates.csv.gz",index=False)
-    sources=[Path(p) for p in ("mfrm_app/gd_intervals.py","mfrm_app/generalizability.py",__file__)]
+    sources=[Path(p) for p in ("mfrm_app/gd_intervals.py","mfrm_app/generalizability.py","validation/gd_coefficient_intervals.py")]
     evidence=dict(python=sys.version,seed=20261126,repetitions=args.repetitions,
         basis="Exact independent chi-square mean squares under balanced independent Gaussian random effects; all true variance components one",
         prespecified_criterion="95% Wilson return lower bound >= .80; coverage interval wholly within .92-.98",
         r_reference=reference,simulations=summaries,
-        source_sha256={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in sources})
+        source_sha256={p.as_posix():hashlib.sha256(p.read_bytes()).hexdigest() for p in sources})
     (output/"gd_coefficient_intervals.json").write_text(json.dumps(evidence,indent=2)+"\n")
 
 

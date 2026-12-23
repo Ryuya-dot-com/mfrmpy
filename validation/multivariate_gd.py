@@ -40,10 +40,10 @@ def main():
     for name,shape in (("one",(12,6)),("two",(12,6,5))):
         data=ratings(shape); data.to_csv(output/f"multivariate_gd_{name}.csv",index=False)
         facets=[f for f in ("Rater","Task") if f in data]
-        a=mfrmpy.analyze(data, workflow="gd",gd_settings=dict(object_facet="Person",random_facets=facets,
+        a=mfrmpy.fit(data, workflow="gd",gd_settings=dict(object_facet="Person",random_facets=facets,
             score_cols=["Content","Language","Style"],composite_weights={"Content":.2,"Language":.5,"Style":.3},
             selected_plan={f:13 for f in facets},n_max_per_facet=2))
-        mfrmpy.save_project(output/f"multivariate_gd_{name}.mfrm",a)
+        a.save(output/f"multivariate_gd_{name}.mfrm")
         computed[name]=a["gd_analysis"]["result"]
     subprocess.run(["Rscript","validation/multivariate_gd.R",args.r_library,str(output)],check=True)
     differences=[]

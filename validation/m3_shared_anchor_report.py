@@ -24,7 +24,7 @@ def source_scenario(rep, condition, order):
     data["RatingID"] = event_ids(data)
     if condition == "fresh60":
         data["RatingID"] = "separate/" + data["RatingID"]
-    analysis = mfrmpy.analyze(data, **(SETTINGS | dict(quad_points=order)))
+    analysis = mfrmpy.fit(data, outputs="standard", **(SETTINGS | dict(quad_points=order)))
     fit = analysis["result"]
     values = dict(zip(fit["config"]["facet_levels"]["Rater"], fit["params"]["facets"]["Rater"], strict=True))
     anchors = [dict(Facet="Rater", Level=label, Anchor=float(values[label]), Source=condition) for label in ("R1", "R2")]
@@ -51,9 +51,9 @@ def run(rep, expected, example=None):
     for design, data in benchmark.simulated_ratings(rep, benchmark.TARGETS):
         data = data.assign(Person=data.Person.map("P{:03}".format))
         data["RatingID"] = event_ids(data)
-        base = mfrmpy.analyze(data, **(SETTINGS | dict(quad_points=order)))
-        analysis = mfrmpy.with_anchor_sensitivity(base, rater="Rater", difference=TARGET, intervals=True, scenarios=scenarios)
-        table = mfrmpy.tables(analysis, "Anchor sensitivity intervals")[0][1].set_index(["Scenario", "Basis"])
+        base = mfrmpy.fit(data, outputs="standard", **(SETTINGS | dict(quad_points=order)))
+        analysis = base.with_anchor_sensitivity(rater="Rater", difference=TARGET, intervals=True, scenarios=scenarios)
+        table = analysis.tables("Anchor sensitivity intervals")[0][1].set_index(["Scenario", "Basis"])
         for scenario in analysis["anchor_sensitivity"]["scenarios"][1:]:
             condition = scenario["name"]
             row = table.loc[condition, "shared_calibration"]
@@ -75,10 +75,10 @@ def run(rep, expected, example=None):
             rows.append(dict(status, estimate=row.Estimate, shared_se=row.SE, covered=row.Lower <= 1.2 <= row.Upper, max_difference=max(abs(observed-reference)),
                              perturbation_error=error))
         if example and (rep, design) == (1, "balanced24"):
-            mfrmpy.save_project(example, analysis)
+            analysis.save(example)
             stored = mfrmpy.load_project(example)
-            pd.testing.assert_frame_equal(mfrmpy.tables(stored, "Anchor sensitivity intervals")[0][1],
-                                          mfrmpy.tables(analysis, "Anchor sensitivity intervals")[0][1])
+            pd.testing.assert_frame_equal(stored.tables("Anchor sensitivity intervals")[0][1],
+                                          analysis.tables("Anchor sensitivity intervals")[0][1])
     return rows
 
 

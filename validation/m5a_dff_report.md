@@ -37,7 +37,13 @@ B校の対照では二重採点予定だった24人について、片方の評�
 python -m validation.m5a_dff_report validation/evidence --read --exports /tmp/m5a-dff-report
 ```
 
-再適合する場合は、最初の引数に新しい出力先を指定して `--read` を外す。数値と判定は、プロジェクト保存前後の公開APIと、保存済みの反復別結果を照合した。mfrmrのCMLも同じ480評定で再適合し、保存値を確認した。図・CSV・HTMLは同じMMLのモデル近似区間または保留理由を表示する。
+0.4.1.dev10 で付属の旧保存例を読むと、480評定では推定値 0.593041 logit が残り、区間の計算に使うソースが異なるため SE・区間・Wald 検定は保留される。次のコマンドは、元の推定値で[固定 SD の指定区間を再検査](../docs/python_library.md#recheck-a-saved-fixed-sd-interval)する。両校に共通採点がある場合に限り、保存した指定と同じ95%区間を計算し、反復別の記録と照合する。原本の上書きとモデルの再推定は行わない。
+
+```sh
+python -m validation.m5a_dff_report validation/evidence --recheck --exports /tmp/m5a-dff-rechecked
+```
+
+再検査で返る区間は −0.036026 から 1.222107 logit。432評定ではB校に共通採点がなく、どちらのコマンドでも点推定から保留する。現在の実装で再適合する場合は、最初の引数に新しい出力先を指定して `--read` と `--recheck` をどちらも使わずに実行する。数値と判定は、プロジェクト保存前後の公開APIと、保存済みの反復別結果を照合した。mfrmrのCMLも同じ480評定で再適合し、保存値を確認した。図・CSV・HTMLは同じMMLのモデル近似区間または保留理由を表示する。
 
 [480評定のプロジェクト](evidence/m5a_dff_sd_difference.mfrm)・[B校の共通採点がないプロジェクト](evidence/m5a_dff_missing_shared_works.mfrm)・[実行コード](m5a_dff_report.py)
 

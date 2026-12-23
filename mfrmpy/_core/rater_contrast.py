@@ -5,14 +5,31 @@ import numpy as np
 import pandas as pd
 
 from mfrmpy._core.design_rank import RowSpace, incidence_design
+from mfrmpy._core._selection import numeric_id_issue, rating_frame, validate_rating_values, warn_ignored_weight
 
 from mfrmpy._core import basic_analysis, engine
+
+
+def _finite(value, label):
+    if (isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating))
+            or not np.isfinite(value)):
+        raise ValueError(f"{label} must be a finite number")
+    return float(value)
+
+
+def interval_landmarks(low, high, threshold):
+    """Retain a signed reference even when interval membership cannot be evaluated."""
+    available = low is not None and high is not None
+    return dict(IncludesZero=(low <= 0 <= high) if available else None,
+                ImportantDifference=threshold,
+                IncludesImportantDifference=(low <= threshold <= high)
+                if available and threshold is not None else None)
 
 
 def _pair(values, levels, name):
     if not isinstance(values, (tuple, list)) or len(values) != 2:
         raise ValueError(f"{name} requires an ordered pair of two levels")
-    if any(not isinstance(x, str) or x.strip() not in levels for x in values):
+    if any(not isinstance(x, str) or (levels is not None and x.strip() not in levels) for x in values):
         raise ValueError(f"{name} must refer to two observed level labels")
     left, right = (x.strip() for x in values)
     if left == right:
@@ -26,6 +43,8 @@ def _observed_assignments(data, person, facets, score, rating_min, rating_max, *
         raise ValueError("Select distinct roles and use facet names other than Person, Score and Weight")
     if not data.columns.is_unique or any(col not in data for col in cols):
         raise ValueError("Selected columns must exist and column names must be unique")
+    data = rating_frame(data, score, [person, *facets])
+    warn_ignored_weight(data, person, facets, score)
     audit = engine.build_response_data_audit(data, person_col=person, facet_cols=facets, score_col=score)
     engine.validate_rating_scores(audit["rows"])
     keep = audit["rows"]["IncludedInLikelihood"].to_numpy(dtype=bool)
@@ -152,6 +171,7 @@ def _planned_rows(data, person, facets):
     if (not isinstance(data, pd.DataFrame) or data.empty or not data.columns.is_unique
             or any(col not in data for col in cols)):
         raise ValueError("planned_assignments requires a nonempty table with the work and all selected facet columns")
+    validate_rating_values(data, cols, source="planned assignment")
     if any(engine._blank_or_na_mask(data[col]).any() for col in cols):
         raise ValueError("Planned assignments require complete work and facet IDs")
     return data[cols].rename(columns={person: "Person"}).copy()
@@ -250,6 +270,8 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
         labels = engine.normalized_rating_ids(ratings[col])
         if planned is not None:
             expected = engine.normalized_rating_ids(planned[col])
+            if issue := numeric_id_issue(ratings[col], expected) or numeric_id_issue(planned[col], labels):
+                raise ValueError(issue)
             # Each roster has unambiguous spelling. Whitespace may differ
             # between rosters, but a string ID cannot stand in for a numeric ID.
             originals = pd.Series(

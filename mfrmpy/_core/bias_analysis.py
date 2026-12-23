@@ -15,7 +15,6 @@ from scipy.special import logsumexp
 from scipy.stats import chi2
 
 from mfrmpy._core import decision_stability as _decision_stability
-from mfrmpy._core import jmle_boundary as _jmle_boundary
 from mfrmpy._core import output_qualification as _output_qualification
 from mfrmpy._core.engine import build_indices, category_prob_rsm, compute_eta, loglik_rsm
 
@@ -372,51 +371,10 @@ def estimate_bias_interaction(
     #     the cause instead of showing "not computed" silently.
     if res is None or diagnostics is None:
         return {"_skip_reason": "estimation result or diagnostics missing"}
-    identifiability = res.get("identifiability", {}) if isinstance(res, dict) else {}
-    identifiability_status = (
-        str(identifiability.get("status", ""))
-        if isinstance(identifiability, dict) else ""
-    )
-    if identifiability_status == "eta_rank_deficient":
-        return {
-            "_skip_reason": (
-                "JMLE person/facet eta coordinates are structurally rank deficient; "
-                "bias interaction analysis is withheld until the design is connected "
-                "or otherwise identified."
-            )
-        }
-    if identifiability_status == "audit_size_limit":
-        return {
-            "_skip_reason": (
-                "JMLE structural identifiability was not established because the exact "
-                "rank audit exceeded its technical size limit; bias interaction analysis "
-                "is withheld."
-            )
-        }
-    if _jmle_facet_boundary_hold(res.get("config")):
-        return {"_skip_reason": _jmle_boundary.HOLD_MESSAGE}
-    if b_reason := _output_qualification.boundary_and_support_hold_reason(res, for_screening_block=True):
-        return {
-            "_skip_reason": (
-                _output_qualification.boundary_and_support_hold_message(b_reason)
-                or _jmle_boundary.HOLD_MESSAGE
-            )
-        }
-    if res.get("config", {}).get("method") == "MML":
-        from .numerical_qualification import block_reason
-        if block_reason(res):
-            return {"_skip_reason": "Conditional bias requires a successful retained MML numerical and posterior-score review"}
-    b_audit = _output_qualification.audit_boundary_and_support(res)
-    if (
-        b_audit["active"]
-        and str((res.get("config") or {}).get("method", "")).upper() == "MML"
-        and (facet_a in b_audit["disconnected_facets"] or facet_b in b_audit["disconnected_facets"])
-    ):
-        return {
-            "_skip_reason": _output_qualification.boundary_and_support_hold_message(
-                _output_qualification.MML_DISCONNECTED_HOLD_REASON
-            )
-        }
+    block = _bias_block(res, (facet_a, facet_b))
+    # Preserve the observed cell counts on optimizer failure, without fitting shifts.
+    if block and block != _output_qualification.OPTIMIZER_TERMINATION_HOLD_REASON:
+        return {"_skip_reason": _bias_block_message(res, block)}
     obs_df = diagnostics.get("obs")
     if obs_df is None or obs_df.empty:
         return {"_skip_reason": "observation table is empty (no usable rows for bias analysis)"}
@@ -513,8 +471,9 @@ def estimate_bias_interaction(
         w = np.asarray(weight_sub, dtype=float) if weight_sub is not None else np.ones(len(idx_rows))
         slopes = (np.asarray(params["slopes"], dtype=float)[slope_idx_sub]
                   if config["model"] == "GPCM" else np.ones(len(idx_rows)))
-        if g["excluded_extreme"]:
-            fit = {"estimate": np.nan, "candidate": np.nan, "status": "excluded_extreme_level",
+        if block or g["excluded_extreme"]:
+            fit = {"estimate": np.nan, "candidate": np.nan,
+                   "status": "calibration_withheld" if block else "excluded_extreme_level",
                    "se": np.nan, "score": np.nan, "information": np.nan,
                    "lr": np.nan, "p": np.nan, "reference_status": "not_available",
                    "probabilities": None, "error": "",
@@ -555,7 +514,7 @@ def estimate_bias_interaction(
         obs_slice = obs_df.iloc[idx_rows]
         w_obs = obs_slice["Weight"].to_numpy(dtype=float) if "Weight" in obs_slice.columns else np.ones(len(obs_slice))
         obs_score = float(np.nansum(obs_slice["Observed"].to_numpy(dtype=float) * w_obs))
-        exp_score = float(np.nansum(obs_slice["Expected"].to_numpy(dtype=float) * w_obs))
+        exp_score = np.nan if block else float(np.nansum(obs_slice["Expected"].to_numpy(dtype=float) * w_obs))
         obs_count = float(np.nansum(w_obs))
         obs_exp_avg = (obs_score - exp_score) / obs_count if obs_count > 0 else np.nan
 
@@ -866,6 +825,13 @@ def _bias_screening_settings(bundle, *, alpha=None, min_n=None, practical_logit=
     return settings
 
 
+def _conditional_lr_reference(table):
+    if "Primary P Method" not in table or "Reference Status" not in table:
+        return pd.Series(False, index=table.index)
+    return (table["Primary P Method"].eq("unit_weight_conditional_lr_v1")
+            & table["Reference Status"].eq("unit_weight_conditional_lr_candidate")).fillna(False)
+
+
 def build_dff_bias_screening_table(
     bias_results: dict | pd.DataFrame | None,
     *,
@@ -902,9 +868,7 @@ def build_dff_bias_screening_table(
         return pd.Series([default] * len(tbl))
 
     # Old tables lack the scalar-fit/reference audit. Never silently promote them.
-    reference_ok = (col_series("Primary P Method", "").eq("unit_weight_conditional_lr_v1")
-                    & col_series("Reference Status", "").eq("unit_weight_conditional_lr_candidate")
-                    & col_series("Cell Status", "").eq("interior"))
+    reference_ok = _conditional_lr_reference(tbl) & col_series("Cell Status", "").eq("interior").fillna(False)
     p_vals = pd.to_numeric(col_series("LR Prob."), errors="coerce").where(reference_ok).to_numpy(dtype=float)
     reference_ok &= np.isfinite(p_vals)
     bias_vals = pd.to_numeric(col_series("Bias Size"), errors="coerce")
@@ -951,8 +915,8 @@ def build_dff_bias_screening_table(
     out["AbsBias"] = out["BiasSize"].abs()
     eta_vals = pd.to_numeric(col_series("Eta Shift"), errors="coerce")
     out["Direction"] = np.select(
-        [eta_vals > 0, eta_vals < 0],
-        ["Observed higher than expected", "Observed lower than expected"],
+        [~np.isfinite(eta_vals), eta_vals > 0, eta_vals < 0],
+        ["Unavailable", "Observed higher than expected", "Observed lower than expected"],
         default="No signed departure",
     )
 
@@ -1060,10 +1024,12 @@ def summarize_dff_bias_screening(dff_tbl: pd.DataFrame) -> pd.DataFrame:
     p_holm = pd.to_numeric(dff_tbl.get("p_holm", pd.Series(dtype=float)), errors="coerce")
     p_bh = pd.to_numeric(dff_tbl.get("p_bh", pd.Series(dtype=float)), errors="coerce")
     profile_status = dff_tbl["ProfileCIStatus"].astype(str) if "ProfileCIStatus" in dff_tbl.columns else pd.Series(dtype=str)
-    flagged = dff_tbl[dff_tbl.get("Flag", pd.Series([False] * len(dff_tbl))).astype(bool)]
+    flags = dff_tbl.get("Flag", pd.Series(False, index=dff_tbl.index)).astype(bool)
+    sparse = dff_tbl.get("SparseCell", levels.eq("Sparse cell"))
     strongest = "none"
-    if len(flagged) and "FacetA_Level" in flagged.columns and "FacetB_Level" in flagged.columns:
-        row = flagged.iloc[0]
+    finite = abs_bias.where(flags & np.isfinite(abs_bias))
+    if finite.notna().any() and {"FacetA_Level", "FacetB_Level"} <= set(dff_tbl):
+        row = dff_tbl.iloc[finite.argmax()]
         strongest = (
             f"{row.get('FacetA', 'FacetA')}={row.get('FacetA_Level', '')} x "
             f"{row.get('FacetB', 'FacetB')}={row.get('FacetB_Level', '')}"
@@ -1072,15 +1038,15 @@ def summarize_dff_bias_screening(dff_tbl: pd.DataFrame) -> pd.DataFrame:
     alpha_label = f"{alpha:g}".lstrip("0")
     return pd.DataFrame([
         {"Metric": "Cells screened", "Value": int(len(dff_tbl)), "Interpretation": "Facet-level combinations in this pair."},
-        {"Metric": "Flagged cells", "Value": int(len(flagged)), "Interpretation": "Sparse, statistical, or practical review prompts."},
+        {"Metric": "Flagged cells", "Value": int(flags.sum()), "Interpretation": "Unavailable, sparse, statistical or practical review prompts."},
         {"Metric": "Strong review", "Value": int((levels == "Strong review").sum()), "Interpretation": "Holm-adjusted and practically large cells."},
         {"Metric": f"Holm p < {alpha_label}", "Value": int((p_holm < alpha).sum()), "Interpretation": "Holm candidate flags; input reference distributions remain unqualified."},
         {"Metric": f"BH q < {alpha_label}", "Value": int((p_bh < alpha).sum()), "Interpretation": "Descriptive BH values; not used as the primary flag."},
-        {"Metric": "Sparse cells", "Value": int((levels == "Sparse cell").sum()), "Interpretation": "Cells below the minimum observation threshold."},
+        {"Metric": "Sparse cells", "Value": int(sparse.sum()), "Interpretation": "Cells below the minimum observation threshold."},
         {"Metric": "Max |bias|", "Value": float(abs_bias.max()) if len(abs_bias.dropna()) else np.nan, "Interpretation": "Largest absolute logit departure."},
         {"Metric": "Profile CI ok", "Value": int((profile_status == "ok").sum()), "Interpretation": "Cells with both conditional LR-cutoff endpoints found; coverage unqualified."},
         {"Metric": "Inference tier", "Value": "conditional screening", "Interpretation": "Other fitted parameters are held fixed; global uncertainty is not propagated."},
-        {"Metric": "Strongest flagged cell", "Value": strongest, "Interpretation": "First flagged row after sorting by |bias|."},
+        {"Metric": "Strongest flagged cell", "Value": strongest, "Interpretation": "Flagged cell with the largest finite absolute shift."},
     ])
 
 
@@ -1385,12 +1351,29 @@ def build_bias_inference_audit(
 
 
 
-def _jmle_facet_boundary_hold(config) -> bool:
-    return bool(
-        isinstance(config, dict)
-        and str(config.get("method", "")).upper() == "JMLE"
-        and config.get("jmle_facet_boundary_review", False)
-    )
+def _bias_block(result, facets=()):
+    """Use the same calibration checks for new requests and retained cell tables."""
+    if result is None:
+        return ""
+    if reason := _output_qualification.general_uncertainty_block_reason(result):
+        return reason
+    if result.get("config", {}).get("method") == "MML":
+        audit = _output_qualification.audit_boundary_and_support(result)
+        if audit["active"] and audit["disconnected_facets"].intersection(facets):
+            return _output_qualification.MML_DISCONNECTED_HOLD_REASON
+    else:
+        return _output_qualification.jmle_inference_hold_reason(result)
+    return ""
+
+
+def _bias_block_message(result, reason):
+    from .numerical_qualification import REASON
+    if reason == REASON:
+        return "Conditional bias requires a successful retained MML numerical and posterior-score review."
+    if reason == _output_qualification.JMLE_AUDIT_SIZE_LIMIT_HOLD_REASON:
+        return "Conditional bias withheld because the JMLE design exceeds the exact rank audit size limit."
+    return (_output_qualification.boundary_and_support_hold_message(reason)
+            or _output_qualification.calibration_screening_block_message(result))
 
 
 def calc_subsets(obs_df, facet_cols):
@@ -1401,48 +1384,28 @@ def calc_subsets(obs_df, facet_cols):
     if df.empty:
         return {"summary": pd.DataFrame(), "nodes": pd.DataFrame()}
 
-    nodes = []
-    for facet in facet_cols:
-        nodes.extend([f"{facet}:{val}" for val in df[facet].astype(str).unique()])
-    nodes = list(dict.fromkeys(nodes))
-    if not nodes:
-        return {"summary": pd.DataFrame(), "nodes": pd.DataFrame()}
+    from scipy.cluster.hierarchy import DisjointSet
 
-    parent = {node: node for node in nodes}
+    # A separator in a name or ID must not connect unrelated rating cohorts.
+    df = df.astype(str)
+    nodes = [(facet, level) for facet in facet_cols for level in df[facet].unique()]
+    components = DisjointSet(nodes)
+    for row in df.itertuples(index=False, name=None):
+        first = (facet_cols[0], row[0])
+        for node in zip(facet_cols[1:], row[1:], strict=True):
+            components.merge(first, node)
 
-    def find_root(x):
-        px = parent.get(x)
-        if px is None:
-            return None
-        if px != x:
-            parent[x] = find_root(px)
-        return parent[x]
-
-    def union_nodes(a, b):
-        ra = find_root(a)
-        rb = find_root(b)
-        if ra is None or rb is None or ra == rb:
-            return
-        parent[rb] = ra
-
-    for _, row in df.iterrows():
-        row_nodes = [f"{facet}:{row[facet]}" for facet in facet_cols if pd.notna(row[facet])]
-        if len(row_nodes) < 2:
-            continue
-        base = row_nodes[0]
-        for node in row_nodes[1:]:
-            union_nodes(base, node)
-
-    comp_ids = {node: find_root(node) for node in nodes}
-    comp_levels = list(dict.fromkeys(comp_ids.values()))
-    comp_index = {comp: idx + 1 for idx, comp in enumerate(comp_levels)}
-
+    roots = [components[node] for node in nodes]
+    comp_index = {root: i for i, root in enumerate(dict.fromkeys(roots), 1)}
+    labels = {node: ":".join(node) for node in nodes}
+    if any(":" in facet for facet in facet_cols):
+        labels = {node: json.dumps(node, ensure_ascii=False) for node in nodes}
     node_tbl = pd.DataFrame({
-        "Node": nodes,
-        "Component": [comp_ids[n] for n in nodes],
-        "Subset": [comp_index[comp_ids[n]] for n in nodes],
-        "Facet": [n.split(":", 1)[0] for n in nodes],
-        "Level": [n.split(":", 1)[1] for n in nodes],
+        "Node": [labels[n] for n in nodes],
+        "Component": [labels[root] for root in roots],
+        "Subset": [comp_index[root] for root in roots],
+        "Facet": [n[0] for n in nodes],
+        "Level": [n[1] for n in nodes],
     })
 
     facet_counts = (
@@ -1455,7 +1418,7 @@ def calc_subsets(obs_df, facet_cols):
     )
 
     first_facet = facet_cols[0]
-    row_subset = df[first_facet].astype(str).apply(lambda v: comp_index[find_root(f"{first_facet}:{v}")])
+    row_subset = df[first_facet].map(lambda v: comp_index[components[(first_facet, v)]])
     obs_counts = row_subset.value_counts().rename_axis("Subset").reset_index(name="Observations")
 
     summary_tbl = facet_counts.merge(obs_counts, on="Subset", how="left")
@@ -1465,37 +1428,44 @@ def calc_subsets(obs_df, facet_cols):
     return {"summary": summary_tbl, "nodes": node_tbl}
 
 
+def _bias_rows(all_bias_results, result):
+    """Normalize legacy signs on copies and qualify each pair independently."""
+    parts = []
+    for pair_key, bundle in (all_bias_results or {}).items():
+        table = bundle.get("table") if isinstance(bundle, dict) else None
+        if not isinstance(table, pd.DataFrame) or table.empty:
+            continue
+        rows = _to_facet_a_bias_table(table, bundle=bundle, result=result)
+        rows.insert(0, "Pair", str(pair_key))
+        facets = (rows.iloc[0].get("FacetA"), rows.iloc[0].get("FacetB"))
+        block = _bias_block(result, facets)
+        rows["CalibrationBlock"] = block
+        if block:
+            rows["Cell Status"] = "calibration_withheld"
+            rows["Bias Size"] = np.nan
+        elif "Cell Status" not in rows:
+            rows["Cell Status"] = "legacy_unverified"
+        parts.append(rows)
+    return pd.concat(parts, ignore_index=True) if parts else None
+
+
 def _bias_table_for_publication(
     all_bias_results: dict | None,
     model: str | None,
     *,
     result: dict | None = None,
 ) -> "pd.DataFrame | None":
-    """Export descriptive cells with the current G3 hold, normalizing legacy tables to FacetA's measure scale."""
-    parts = []
-    for pair_key, bundle in (all_bias_results or {}).items():
-        if not isinstance(bundle, dict):
-            continue
-        table = bundle.get("table")
-        if not isinstance(table, pd.DataFrame) or table.empty:
-            continue
-        rows = _to_facet_a_bias_table(table, bundle=bundle, result=result)
-        rows.insert(0, "Pair", str(pair_key))
-        rows["Use"] = "Withheld"
-        if "Cell Status" not in rows:
-            rows["Cell Status"] = "legacy_unverified"
-        parts.append(rows)
-    if not parts:
+    """Export descriptive cells on FacetA's measure scale."""
+    out = _bias_rows(all_bias_results, result)
+    if out is None:
         return None
-    out = pd.concat(parts, ignore_index=True)
-    out["Cell Status"] = out["Cell Status"].map({
-        "interior": "Interior solution", "legacy_unverified": "Not verified",
-        "excluded_extreme_level": "Extreme level excluded", "invalid_input": "Invalid input",
-        "no_finite_mle": "No finite estimate", "search_range_limited": "Search limit reached",
-        "solver_failed": "Solver failed", "stationarity_failed": "Stationarity not met",
-        "likelihood_failed": "Likelihood check failed", "calculation_failed": "Calculation failed",
-    }).fillna("Needs review")
+    out["Use"] = "Withheld"
+    out["Cell Status"] = out["Cell Status"].map(_BIAS_CALCULATION_LABELS).fillna("Needs review")
     cols = ["Pair", "FacetA_Level", "FacetB_Level", "Bias Size", "ObsN", "Cell Status", "Use"]
+    if out["CalibrationBlock"].ne("").any():
+        messages = {code: _bias_block_message(result, code) for code in out["CalibrationBlock"].unique() if code}
+        out["Reason"] = out["CalibrationBlock"].map(messages).fillna("")
+        cols.append("Reason")
     return out[[c for c in cols if c in out]].rename(columns={
         "FacetA_Level": "Level A", "FacetB_Level": "Level B", "ObsN": "Ratings",
         "Cell Status": "Calculation",
@@ -1516,6 +1486,7 @@ def _bias_table_caption(model: str | None, table_idx: int | None = None) -> str:
 
 
 _BIAS_CALCULATION_LABELS = {
+    "calibration_withheld": "Calibration withheld",
     "interior": "Interior solution",
     "legacy_unverified": "Not verified",
     "excluded_extreme_level": "Extreme level excluded",
@@ -1540,66 +1511,40 @@ def bias_screening_table(
     exploratory screening (`SupportsFormalInference=False`), withholding uncertainty
     whenever calibration screening is blocked or a cell has no interior solution.
     """
-    parts = []
-    for pair_key, bundle in (all_bias_results or {}).items():
-        if not isinstance(bundle, dict):
-            continue
-        table = bundle.get("table")
-        if not isinstance(table, pd.DataFrame) or table.empty:
-            continue
-        rows = _to_facet_a_bias_table(table, bundle=bundle, result=result)
-        rows.insert(0, "Pair", str(pair_key))
-        if "Cell Status" not in rows:
-            rows["Cell Status"] = "legacy_unverified"
-        parts.append(rows)
-    if not parts:
+    raw = _bias_rows(all_bias_results, result)
+    if raw is None:
         return None
-
-    raw = pd.concat(parts, ignore_index=True)
-    cal_block = _output_qualification.calibration_screening_block_reason(result) if isinstance(result, dict) else ""
+    blocked = raw["CalibrationBlock"].ne("")
     cal_hold = _output_qualification.calibration_inference_hold_reason(result) if isinstance(result, dict) else ""
-    cat_gap_block = cal_block in {
-        _output_qualification.CATEGORY_UNSUPPORTED_HOLD_REASON,
-        _output_qualification.UNOBSERVED_BOUNDARY_CATEGORY_HOLD_REASON,
-        _output_qualification.UNOBSERVED_OWNER_ENDPOINT_HOLD_REASON,
-    }
-
     cell_status = raw["Cell Status"].fillna("legacy_unverified").astype(str)
     is_interior = cell_status.eq("interior")
-    ref_ok = raw.get("Reference Status", pd.Series("", index=raw.index)).fillna("").astype(str).eq(
-        "unit_weight_conditional_lr_candidate"
-    )
+    ref_ok = _conditional_lr_reference(raw)
+    blank = pd.Series(np.nan, index=raw.index, dtype=float)
 
-    obs_score = pd.to_numeric(raw.get("Observd Score", np.nan), errors="coerce")
-    exp_score = pd.to_numeric(raw.get("Expctd Score", np.nan), errors="coerce")
-    obs_exp_avg = pd.to_numeric(raw.get("Obs-Exp Average", np.nan), errors="coerce")
-    bias_size = pd.to_numeric(raw.get("Bias Size", np.nan), errors="coerce")
-    se_raw = pd.to_numeric(raw.get("S.E.", np.nan), errors="coerce")
-    z_raw = pd.to_numeric(raw.get("Standardized Bias", np.nan), errors="coerce")
-    lr_raw = pd.to_numeric(raw.get("LR ChiSq", np.nan), errors="coerce")
-    lr_p_raw = pd.to_numeric(raw.get("LR Prob.", np.nan), errors="coerce")
+    def numeric(name):
+        return pd.to_numeric(raw.get(name, blank), errors="coerce")
 
-    screening_ok = is_interior & (~pd.Series(bool(cal_block), index=raw.index)) & np.isfinite(se_raw) & (se_raw > 0) & np.isfinite(bias_size)
-    lr_ok = screening_ok & ref_ok & np.isfinite(lr_raw) & np.isfinite(lr_p_raw)
-
+    bias_size, se_raw = numeric("Bias Size"), numeric("S.E.")
+    lr_raw, lr_p_raw = numeric("LR ChiSq"), numeric("LR Prob.")
+    screening_ok = is_interior & ~blocked & np.isfinite(se_raw) & (se_raw > 0) & np.isfinite(bias_size)
+    lr_ok = screening_ok & ref_ok & np.isfinite(lr_raw) & (lr_raw >= 0) & lr_p_raw.between(0, 1)
     default_reason = cal_hold or _output_qualification.QualificationReason.BIAS_CELL_UNCALIBRATED
     reasons = [
-        default_reason if ok else (cal_block if cal_block else f"cell_status:{st}")
-        for ok, st in zip(screening_ok.to_numpy(dtype=bool), cell_status.to_numpy(dtype=str))
+        default_reason if ok else (block or f"cell_status:{st}")
+        for ok, block, st in zip(screening_ok, raw["CalibrationBlock"], cell_status, strict=True)
     ]
 
-    blank_col = pd.Series(np.nan, index=raw.index, dtype=float)
     out = pd.DataFrame({
         "Pair": raw["Pair"].astype(str),
         "Level A": raw["FacetA_Level"].astype(str) if "FacetA_Level" in raw else "",
         "Level B": raw["FacetB_Level"].astype(str) if "FacetB_Level" in raw else "",
-        "Ratings": pd.to_numeric(raw.get("ObsN", np.nan), errors="coerce").astype("Int64"),
-        "ObsScore": obs_score.round(3),
-        "ExpScore": blank_col if cal_block else exp_score.round(3),
-        "ObsExpAvg": blank_col if cal_block else obs_exp_avg.round(3),
-        "BiasSize": blank_col if cat_gap_block else bias_size.where(is_interior, np.nan).round(3),
-        "SE": se_raw.where(screening_ok, np.nan).round(3),
-        "Z": z_raw.where(screening_ok, np.nan).round(3),
+        "Ratings": numeric("ObsN").astype("Int64"),
+        "ObsScore": numeric("Observd Score").round(3),
+        "ExpScore": numeric("Expctd Score").mask(blocked).round(3),
+        "ObsExpAvg": numeric("Obs-Exp Average").mask(blocked).round(3),
+        "BiasSize": bias_size.where(is_interior).round(3),
+        "SE": se_raw.where(screening_ok).round(3),
+        "Z": numeric("Standardized Bias").where(screening_ok).round(3),
         "LR_ChiSq": lr_raw.where(lr_ok, np.nan).round(3),
         "LR_Prob": lr_p_raw.where(lr_ok, np.nan).round(4),
         "Calculation": cell_status.map(_BIAS_CALCULATION_LABELS).fillna("Needs review"),
@@ -1614,9 +1559,9 @@ def bias_screening_table(
     return out
 
 
-def bias_screening_caption(model: str | None, result: dict | None = None) -> str:
+def bias_screening_caption(model: str | None, result: dict | None = None, facets=()) -> str:
     """Caption for exploratory conditional bias screening tables."""
-    cal_block = _output_qualification.calibration_screening_block_reason(result) if isinstance(result, dict) else ""
+    cal_block = _bias_block(result, facets)
     text = (
         f"Conditional {str(model or '').upper()} interaction screening table with main-effect and step "
         "calibration held fixed (main-effect uncertainty is not propagated). "
@@ -1629,5 +1574,5 @@ def bias_screening_caption(model: str | None, result: dict | None = None) -> str
         "screening only; use joint_settings for a separately refitted joint interaction model."
     )
     if cal_block:
-        text += f" Calibration screening hold active ({cal_block}); uncertainty and LR cells are withheld."
+        text += " Conditional estimates and uncertainty withheld. " + _bias_block_message(result, cal_block)
     return text

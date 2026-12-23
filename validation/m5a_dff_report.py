@@ -48,12 +48,14 @@ def shared_scores(ratings, overlap):
 
 def compare_before_after(before, after):
     pd.testing.assert_frame_equal(before["input_data"], after["input_data"])
-    for old, new in zip(mfrmpy.tables(before, "rater_dff"), mfrmpy.tables(after, "rater_dff"), strict=True):
+    for old, new in zip(before.tables("rater_dff"), after.tables("rater_dff"), strict=True):
         assert (old[0], old[2]) == (new[0], new[2])
         pd.testing.assert_frame_equal(old[1], new[1])
 
 
-def run(directory, read, exports):
+def run(directory, read, exports, *, recheck=False):
+    if recheck and not read:
+        raise ValueError("Rechecking intervals requires a saved analysis")
     ratings, missing = examples()
     planned = ratings[ROSTER]
     if not read:
@@ -69,24 +71,39 @@ def run(directory, read, exports):
         if not read:
             audit = mfrmpy.check_rater_contrast(raw, **AUDIT, planned_assignments=planned)
             assert audit["status"] == expected
-            analysis = mfrmpy.with_rater_dff(fit_example(raw), **DFF, planned_assignments=planned)
-            mfrmpy.save_project(path, analysis)
+            analysis = fit_example(raw).with_rater_dff(**DFF, planned_assignments=planned)
+            analysis.save(path)
         restored = mfrmpy.load_project(path)
         if not read:
             compare_before_after(analysis, restored)
+        if recheck and expected == "observed":
+            # Reuse the original level request without changing the fit or the archive.
+            (entry,) = restored["interval_analyses"]
+            request = entry["settings"]
+            assert request == dict(facet=DFF["cell_facet"], difference=None, level=.95)
+            before = restored.tables("rater_dff")[0][1].iloc[0]
+            print(name, "before recheck", before.Status, before.Reason)
+            checked = restored.diagnose(outputs=[], interval_requests=[request])
+            assert checked["analysis_id"] == restored["analysis_id"]
+            restored = checked
         original = restored["input_data"][list(raw.columns)]
         pd.testing.assert_frame_equal(raw, original)
-        tables = {title: frame for title, frame, _ in mfrmpy.tables(restored, "rater_dff")}
+        tables = {title: frame for title, frame, _ in restored.tables("rater_dff")}
         result = tables[SUMMARY].iloc[0]
         assert result.AssignmentSupport == expected
         assert tables[SHARED].SharedWorks.tolist() == overlaps
         assert not result.CoverageQualified and not result.SupportsFormalInference
         if expected == "observed":
             reference = saved_row("m5a_school_variance_nonzero.csv.gz")
-            np.testing.assert_allclose(result[ESTIMATES].to_numpy(dtype=float),
-                                       reference[SAVED_ESTIMATES].to_numpy(dtype=float),
-                                       atol=3e-6, rtol=0)
-            assert result.Status == "model_approximation" and result.Lower < 0 < result.Upper
+            if read and not recheck and result.Status == "point_only":
+                assert result.Reason == "Structural interval policy or numerical source changed"
+                np.testing.assert_allclose(result.Estimate, reference.estimate, atol=3e-6, rtol=0)
+                assert result[ESTIMATES[1:]].isna().all()
+            else:
+                assert result.Status == "model_approximation" and result.Lower < 0 < result.Upper
+                np.testing.assert_allclose(result[ESTIMATES].to_numpy(dtype=float),
+                                           reference[SAVED_ESTIMATES].to_numpy(dtype=float),
+                                           atol=3e-6, rtol=0)
         else:
             assert result.Status == "withheld" and result.Reason and result[ESTIMATES].isna().all()
             assert tables["Group DFF assignment discrepancies"].RestoresContrastOnItsOwn.sum() == 40
@@ -99,11 +116,11 @@ def run(directory, read, exports):
         if exports is not None:
             out = exports / name
             out.mkdir(parents=True, exist_ok=True)
-            mfrmpy.export_csv(restored, out / "tables")
-            mfrmpy.plot(restored, kind="rater_dff").savefig(out / "dff.png", dpi=140)
-            (out / "report.html").write_text(mfrmpy.report_html(restored), encoding="utf-8")
-            mfrmpy.export_out(restored, out / "report.out", kind="rater_dff")
-            mfrmpy.export_bundle(restored, out / "report.zip", kind="rater_dff", plots=["rater_dff"])
+            restored.export(out / "tables", format="csv")
+            restored.plot(kind="rater_dff").savefig(out / "dff.png", dpi=140)
+            (out / "report.html").write_text(restored.report("html"), encoding="utf-8")
+            restored.export(out / "report.out", format="out", kind="rater_dff")
+            restored.export(out / "report.zip", format="zip", kind="rater_dff", plots=["rater_dff"])
             scores.to_csv(out / "shared-scores.csv", index=False)
 
     print(f"mfrmr CML, saved result on the same 480 ratings: {cml.estimate:.6f} "
@@ -113,7 +130,10 @@ def run(directory, read, exports):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project_dir", type=Path)
-    parser.add_argument("--read", action="store_true", help="Reopen saved projects without fitting")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--read", action="store_true", help="Inspect saved reports without recalculation")
+    mode.add_argument("--recheck", action="store_true",
+                      help="Recheck the supported saved contrast at its original estimates without fitting")
     parser.add_argument("--exports", type=Path, help="Write the figure, HTML and CSV files for each project")
     args = parser.parse_args()
-    run(args.project_dir, args.read, args.exports)
+    run(args.project_dir, args.read or args.recheck, args.exports, recheck=args.recheck)

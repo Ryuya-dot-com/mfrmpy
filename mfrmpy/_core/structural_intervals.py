@@ -101,8 +101,42 @@ def _table(record):
     return rows, checks, target_covariance.tolist() if passed and target_covariance is not None else None
 
 
-def compute_structural_intervals(result, *, facet, difference=None, level=.95):
-    """Intervals for one facet's levels and an explicitly selected A-minus-B.
+def _comparison(result, prepared):
+    """Reuse checked derivatives only for the same fit, implementation and rules."""
+    from . import numerical_qualification
+    q = prepared['config']['quad_points']
+    record = numerical_qualification.valid_record(result) or {}
+    cached = record.get('fixed_comparison', {})
+    if (record.get('passed') and cached.get('input_id') == prepared['input_id']
+            and record.get('points') == [q, 2*q-1] and cached['fine']['points'] == 2*q-1):
+        primary = dict(points=q, raw_nll=cached['raw_nll'], gradient=cached['gradient'],
+                       information=record['information'])
+        return cached['boundary'], [primary, cached['fine']]
+    evaluated = review.evaluate_fixed_sd_quadrature_check(prepared, comparison_points=2*q-1)
+    return evaluated['structural_boundary'], evaluated['comparison']['rows']
+
+
+def _shared_comparison(result, prepared, cache):
+    """One success or failure per fitted point within an explicit request batch."""
+    if cache is None:
+        return _comparison(result, prepared)
+    key = prepared["input_id"]
+    if key not in cache:
+        try:
+            cache[key] = _comparison(result, prepared)
+        except Exception as exc:
+            # The caller distinguishes unavailable inputs from computation failures.
+            # A transient failure must not let the next target retry this same check.
+            cache[key] = exc
+            raise
+    if isinstance(cache[key], Exception):
+        raise cache[key].with_traceback(None)
+    return cache[key]
+
+
+def compute_structural_intervals(result, *, facet, difference=None, contrasts=None, level=.95,
+                                 comparison_cache=None):
+    """Intervals for facet levels, a coefficient difference or named severity contrasts.
 
     Uses the returned point unchanged. Insufficient stationarity refuses
     intervals; there is no hidden refit, model change or fallback covariance.
@@ -118,16 +152,22 @@ def compute_structural_intervals(result, *, facet, difference=None, level=.95):
     levels = [labels[i]['level'] for i in positions]
     matrix = jacobian[positions].copy()
     targets = [dict(Target=level_name, Kind='level', Facet=facet, Level=level_name, Reference='') for level_name in levels]
-    if difference is not None:
+    if contrasts is not None:
+        if difference is not None:
+            raise ValueError("Use separate requests for differences and named contrasts")
+        # Coefficients for positive facets run in the opposite direction to severity.
+        weights = np.array([[terms.get(label, 0.) for label in levels] for terms in contrasts.values()])
+        matrix = (-cfg["facet_signs"][facet] * weights) @ matrix
+        targets = [dict(Target=name, Kind="contrast", Facet=facet, Weights=dict(terms))
+                   for name, terms in contrasts.items()]
+    elif difference is not None:
         if (not isinstance(difference, (list, tuple)) or len(difference) != 2
                 or any(x not in levels for x in difference) or difference[0] == difference[1]):
             raise ValueError('A difference requires two distinct observed levels of the selected facet')
         a, b = difference
         matrix = np.vstack([matrix, matrix[levels.index(a)]-matrix[levels.index(b)]])
         targets.append(dict(Target=f'{a} − {b}', Kind='difference', Facet=facet, Level=a, Reference=b))
-    q = cfg['quad_points']
-    evaluated = review.evaluate_fixed_sd_quadrature_check(prepared, comparison_points=2*q-1)
-    rows = evaluated['comparison']['rows']
+    boundary, rows = _shared_comparison(result, prepared, comparison_cache)
     b_audit = output_qualification.audit_boundary_and_support(result)
     person_facet_connected = not (b_audit['active'] and (
         int(b_audit['hypergraph_components']) > 1 or facet in b_audit['disconnected_facets']
@@ -139,7 +179,7 @@ def compute_structural_intervals(result, *, facet, difference=None, level=.95):
         or bool(b_audit['unbounded_facet_levels'])
     ))
     boundary_rec = dict(
-        evaluated['structural_boundary'],
+        boundary,
         person_facet_connected=bool(person_facet_connected),
         category_support_ok=bool(category_support_ok),
     )

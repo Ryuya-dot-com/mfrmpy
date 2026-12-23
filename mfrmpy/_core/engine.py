@@ -10,6 +10,7 @@ import json
 import re
 import time
 import warnings as _py_warnings
+import weakref
 from collections import OrderedDict
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta
@@ -17,6 +18,7 @@ from enum import Enum
 from functools import lru_cache
 from itertools import combinations
 from pathlib import Path
+from threading import RLock
 
 import numpy as np
 import pandas as pd
@@ -100,6 +102,12 @@ class _LazyKeyLabel:
 
 def _fingerprint_content(value: object):
     """Lossless typed content for supported settings; never use display reprs."""
+    # Most cells are builtins. Exact types keep Enum and NumPy scalars distinct.
+    kind = type(value)
+    if value is None or kind is str or kind is bool or kind is int:
+        return value
+    if kind is float:
+        return ["float", value.hex()]
     encode = _fingerprint_content
     if value is pd.NA:
         return ["pandas.NA"]
@@ -132,10 +140,6 @@ def _fingerprint_content(value: object):
                 [encode(value.iloc[:, i]) for i in range(value.shape[1])]]
     if isinstance(value, Enum):
         return ["enum", type(value).__module__, type(value).__qualname__, encode(value.value)]
-    if value is None or type(value) in (str, bool, int):
-        return value
-    if type(value) is float:
-        return ["float", value.hex()]
     if isinstance(value, Mapping):
         pairs = [[encode(key), encode(item)] for key, item in value.items()]
         pairs.sort(key=lambda pair: json.dumps(pair[0], ensure_ascii=False, separators=(",", ":")))
@@ -1610,7 +1614,7 @@ def build_jmle_person_boundary_audit(
 ):
     """Classify JMLE Person score boundaries without estimate cutoffs.
 
-    An all-minimum or all-maximum response pattern has no finite unbounded
+    An unconstrained all-minimum or all-maximum response pattern has no finite
     JMLE Person MLE. The fitted optimizer/constraint value is retained for
     reproducibility, while ``ReportableEstimate`` is withheld. Classification
     uses retained integer scores only, never the magnitude or display rounding
@@ -1679,6 +1683,20 @@ def build_jmle_person_boundary_audit(
         )
         .reindex(levels)
     )
+    fixed = _fixed_level_lookup({"config": config})
+    # A group mean couples the intercepts. Only trust endpoints retained by
+    # the joint separation check on an identified, converged calibration.
+    theta = config.get("theta_spec") or {}
+    coupled = {str(level) for level, group in zip(theta.get("levels", []), theta.get("groups", []))
+               if group or theta.get("centered")}
+    if not (coupled and fit_inference_ready and config.get("model") in {"RSM", "PCM"}
+            and not config.get("facet_regularization_enabled")
+            and config.get("jmle_separation_reason") == "" and not config.get("jmle_facet_boundary_review")):
+        coupled.clear()
+    elif not theta.get("centered"):
+        rank = _jmle_boundary.calibration_rank(prep, config)
+        if rank is not None and rank["nullity"] != 0:
+            coupled.clear()
     rows = []
     for person in levels:
         score_row = score_stats.loc[person]
@@ -1688,10 +1706,11 @@ def build_jmle_person_boundary_audit(
         observed_max = float(score_row["ObservedScoreMax"]) if observed_count else np.nan
         all_minimum = bool(observed_count > 0 and observed_min == rating_min and observed_max == rating_min)
         all_maximum = bool(observed_count > 0 and observed_min == rating_max and observed_max == rating_max)
-        extreme = bool(all_minimum or all_maximum)
-        direction = "all_minimum" if all_minimum else "all_maximum" if all_maximum else "interior"
+        anchored = ("Person", person) in fixed
+        extreme = not anchored and (all_minimum or all_maximum)
+        direction = "fixed" if anchored else "all_minimum" if all_minimum else "all_maximum" if all_maximum else "interior"
         estimate = float(estimate_map.get(person, np.nan))
-        finite_jmle = bool(not extreme and np.isfinite(estimate))
+        finite_jmle = bool((not extreme or person in coupled) and np.isfinite(estimate))
         person_ready = bool(finite_jmle and fit_inference_ready)
         rows.append({
             "Person": person,
@@ -1710,8 +1729,9 @@ def build_jmle_person_boundary_audit(
             "Estimate": estimate,
             "ReportableEstimate": estimate if person_ready else np.nan,
             "EstimateRole": (
+                "fixed_constraint" if anchored else
                 "optimizer_or_constraint_value_not_finite_person_mle"
-                if extreme else
+                if not finite_jmle else
                 "finite_jmle_estimate" if person_ready else
                 "finite_boundary_status_but_fit_not_inference_ready"
             ),
@@ -1734,8 +1754,7 @@ def build_jmle_person_boundary_audit(
         "FiniteJMLEPersons": finite_n,
         "PersonMeasureInferenceReady": person_ready,
         "Action": (
-            "Do not report finite JMLE Person measures for boundary-score Persons; "
-            "use ReportableEstimate and retain Estimate only as a technical terminal value."
+            "Use ReportableEstimate. An extreme score alone does not establish divergence under a mean constraint."
             if extreme_n else
             "No score-boundary Person was detected; retain structural, numerical, and model-fit checks."
         ),
@@ -2837,6 +2856,7 @@ def prepare_mfrm_data(
 _MML_MAX_TENSOR_ELEMENTS = 4_000_000
 _GROUP_REDUCTION_CACHE: OrderedDict[tuple[int, int], tuple[object, dict[str, object]]] = OrderedDict()
 _GROUP_REDUCTION_CACHE_MAX = 64
+_GROUP_REDUCTION_LOCK = RLock()
 
 
 def _build_group_reduction(group_idx: np.ndarray, n_groups: int) -> dict[str, object]:
@@ -2876,22 +2896,31 @@ def _build_group_reduction(group_idx: np.ndarray, n_groups: int) -> dict[str, ob
 def _cached_group_reduction(group_arr, n_groups: int) -> dict[str, object]:
     n_groups = int(max(n_groups, 0))
     key = (id(group_arr), n_groups)
-    entry = _GROUP_REDUCTION_CACHE.get(key)
-    if entry is not None:
-        arr_ref, red = entry
-        if arr_ref() is group_arr and red["n_obs"] == len(group_arr):
-            _GROUP_REDUCTION_CACHE.move_to_end(key)
-            return red
-        _GROUP_REDUCTION_CACHE.pop(key, None)
+    with _GROUP_REDUCTION_LOCK:
+        entry = _GROUP_REDUCTION_CACHE.get(key)
+        if entry is not None:
+            arr_ref, red = entry
+            if arr_ref() is group_arr and red["n_obs"] == len(group_arr):
+                _GROUP_REDUCTION_CACHE.move_to_end(key)
+                return red
+            _GROUP_REDUCTION_CACHE.pop(key, None)
     red = _build_group_reduction(group_arr, n_groups)
+
+    def discard(ref):
+        # A delayed callback must not remove a replacement under a recycled id.
+        with _GROUP_REDUCTION_LOCK:
+            current = _GROUP_REDUCTION_CACHE.get(key)
+            if current is not None and current[0] is ref:
+                del _GROUP_REDUCTION_CACHE[key]
+
     try:
-        import weakref
-        arr_ref = weakref.ref(group_arr)
+        arr_ref = weakref.ref(group_arr, discard)
     except TypeError:
         return red
-    _GROUP_REDUCTION_CACHE[key] = (arr_ref, red)
-    while len(_GROUP_REDUCTION_CACHE) > _GROUP_REDUCTION_CACHE_MAX:
-        _GROUP_REDUCTION_CACHE.popitem(last=False)
+    with _GROUP_REDUCTION_LOCK:
+        _GROUP_REDUCTION_CACHE[key] = (arr_ref, red)
+        while len(_GROUP_REDUCTION_CACHE) > _GROUP_REDUCTION_CACHE_MAX:
+            _GROUP_REDUCTION_CACHE.popitem(last=False)
     return red
 
 
@@ -2926,7 +2955,9 @@ def _build_step_cum_mat(steps_mat: np.ndarray) -> np.ndarray:
     return np.hstack([np.zeros((arr.shape[0], 1), dtype=float), np.cumsum(arr, axis=1)])
 
 
-def _log_denom_and_probs(log_num: np.ndarray, *, axis: int = -1, need_probs: bool = True):
+def _log_denom_and_probs(log_num: np.ndarray, *, axis: int = -1, need_probs: bool = True,
+                         overwrite: bool = False):
+    """Normalize logits, optionally reusing a private floating-point work array."""
     max_log = np.max(log_num, axis=axis, keepdims=True)
     if not np.all(np.isfinite(max_log)):
         log_denom = logsumexp(log_num, axis=axis)
@@ -2934,12 +2965,16 @@ def _log_denom_and_probs(log_num: np.ndarray, *, axis: int = -1, need_probs: boo
             return log_denom, None
         probs = np.exp(log_num - np.expand_dims(log_denom, axis=axis))
         return log_denom, probs
-    shifted = np.exp(log_num - max_log)
+    if overwrite:
+        log_num -= max_log
+        shifted = np.exp(log_num, out=log_num)
+    else:
+        shifted = np.exp(log_num - max_log)
     sum_exp = np.sum(shifted, axis=axis, keepdims=True)
     log_denom = np.squeeze(max_log + np.log(sum_exp), axis=axis)
     if not need_probs:
         return log_denom, None
-    return log_denom, shifted / sum_exp
+    return log_denom, np.divide(shifted, sum_exp, out=shifted if overwrite else None)
 
 
 def build_indices(prep, step_facet=None, slope_facet=None, interactions=None):
@@ -3518,7 +3553,7 @@ def mfrm_loglik_jmle_value_grad(par, idx, config, sizes):
         )
         grad_parts.append(collapse_sum_zero_gradient(slope_full_grad))
 
-    grad = np.concatenate([g for g in grad_parts if g.size]) if grad_parts else np.array([], dtype=float)
+    grad = np.concatenate(grad_parts) if grad_parts else np.array([], dtype=float)
     if grad.size != len(par):
         raise RuntimeError(f"Internal gradient size mismatch: expected {len(par)}, got {grad.size}.")
     penalty_value, penalty_grad = facet_regularization_value_grad(par, sizes, config)
@@ -3542,6 +3577,19 @@ def _mml_pop_mu_per_person(params: dict, config: dict, n_persons: int) -> np.nda
         n_copy = min(int(n_persons), int(pop_mu_raw.size))
         pop_mu_person[:n_copy] = pop_mu_raw[:n_copy]
     return pop_mu_person
+
+
+def _mml_observation_terms(base_shift, nodes, k_vals, steps, slopes, score_k, *, need_probs):
+    """Return observed log probabilities, category probabilities and GPCM slope inputs."""
+    eta = base_shift[:, None] + nodes[None, :]
+    linear = eta[:, :, None] * k_vals
+    linear -= steps[:, None, :]
+    # GPCM slope derivatives still need the unscaled linear predictor.
+    logits = linear if slopes is None else slopes[:, None, None] * linear
+    observed = np.take_along_axis(logits, score_k[:, None, None], axis=2)[:, :, 0]
+    denom, probs = _log_denom_and_probs(logits, axis=2, need_probs=need_probs, overwrite=True)
+    observed -= denom
+    return observed, probs, linear if slopes is not None and need_probs else None
 
 
 def _compute_mml_person_node_loglik(
@@ -3582,12 +3630,8 @@ def _compute_mml_person_node_loglik(
         slope_obs = np.asarray(params["slopes"], dtype=float)[slope_idx]
 
     if n_obs * q_len * k_cat <= _MML_MAX_TENSOR_ELEMENTS:
-        eta_nq = base_shift[:, None] + nodes[None, :]
-        linear = eta_nq[:, :, None] * k_vals[None, None, :] - step_cum_obs[:, None, :]
-        log_num = linear if slope_obs is None else (slope_obs[:, None, None] * linear)
-        log_denom, _ = _log_denom_and_probs(log_num, axis=2, need_probs=False)
-        obs_log_num = np.take_along_axis(log_num, score_k[:, None, None], axis=2)[:, :, 0]
-        ll_obs_nq = obs_log_num - log_denom
+        ll_obs_nq, _, _ = _mml_observation_terms(
+            base_shift, nodes, k_vals, step_cum_obs, slope_obs, score_k, need_probs=False)
         w_ll_nq = ll_obs_nq if w_arr is None else (w_arr[:, None] * ll_obs_nq)
         return _sum_2d_by_group(w_ll_nq, person_red), person_red
 
@@ -3612,6 +3656,9 @@ def mfrm_loglik_mml(par, idx, config, sizes, quad):
     if n == 0:
         return 0.0
     params = expand_params(par, sizes, config)
+    if config.get("adaptive_quadrature"):
+        from . import mml_adaptive
+        return mml_adaptive.evaluate(params, idx, config, quad)["nll"]
     log_lik_mat, person_red = _compute_mml_person_node_loglik(idx, config, params, quad)
     nonempty = person_red["nonempty"]
     if nonempty.size == 0:
@@ -3635,6 +3682,9 @@ def mfrm_loglik_mml_value_grad(par, idx, config, sizes, quad, *, include_log_sig
     quad["nodes"] = sigma * z with fixed standard-normal nodes and weights;
     population means are separate and do not move with sigma.
     """
+    if config.get("adaptive_quadrature"):
+        from . import mml_adaptive
+        return mml_adaptive.value_gradient(par, idx, config, sizes, quad, include_log_sigma=include_log_sigma)
     if include_log_sigma and config["model"] not in {"RSM", "PCM", "GPCM"}:
         raise ValueError("Analytic log-SD gradient requires a native response model")
     params = expand_params(par, sizes, config)
@@ -3773,10 +3823,14 @@ def mfrm_direct_mml(start, idx, config, sizes, quad, maxit=400, reltol=1e-6):
 
 def mfrm_hybrid_mml(start, idx, config, sizes, quad, maxit=400, reltol=1e-6):
     """Hybrid MML: short EM warm start followed by direct MML optimization."""
-    warm_maxit = max(2, min(10, int(maxit // 4))) if maxit >= 4 else max(1, int(maxit))
-    direct_maxit = max(1, int(maxit) - warm_maxit)
-    warm = mfrm_em_mml(start, idx, config, sizes, quad, maxit=warm_maxit, reltol=reltol)
-    if config.get("estimate_population_sd"):
+    # Share the outer iteration budget and reserve one step for Direct.
+    warm_maxit = min(maxit - 1, max(2, min(10, maxit // 4)))
+    direct_maxit = maxit - warm_maxit
+    warm = (mfrm_em_mml(start, idx, config, sizes, quad, maxit=warm_maxit, reltol=reltol)
+            if warm_maxit else None)
+    if warm is None:
+        opt = mfrm_direct_mml(start, idx, config, sizes, quad, maxit=direct_maxit, reltol=reltol)
+    elif config.get("estimate_population_sd"):
         # The EM warm start already updates sigma through its variance
         # M-step; the direct polish then optimises log(sigma) jointly with
         # the structural coordinates from that warm scale.
@@ -3899,7 +3953,9 @@ def _boundary_person_set(result) -> set[str]:
                 mask = candidate["ExtremeScorePattern"].eq(True).fillna(False)
             else:
                 continue
-            return set(candidate.loc[mask, "Person"].astype(str))
+            # Old archives can have an endpoint flag on a fixed benchmark.
+            fixed = {level for facet, level in _fixed_level_lookup(result) if facet == "Person"}
+            return set(candidate.loc[mask, "Person"].astype(str)) - fixed
     return set()
 
 
@@ -4230,6 +4286,11 @@ def qualify_measures_for_reporting(
     else:
         fixed_mask = pd.Series(False, index=out.index, dtype=bool)
     out["Fixed"] = fixed_mask
+    # Requalify legacy rows without changing their saved terminal values.
+    if (person & fixed_mask).any():
+        for column in ("FiniteJMLEEstimate", "PersonInferenceReady"):
+            if column in out:
+                out.loc[person & fixed_mask, column] = True
 
     person_held = pd.Series(False, index=out.index)
     for column in ("FiniteJMLEEstimate", "PersonInferenceReady"):
@@ -4265,6 +4326,15 @@ def qualify_measures_for_reporting(
     run_state = _output_qualification.run_qualification_state(result)
     block_reason = str(run_state["screening_block_reason"])
     ident_state = str(run_state["identifiability_state"])
+    if block_reason in _output_qualification.JMLE_SEPARATION_HOLDS:
+        # The joint check does not certify individual contrasts. Keep terminal
+        # values in the saved evidence, never in a reportable location.
+        out.loc[~fixed_mask, "Estimate"] = np.nan
+        for col in ("Infit", "Outfit", "InfitZSTD", "OutfitZSTD", "DF_Infit", "DF_Outfit"):
+            if col in out:
+                out[col] = np.nan
+        out["FitStatus"] = "unavailable_boundary"
+        out["FitReason"] = run_state["screening_block_message"]
 
     # Recover underlying method basis even when an older 0.1.0 archive saved SE_Status="calibration_inference_withheld".
     se_method_str = out.get("SE_Method", pd.Series("", index=out.index)).fillna("").astype(str)
@@ -4361,17 +4431,30 @@ def qualify_measures_for_reporting(
             basis_list.append("Posterior SD")
             se_use_list.append("screening_only")
             ci_use_list.append("screening_only")
-            reason_list.append("stat.mml_fixed_sd.eap_posterior_sd_screening_only")
+            reason_list.append("stat.mml_estimated_sd.eap_posterior_sd_screening_only"
+                               if config.get("estimate_population_sd")
+                               else "stat.mml_fixed_sd.eap_posterior_sd_screening_only")
             eff_se_status.append("posterior_eap_sd")
             eff_ci_status.append("posterior_interval_approximation")
         elif bool(is_mml_obs_info.iloc[pos]) and (cov_status.iloc[pos] == "ok" or saved_se_status.iloc[pos] in {"ok", "calibration_inference_withheld"}):
-            basis_list.append("Observed info (fixed-SD)")
+            estimated = config.get("estimate_population_sd")
+            basis_list.append("Observed info (estimated-SD)" if estimated else "Observed info (fixed-SD)")
             se_use_list.append("screening_only")
             ci_use_list.append("screening_only")
-            reason_list.append("stat.mml_fixed_sd.observed_info_screening_only")
+            reason_list.append("stat.mml_estimated_sd.observed_info_screening_only" if estimated
+                               else "stat.mml_fixed_sd.observed_info_screening_only")
             eff_se_status.append("ok")
             eff_ci_status.append("ok")
         elif bool(is_conditional.iloc[pos]):
+            if method == "MML" and config.get("estimate_population_sd"):
+                # A legacy conditional SE does not include the fitted SD.
+                basis_list.append("Withheld")
+                se_use_list.append("withheld")
+                ci_use_list.append("withheld")
+                reason_list.append("stat.mml_estimated_sd.joint_se_unavailable")
+                eff_se_status.append("unavailable")
+                eff_ci_status.append("unavailable")
+                continue
             if method == "JMLE" and ident_state == "audit_size_limit":
                 basis_list.append("Conditional (audit size limit)")
                 reason_list.append(_output_qualification.JMLE_AUDIT_SIZE_LIMIT_HOLD_REASON)
@@ -4709,6 +4792,10 @@ def _e_step_posteriors(idx, config, params, quad):
     likelihood estimation of item parameters: Application of an EM
     algorithm.  Psychometrika, 46(4), 443–459.
     """
+    if config.get("adaptive_quadrature"):
+        from . import mml_adaptive
+        grid = mml_adaptive.evaluate(params, idx, config, quad)
+        return grid["posterior"], -grid["nll"]
     n_persons = _mml_person_count(idx, config)
     log_w = _log_mml_quadrature_weights(quad)           # (Q,)
     log_lik_mat, _ = _compute_mml_person_node_loglik(
@@ -4804,7 +4891,7 @@ def _assemble_mml_gradient_from_contractions(
     if config["model"] == "GPCM" and sizes.get("log_slopes", 0) > 0:
         grad_parts.append(collapse_sum_zero_gradient(log_slope_grad_full))
 
-    grad = np.concatenate([g for g in grad_parts if g.size]) if grad_parts else np.array([], dtype=float)
+    grad = np.concatenate(grad_parts) if grad_parts else np.array([], dtype=float)
     if grad.size != len(par):
         raise RuntimeError(f"Internal MML gradient size mismatch: expected {len(par)}, got {grad.size}.")
     penalty_value, penalty_grad = facet_regularization_value_grad(par, sizes, config)
@@ -4855,12 +4942,9 @@ def _mml_joint_or_mstep_3d(
         slope_idx = idx.get("slope_idx") if idx.get("slope_idx") is not None else idx["step_idx"]
         slope_obs = np.asarray(params["slopes"], dtype=float)[slope_idx]
 
-    eta_nq = base_shift[:, None] + nodes[None, :]
-    linear = eta_nq[:, :, None] * k_vals[None, None, :] - step_cum_obs[:, None, :]
-    log_num = linear if config["model"] != "GPCM" else (slope_obs[:, None, None] * linear)
-    log_denom, probs = _log_denom_and_probs(log_num, axis=2, need_probs=True)
-    obs_log_num = np.take_along_axis(log_num, score_k[:, None, None], axis=2)[:, :, 0]
-    ll_obs_nq = obs_log_num - log_denom
+    ll_obs_nq, probs, linear = _mml_observation_terms(
+        base_shift, nodes, k_vals, step_cum_obs, slope_obs if config["model"] == "GPCM" else None,
+        score_k, need_probs=True)
 
     marginal_ll = np.nan
     if post_weights is None:
@@ -4872,6 +4956,7 @@ def _mml_joint_or_mstep_3d(
         log_marginal = logsumexp(log_joint, axis=1)
         post_weights = np.exp(log_joint - log_marginal[:, None])
         marginal_ll = float(np.sum(log_marginal))
+        del log_joint, log_lik_mat, w_ll_nq
 
     eff_w_nq = w_arr[:, None] * post_weights[idx["person"], :]
     expected_nll = -float(np.sum(eff_w_nq * ll_obs_nq))
@@ -5017,7 +5102,8 @@ def mfrm_em_mml(start, idx, config, sizes, quad, maxit=200, reltol=1e-6):
     quad : dict
         Gauss-Hermite quadrature nodes and weights.
     maxit : int
-        Maximum number of EM iterations.
+        Maximum number of EM iterations. Each inner solve can use up to
+        max(50, maxit) iterations, including during short EM warm starts.
     reltol : float
         Convergence criterion on relative change in marginal LL.
 
@@ -5077,57 +5163,60 @@ def mfrm_em_mml(start, idx, config, sizes, quad, maxit=200, reltol=1e-6):
                 break
         prev_ll = marginal_ll
 
-        # ── M-step (analytical gradient; constrained for GPCM) ─
-        method, options = optimizer_method_and_options(
-            sizes,
-            config,
-            maxiter=50,
-            gtol=1e-5,
-            ftol=1e-7,
-        )
-        m_step_options = {"method": method, **options}
-        opt = minimize(
-            _m_step_expected_ll_value_grad,
-            par,
-            args=(idx, config, sizes, quad, post_weights),
-            jac=True,
-            method=method,
-            bounds=build_optimizer_bounds(sizes, config),
-            constraints=build_optimizer_constraints(sizes, config),
-            options=options,
-        )
-        total_nfev += opt.nfev
-        candidate = np.asarray(opt.x, dtype=float)
-        failure_reason = ""
-        if not opt.success:
-            failure_reason = "stat.mml_em.m_step_optimizer_failed"
-        elif candidate.shape != par.shape or not np.all(np.isfinite(candidate)):
-            failure_reason = "stat.mml_em.m_step_nonfinite"
-        else:
-            bounds = build_optimizer_bounds(sizes, config) or []
-            feasible = all((lo is None or value >= lo - 1e-8) and
-                           (hi is None or value <= hi + 1e-8)
-                           for value, (lo, hi) in zip(candidate, bounds))
-            for constraint in build_optimizer_constraints(sizes, config):
-                value = constraint.A @ candidate
-                feasible = feasible and bool(np.all(value >= constraint.lb - 1e-8)
-                                             and np.all(value <= constraint.ub + 1e-8))
-            if not feasible:
-                failure_reason = "stat.mml_em.m_step_infeasible"
+        # When only the population SD is free, its update below is the entire M-step.
+        if par.size:
+            # ── M-step (analytical gradient; constrained for GPCM) ─
+            method, options = optimizer_method_and_options(
+                sizes,
+                config,
+                # Retain the warm-start budget but let larger fits use the requested limit.
+                maxiter=max(50, maxit),
+                gtol=1e-5,
+                ftol=1e-7,
+            )
+            m_step_options = {"method": method, **options}
+            opt = minimize(
+                _m_step_expected_ll_value_grad,
+                par,
+                args=(idx, config, sizes, quad, post_weights),
+                jac=True,
+                method=method,
+                bounds=build_optimizer_bounds(sizes, config),
+                constraints=build_optimizer_constraints(sizes, config),
+                options=options,
+            )
+            total_nfev += opt.nfev
+            candidate = np.asarray(opt.x, dtype=float)
+            failure_reason = ""
+            if not opt.success:
+                failure_reason = "stat.mml_em.m_step_optimizer_failed"
+            elif candidate.shape != par.shape or not np.all(np.isfinite(candidate)):
+                failure_reason = "stat.mml_em.m_step_nonfinite"
             else:
-                old_q, _ = _m_step_expected_ll_value_grad(par, idx, config, sizes, quad, post_weights)
-                new_q, new_grad = _m_step_expected_ll_value_grad(candidate, idx, config, sizes, quad, post_weights)
-                total_nfev += 2
-                if not (np.isfinite(old_q) and np.isfinite(new_q) and np.all(np.isfinite(new_grad))):
-                    failure_reason = "stat.mml_em.m_step_nonfinite"
-                elif new_q > old_q + 1e-10 * (1.0 + abs(old_q)):
-                    failure_reason = "stat.mml_em.m_step_objective_increased"
-        if failure_reason:
-            m_step_failure = dict(reason=failure_reason, iteration=it + 1,
-                                  status=getattr(opt, "status", None), message=str(opt.message))
-            break
-        par = candidate
-        params = expand_params(par, sizes, config)
+                bounds = build_optimizer_bounds(sizes, config) or []
+                feasible = all((lo is None or value >= lo - 1e-8) and
+                               (hi is None or value <= hi + 1e-8)
+                               for value, (lo, hi) in zip(candidate, bounds))
+                for constraint in build_optimizer_constraints(sizes, config):
+                    value = constraint.A @ candidate
+                    feasible = feasible and bool(np.all(value >= constraint.lb - 1e-8)
+                                                 and np.all(value <= constraint.ub + 1e-8))
+                if not feasible:
+                    failure_reason = "stat.mml_em.m_step_infeasible"
+                else:
+                    old_q, _ = _m_step_expected_ll_value_grad(par, idx, config, sizes, quad, post_weights)
+                    new_q, new_grad = _m_step_expected_ll_value_grad(candidate, idx, config, sizes, quad, post_weights)
+                    total_nfev += 2
+                    if not (np.isfinite(old_q) and np.isfinite(new_q) and np.all(np.isfinite(new_grad))):
+                        failure_reason = "stat.mml_em.m_step_nonfinite"
+                    elif new_q > old_q + 1e-10 * (1.0 + abs(old_q)):
+                        failure_reason = "stat.mml_em.m_step_objective_increased"
+            if failure_reason:
+                m_step_failure = dict(reason=failure_reason, iteration=it + 1,
+                                      status=getattr(opt, "status", None), message=str(opt.message))
+                break
+            par = candidate
+            params = expand_params(par, sizes, config)
 
         # ── Population-variance M-step (Bock-Aitkin) ───────────
         # sigma^2 = (1/n_eff) Σ_j Σ_q post[j,q] · node_q^2, where node_q is the
@@ -5208,7 +5297,6 @@ def compute_person_posterior_outputs(
             "plausible_values": pd.DataFrame(),
         }
 
-    n = len(idx["score_k"])
     n_person = int(config.get("n_person", 0))
     if n_person <= 0:
         return {
@@ -5228,17 +5316,24 @@ def compute_person_posterior_outputs(
     pv_rows: list[dict] = []
     nodes = np.asarray(quad["nodes"], dtype=float)
     pop_mu_person = _mml_pop_mu_per_person(params, config, n_person)
-    ll_mat, person_red = _compute_mml_person_node_loglik(
-        idx, config, params, quad, n_persons=n_person,
-    )
-    theta_grid = pop_mu_person[:, None] + nodes[None, :]
-    log_post = log_w[None, :] + ll_mat
-    log_post = log_post - logsumexp(log_post, axis=1)[:, None]
-    post_w_mat = np.exp(log_post)
+    if config.get("adaptive_quadrature"):
+        from . import mml_adaptive
+        grid = mml_adaptive.evaluate(params, idx, config, quad)
+        theta_grid, post_w_mat, ll_mat = grid["theta"], grid["posterior"], grid["ll"]
+        person_red = _get_person_reduction(idx, n_person)
+        nodes = theta_grid
+    else:
+        ll_mat, person_red = _compute_mml_person_node_loglik(
+            idx, config, params, quad, n_persons=n_person,
+        )
+        theta_grid = pop_mu_person[:, None] + nodes[None, :]
+        log_post = log_w[None, :] + ll_mat
+        log_post = log_post - logsumexp(log_post, axis=1)[:, None]
+        post_w_mat = np.exp(log_post)
     eap_arr = np.sum(theta_grid * post_w_mat, axis=1)
     sd_arr = np.sqrt(np.sum((theta_grid - eap_arr[:, None]) ** 2 * post_w_mat, axis=1))
     prior_sd = get_population_prior_sd(config)
-    log_density = ll_mat - 0.5 * (nodes[None, :] / prior_sd) ** 2
+    log_density = ll_mat - 0.5 * (nodes / prior_sd) ** 2
     map_idx = np.argmax(log_density, axis=1)
     obs_rows_arr = person_red["counts"]
     weight_col_arr = idx.get("weight")
@@ -6217,6 +6312,7 @@ def mfrm_estimate(
     compute_plausible_values=False,
     n_plausible_values=5,
     plausible_seed=20260411,
+    adaptive_quadrature=False,
 ):
     response_data_audit = build_response_data_audit(
         data,
@@ -6383,6 +6479,8 @@ def mfrm_estimate(
     config["facet_signs"] = facet_signs
     config["maxit"] = maxit
     config["reltol"] = reltol
+    if adaptive_quadrature:
+        config["adaptive_quadrature"] = True
     config["quad_points"] = quad_points if method == "MML" else None
     config["population_prior_sd"] = float(population_prior_sd) if method == "MML" else None
     config["population_formula"] = population_model.get("formula", "") if method == "MML" else ""
@@ -6433,8 +6531,6 @@ def mfrm_estimate(
     # no longer applies.
     config["estimate_population_sd"] = bool(estimate_population_sd) if method == "MML" else False
     config["population_sd_bounds"] = (0.05, 10.0)
-    if config["estimate_population_sd"] and mml_engine_resolved != "joint":
-        maxit = max(int(maxit), 300)
     config["mml_engine"] = mml_engine_resolved if method == "MML" else None
     exact_optimizer = "SLSQP" if model == "GPCM" else "L-BFGS-B"
     if method == "JMLE":
@@ -6615,6 +6711,12 @@ def mfrm_estimate(
         np.zeros(sizes.get("log_slopes", 0)),
     ])
 
+    if not start.size and not config["estimate_population_sd"]:
+        raise ValueError(
+            "No free parameters to estimate under the specified constraints. "
+            "Check the fixed levels, population settings and score range."
+        )
+
     fit_start_time = time.perf_counter()
     if method == "JMLE":
         optimizer_method, optimizer_options = optimizer_method_and_options(
@@ -6736,6 +6838,9 @@ def mfrm_estimate(
     facet_boundary = _jmle_boundary.facet_score_boundary_audit(prep, config)
     facet_boundary_hold = bool(facet_boundary["RequiresReview"].any())
     config["jmle_facet_boundary_review"] = facet_boundary_hold
+    if method == "JMLE":
+        config["jmle_separation_reason"] = _jmle_boundary.separation_reason(prep, config)
+        facet_boundary_hold |= bool(config["jmle_separation_reason"])
 
     fit_inference_ready_for_person = bool(getattr(opt, "success", False)) and not facet_boundary_hold and (
         bool(identifiability_bundle.get("inference_ready", False))
@@ -7326,11 +7431,17 @@ def compute_mml_posterior_fit(res: dict | None) -> pd.DataFrame:
     if nodes.size == 0:
         return pd.DataFrame(columns=cols)
 
-    ll_mat, _ = _compute_mml_person_node_loglik(idx, config, params, quad, n_persons=n_persons)
-    log_w = _log_mml_quadrature_weights(quad)
-    log_post = log_w[None, :] + ll_mat
-    log_post = log_post - logsumexp(log_post, axis=1, keepdims=True)
-    post_w_person = np.exp(log_post)
+    if config.get("adaptive_quadrature"):
+        from . import mml_adaptive
+        grid = mml_adaptive.evaluate(params, idx, config, quad)
+        post_w_person = grid["posterior"]
+        nodes = grid["theta"].T
+    else:
+        ll_mat, _ = _compute_mml_person_node_loglik(idx, config, params, quad, n_persons=n_persons)
+        log_w = _log_mml_quadrature_weights(quad)
+        log_post = log_w[None, :] + ll_mat
+        log_post = log_post - logsumexp(log_post, axis=1, keepdims=True)
+        post_w_person = np.exp(log_post)
 
     base_eta = compute_base_eta(idx, params, config)
     pop_mu_person = _mml_pop_mu_per_person(params, config, n_persons)
@@ -7367,7 +7478,7 @@ def compute_mml_posterior_fit(res: dict | None) -> pd.DataFrame:
 
     for q_i, theta_q in enumerate(nodes):
         wq = post_w_person[person_idx, q_i]
-        eta_q = base_shift + float(theta_q)
+        eta_q = base_shift + (theta_q[person_idx] if nodes.ndim == 2 else float(theta_q))
         linear_q = eta_q[:, None] * k_vals[None, :] - step_2d
         log_num_q = linear_q if slope_obs is None else (slope_obs[:, None] * linear_q)
         probs_q = np.exp(log_num_q - logsumexp(log_num_q, axis=1, keepdims=True))
@@ -8356,6 +8467,34 @@ def facet_anchor_status(facet, levels, config, extreme_levels=None):
     return status
 
 
+def fair_reference(res):
+    """Shared reference locations and step offsets for Fair Average predictions."""
+    params, config = res["params"], res["config"]
+    facet_means = {f: float(np.nanmean(params["facets"][f])) for f in config["facet_names"]}
+
+    if config["model"] == "RSM":
+        step_cum_common = np.concatenate([[0.0], np.cumsum(params["steps"])])
+        step_cum_mean = step_cum_common
+        slope_by_step_level = np.array([], dtype=float)
+    else:
+        step_mat = params["steps_mat"]
+        if step_mat is None or len(step_mat) == 0:
+            step_cum_common = np.array([])
+            step_cum_mean = np.array([])
+        else:
+            step_mean = np.nanmean(step_mat, axis=0)
+            step_cum_common = np.vstack([
+                np.concatenate([[0.0], np.cumsum(row)]) for row in step_mat
+            ])
+            step_cum_mean = np.concatenate([[0.0], np.cumsum(step_mean)])
+        if config["model"] == "GPCM":
+            slope_by_step_level = np.asarray(params.get("slopes", []), dtype=float)
+        else:
+            slope_by_step_level = np.array([], dtype=float)
+
+    return facet_means, step_cum_common, step_cum_mean, slope_by_step_level
+
+
 def calc_facets_report_tbls(
     res,
     diagnostics,
@@ -8381,28 +8520,8 @@ def calc_facets_report_tbls(
 
     theta_hat = params["theta"] if config["method"] == "JMLE" else res["facets"]["person"]["Estimate"].to_numpy()
     theta_mean = float(np.mean(theta_hat)) if len(theta_hat) > 0 else 0.0
-    facet_means = {f: float(np.nanmean(params["facets"][f])) for f in config["facet_names"]}
+    facet_means, step_cum_common, step_cum_mean, slope_by_step_level = fair_reference(res)
     facet_signs = config.get("facet_signs", {f: -1 for f in config["facet_names"]})
-
-    if config["model"] == "RSM":
-        step_cum_common = np.concatenate([[0.0], np.cumsum(params["steps"])])
-        step_cum_mean = step_cum_common
-        slope_by_step_level = np.array([], dtype=float)
-    else:
-        step_mat = params["steps_mat"]
-        if step_mat is None or len(step_mat) == 0:
-            step_cum_common = np.array([])
-            step_cum_mean = np.array([])
-        else:
-            step_mean = np.nanmean(step_mat, axis=0)
-            step_cum_common = np.vstack([
-                np.concatenate([[0.0], np.cumsum(row)]) for row in step_mat
-            ])
-            step_cum_mean = np.concatenate([[0.0], np.cumsum(step_mean)])
-        if config["model"] == "GPCM":
-            slope_by_step_level = np.asarray(params.get("slopes", []), dtype=float)
-        else:
-            slope_by_step_level = np.array([], dtype=float)
 
     facet_names = ["Person"] + config["facet_names"]
     facet_levels_all = {
@@ -8825,8 +8944,8 @@ def _mml_covariance_scope_issue(config, *, sd_review_passed=False):
             )
         elif not sd_review_passed:
             reasons.append(
-                "The structural Hessian holds the estimated population SD fixed; "
-                "joint nuisance-adjusted covariance is not implemented."
+                "The structural Hessian holds the estimated population SD fixed. "
+                "Use covariance from a successful joint numerical review."
             )
         # With a passed estimated-SD numerical review, the retained review
         # supplies the nuisance-adjusted covariance from the full joint
@@ -8840,20 +8959,27 @@ def _mml_covariance_scope_issue(config, *, sd_review_passed=False):
     return " ".join(reasons)
 
 
+def _reviewed_sd_covariance(result):
+    """Return the structural block of the reviewed joint inverse, if available."""
+    from .numerical_qualification import valid_record
+
+    config = result.get("config", {}) if isinstance(result, dict) else {}
+    if not config.get("estimate_population_sd") or config.get("mml_engine") == "joint":
+        return None
+    try:
+        record = valid_record(result)
+    except (KeyError, TypeError, AttributeError, ValueError):
+        return None
+    if record and record.get("passed") is True and record.get("joint_covariance") is not None:
+        return np.asarray(record["joint_covariance"], dtype=float)[:-1, :-1]
+    return None
+
+
 def build_mml_covariance_audit(covariance: dict | None, result: dict | None = None) -> pd.DataFrame:
     """Machine-readable audit for MML observed-information covariance quality."""
     cov_info = covariance if isinstance(covariance, dict) else {}
     config = (result or {}).get("config", {}) if isinstance(result, dict) else {}
-    sd_review_passed = False
-    if config.get("estimate_population_sd") and config.get("mml_engine") != "joint":
-        try:
-            from .numerical_qualification import valid_record
-
-            record = valid_record(result) if isinstance(result, dict) else None
-            sd_review_passed = bool(record and record.get("passed") is True)
-        except Exception:
-            sd_review_passed = False
-    scope_issue = _mml_covariance_scope_issue(config, sd_review_passed=sd_review_passed)
+    scope_issue = _mml_covariance_scope_issue(config, sd_review_passed=_reviewed_sd_covariance(result) is not None)
     if scope_issue:
         cov_info = {"status": "unsupported_covariance_scope", "detail": scope_issue}
     par = _get_opt_par(result or {}) if isinstance(result, dict) else None
@@ -8991,7 +9117,7 @@ def _compute_mml_observed_information(
 
     def gradient(point):
         if include_log_sigma:
-            moving_quad = {**quad, "nodes": standard_nodes * np.exp(point[-1])}
+            moving_quad = {**quad, "nodes": standard_nodes * np.exp(point[-1]), "sd": np.exp(point[-1])}
             return mfrm_loglik_mml_value_grad(
                 point[:-1], idx, config, sizes, moving_quad, include_log_sigma=True,
             )[1]
@@ -9252,6 +9378,18 @@ def _compute_measure_value_from_par(res, par, facet, level):
     return value if np.isfinite(value) else float("nan")
 
 
+def _reporting_mml_covariance(res, covariance):
+    """Only the reviewed joint inverse can account for an estimated population SD."""
+    config = res["config"]
+    reviewed = _reviewed_sd_covariance(res)
+    scope_issue = _mml_covariance_scope_issue(config, sd_review_passed=reviewed is not None)
+    if scope_issue:
+        return {"status": "unsupported_covariance_scope", "detail": scope_issue}
+    if reviewed is not None:
+        return {"status": "ok", "cov": reviewed, "detail": "Joint observed information including log SD"}
+    return covariance if covariance is not None else _mml_covariance_for_diagnostics(res)
+
+
 def compute_mml_structural_measure_se_table(res, covariance=None, ci_level=0.95):
     """Delta-method SEs for MML non-person facet estimates.
 
@@ -9264,11 +9402,7 @@ def compute_mml_structural_measure_se_table(res, covariance=None, ci_level=0.95)
     config = (res or {}).get("config", {}) or {}
     if config.get("method") != "MML":
         return pd.DataFrame()
-    scope_issue = _mml_covariance_scope_issue(config)
-    if scope_issue:
-        covariance = {"status": "unsupported_covariance_scope", "detail": scope_issue}
-    elif covariance is None:
-        covariance = _mml_covariance_for_diagnostics(res)
+    covariance = _reporting_mml_covariance(res, covariance)
     prep = (res or {}).get("prep", {}) or {}
     par = _get_opt_par(res)
     status = str((covariance or {}).get("status", "fallback"))
@@ -9381,11 +9515,7 @@ def compute_mml_step_se_table(res, covariance=None, ci_level=0.95):
         return pd.DataFrame()
     model = config.get("model")
     prep = (res or {}).get("prep", {}) or {}
-    scope_issue = _mml_covariance_scope_issue(config)
-    if scope_issue:
-        covariance = {"status": "unsupported_covariance_scope", "detail": scope_issue}
-    elif covariance is None:
-        covariance = _mml_covariance_for_diagnostics(res)
+    covariance = _reporting_mml_covariance(res, covariance)
     par = _get_opt_par(res)
     status = str((covariance or {}).get("status", "fallback"))
     detail = str((covariance or {}).get("detail", "MML covariance unavailable."))
@@ -10168,7 +10298,6 @@ def compute_pca_bundle(residual_matrix_wide):
     loo = _pca_leave_one_column_stability(residual_matrix_clean, eigvals, loadings_df)
     boot = _pca_row_bootstrap_stability(residual_matrix_clean, eigvals, loadings_df)
     sensitivity_flags: list[str] = []
-    loo_delta = float(loo.get("LOOEV1MaxAbsDelta", np.nan))
     loo_share_delta = float(loo.get("LOOEV1ShareMaxAbsDelta", np.nan))
     loo_corr = float(loo.get("LOOPC1MinAbsLoadingCorrelation", np.nan))
     boot_cv = float(boot.get("BootstrapEV1CV", np.nan))

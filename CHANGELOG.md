@@ -1,12 +1,603 @@
 # Changelog
 
-Changes to the Python library, Web and desktop applications are summarized by version below.
-Historical entries describe changes at that time, not current availability or
-validation of every output. Some advanced or uncertainty features were later
-restricted or removed from the core workflow. Consult
-[analysis scope](docs/analysis_scope.md) and the current output's notes before
-using a result. Complete source changes remain in Git history; scientific
-methods and validation findings belong in their dedicated technical records.
+## mfrmpy 0.4.1
+
+**Upgrading from 0.3.x requires changes to scripts.** Use `mf.fit()` in
+place of `mf.analyze()` and call methods on the returned `Analysis`.
+See the [migration table](#migrating-from-03x) before running an older script.
+
+- Compare two raters and inspect the signed estimate, the interval and
+  the reason for withholding a result. [Trace the supporting ratings](docs/python_library.md#which-ratings-support-a-rater-comparison)
+  when the raters have no work in common.
+- Check IDs and correct unreadable scores before fitting. The
+  [quick start](README.md#quick-start) and [OSF fluency example](docs/python_library.md#analyze-published-fluency-ratings-from-osf)
+  run with the core installation.
+- Save a fit, reopen it and add diagnostics with `a.diagnose()`. Keep
+  the original project when migrating. Some saved results need an
+  [interval recheck](docs/python_library.md#recheck-a-saved-fixed-sd-interval)
+  or an explicit refit of the joint interaction model.
+- Use [editable tables and vector figures](docs/python_library.md#editable-tables-and-vector-figures)
+  for publication. Check the [reporting limits](docs/analysis_scope.md)
+  for the current design before sharing results.
+
+### Migrating from 0.3.x
+
+The 0.3.0 quick start reported four rater coefficients. To repeat that
+analysis, keep JMLE and request the measures when fitting.
+
+```python
+import mfrmpy as mf
+
+data = mf.load_example()
+columns = dict(person="Person", facets=["Rater", "Task", "Criterion"],
+               score="Score", rating_min=0, rating_max=5)
+check = mf.check_design(data, **columns)
+if not check["ok"]:
+    raise ValueError(check["summary"])
+analysis = mf.fit(data, **columns, method="JMLE", outputs="measures")
+title, measures, note = analysis.tables("measures")[0]
+raters = measures.loc[measures["Facet"].eq("Rater"), ["Level", "Estimate", "CIUse"]]
+print(raters.to_string(index=False))
+print(note)
+```
+
+R4 still has the largest coefficient (+0.467 logits) and R1 the smallest
+(−0.726). These are individual, exploratory estimates. The [0.4.1 quick start](README.md#quick-start) asks a different question. It requests the
+R1 minus R2 difference and its interval under MML.
+
+To reproduce the former JMLE tolerance for a comparison requested in
+`fit()`, pass `reltol=1e-6`. JMLE without interval requests still uses
+that value. Adding a comparison to a saved result does not refit it.
+To reproduce intentional exclusions, verify each nonnumeric score against
+the original records and mark confirmed missing entries explicitly before
+fitting. See [checking scores and identifiers](docs/python_library.md#first-analysis).
+Select summary rows by `Field` because their order has changed.
+
+For [one-step prediction](docs/python_library.md#predict-the-next-rating-occasion),
+import `predict_next` from `mfrmpy.drift`. Pass raw ratings strictly before
+the target and the drift settings. This returns a DataFrame of score
+probabilities and conditional severity forecasts. The existing
+`fit(workflow="drift", ...)` still smooths over all supplied occasions.
+
+Use `a.plot("rater_network", facet="Rater")` for shared ratings in a fitted
+MFRM. For drift analyses, `a.plot("drift", view="network", level="R1")`
+adds the assumed transitions and rating counts to the smoothed estimates.
+Omit `view` for the trajectory alone. For data frames, import
+`from mfrmpy import plots`. Use `plots.rater_network` and `plots.peer_matrix`
+for assignment coverage, and `plots.group_effects` for supplied estimates
+and optional intervals. See the [plotting examples](docs/python_library.md#rating-networks-peer-assignments-and-group-effects).
+
+The 0.4.1 plotting defaults use viridis, Infit mean square for pathway
+maps, a two-component correlation circle for residual loadings when
+available, and separate panels for interaction cells. To draw a single
+component, use `plot("pca_loadings", view="pc1")`. For a conditional heatmap
+use `plot("bias", view="heatmap")`. A requested joint contrast is retained
+in `tables("joint")`. Use `plot("joint", style="halfeye")` to add normal
+approximation shading to eligible cells.
+
+Manuscript figures and editable tables omit printed titles and notes by
+default. Request `presentation="explained"` in `plot()` or in a Word or
+LaTeX `export()` to print them. For SVG and PDF exports, pass this option
+inside the corresponding entry in `plots`.
+
+This release consolidates analysis and reporting around `mfrmpy.Analysis`.
+The old module functions in the left column have been removed. In these
+examples `mf` is `mfrmpy` and `a` is the result of `mf.fit()` or
+`mf.load_project()`.
+
+| Previous call | 0.4.1 call |
+|---|---|
+| `mf.analyze(data, **settings)` | `mf.fit(data, outputs="standard", **settings)` |
+| `mf.diagnose(a, **options)` | `a.diagnose(**options)` |
+| `mf.with_rater_dff(a, **options)` | `a.with_rater_dff(**options)` |
+| `mf.with_anchor_sensitivity(a, **options)` | `a.with_anchor_sensitivity(**options)` |
+| `mf.category_design(a, **options)` | `a.category_design(**options)` |
+| `mf.summary(a)` | `a.summary()` gives run status and, for requested intervals, a separate `RequestedIntervals` field |
+| `mf.tables(a, kind)` | `a.tables(kind)` |
+| `mf.plot(a, kind, **options)` | `a.plot(kind, **options)` |
+| `mf.report_text(a, kind=kind)` | `a.report(kind=kind)` |
+| `mf.report_html(a, **options)` | `a.report("html", **options)` |
+| `mf.export_csv(a, directory, kind=kind)` | `a.export(directory, format="csv", kind=kind)` |
+| `mf.export_out(a, path, kind=kind)` | `a.export(path, format="out", kind=kind)` |
+| `mf.export_bundle(a, path, plots=plots)` | `a.export(path, format="zip", plots=plots)` |
+| New editable table outputs | `a.export(path, format="docx", kind="design")` or `format="latex"` |
+| New vector figure outputs | `a.export(path, format="svg", kind="category")` or `format="pdf"` |
+| New FACETS-style person scoring | `mf.fit(data, method="FACETS", **settings).tables("facets")` |
+| New prompt design diagnostic | `from mfrmpy.explanatory import check_prompt_contrast`, then `check_prompt_contrast(plan, work="Work", prompt="Prompt", rater="Rater", feature="X", difference=("A", "B"))` |
+| Check sensitivity to category use | Pass `steps="rater"` to `check_prompt_separation()` or `estimate_prompt_contrast()`. Omit it or use `steps="common"` for the original analysis and result format. |
+| Allow category use to vary with features | Specify `steps="rater_feature"`, `rating_min` and `rating_max` on either paired function. Use the full rubric in all subsets. Inspect `step_feature_confounded` before interpreting the contrast. |
+| New paired separation diagnostic | `from mfrmpy.explanatory import check_prompt_separation`, then `check_prompt_separation(plan, work="Work", prompt="Prompt", rater="Rater", feature="X", score="Mark", difference=("A", "B"))` |
+| New paired point estimates | `from mfrmpy.explanatory import estimate_prompt_contrast`, then `estimate_prompt_contrast(plan, work="Work", prompt="Prompt", rater="Rater", feature="X", score="Mark", difference=("A", "B"), within=(-1, 1))` |
+| Compare prompt allocation and recording conditions | Pass `allocation={"randomized": "Random", "recording_guaranteed": "Required"}` to any prompt function. With `score`, optionally include `"missing_reason": "Reason"`. See `result["allocation"]` for counts and contrasts. |
+| `mf.save_project(path, a, compress=False)` | `a.save(path, compress=False)` |
+| `mf.check_presentation_order(plan, played="Heard")` | `mf.check_rating_schedule(plan, unit="Speaker", work="Recording", observed="Heard")` |
+
+- The new `mf.paired_rater_interval` takes one row per work with two score columns and optional `additional_raters` or `cluster`. Omit both for independent works. Keep the default `method="conditional"` to reproduce earlier comparisons. Existing direct comparisons, `fit` and `check_rater_contrast` calls need no changes.
+- For audio schedules, replace `speaker`, `recording` and `played` arguments
+  with `unit`, `work` and `observed`. Omit the last argument for planned
+  schedules only. Output keys now use `observed`, `position_counts`,
+  `ordinary_units`, `reference_works`, `shared_ordinary_units` and `units`.
+  A contrast's `unit` value is `"unit"` for a speaker or `"work"` for a recording.
+- Existing `mf.fit(data, **settings)` calls still stop before observation
+  diagnostics by default. If an old `analyze` call specified `outputs`, keep
+  that selection. For a standalone G/D study use
+  `mf.fit(data, workflow="gd", gd_settings=...)`.
+- `print(a)` and the interactive representation show a brief overview. Use
+  `a.summary()` for the full summary DataFrame. The default plot is the Wright
+  map for MFRM and the decision study for standalone G/D.
+- Results support dictionary indexing. An exact `type(a) is dict` test now
+  fails. Use `isinstance(a, mf.Analysis)` for methods or `isinstance(a, dict)`
+  for dictionary access. Converting with `dict(a)` loses the methods.
+- Open supported 0.3.x archives with `mf.load_project(path)`. The on-disk
+  representation remains a plain dictionary. Current reporting rules still
+  apply. For example, a joint interaction table is withheld when its recorded
+  numerical source or runtime differs. To update it, explicitly request the
+  separate joint fit again with `a.diagnose(outputs=[], joint_settings=...)`.
+  Save the result returned by each additional diagnostic or comparison.
+
+The following entries describe earlier builds and their validation at the
+time. Use the current guide for available outputs and reporting limits.
+
+## mfrmpy 0.4.1.dev26 (earlier development build)
+
+- Run the first analysis and the OSF example with the core install.
+  The guide explains how to read the sign of a difference and why
+  predicted scores alone cannot justify a comparison.
+- Link the examples to their supporting tables and describe the assumptions
+  behind selected simulations. Estimates and saved results are unchanged.
+
+## mfrmpy 0.4.1.dev25 (earlier development build)
+
+- Keep all CSV IDs as text in the first analysis. The
+  [OSF fluency example](docs/python_library.md#analyze-published-fluency-ratings-from-osf)
+  uses the authors' CSV and reports an exploratory ordinal comparison.
+- Use `"interval"` or `"intervals"` for both tables and plots. With the core
+  install, the summary and plotting error explain how to enable Matplotlib.
+- The typed fit options omit three stored flags. Use `population_sd="estimate"`
+  to request estimation. Legacy runtime validation and saved projects are unchanged.
+
+## mfrmpy 0.4.1.dev24 (earlier development build)
+
+- A JMLE fit with one or more interval requests now uses `reltol=1e-11`
+  when omitted. This includes FACETS-style scoring. Iteration counts, estimates
+  and which comparisons pass the score check may change. The estimator, score
+  check, iteration limit and exploratory status are unchanged.
+- Nonblank scores that cannot be converted to numbers now stop MFRM fitting.
+  The design check reports the column and input rows. Correct the original
+  ratings and refit if an older project excluded such scores.
+- Requesting a table for a pending diagnostic warns with the call to compute
+  it. Results still contain only available tables. G/D settings errors list
+  the unknown and accepted keys.
+- The MFRM summary leads with fit status, permitted use and requested
+  comparisons. Existing diagnostic fields remain available by name. The
+  summary and Fair Average notes explain the fitted coefficient directions.
+
+## mfrmpy 0.4.1.dev23 (earlier development build)
+
+- Tables and plots share the rules for displaying person and facet estimates,
+  Fair Average scores and requested comparisons. Rescaling uses the unrounded
+  values. Available plots and report choices use the same diagnostic requirements.
+- The public API, estimators and project format are unchanged from 0.4.1.dev22.
+  This update does not require a new fit or interval check for that build.
+
+## mfrmpy 0.4.1.dev22 (earlier development build)
+
+- [Wright panels](docs/python_library.md#read-fair-average-bands-and-inspect-a-large-rater-panel) support
+  FairM and FairZ expected-score bands, counts and up to four selected levels.
+  Positive score coefficients are reversed on the map so higher facet locations
+  predict lower ratings. Unconverged maps are withheld and terminal person
+  values are excluded from the distribution.
+- New JMLE fits check whether a mean constraint supports a finite estimate
+  for an extreme score. Refit earlier analyses to apply this check.
+- MML can estimate the population SD when all other coordinates are fixed.
+  A model without a free parameter returns an explicit input error.
+- After the engine change, [recheck saved fixed-SD intervals](docs/python_library.md#recheck-a-saved-fixed-sd-interval)
+  and explicitly refit saved joint interactions before using them.
+
+## mfrmpy 0.4.1.dev21 (earlier development build)
+
+- Check for inconsistent numeric ID labels across planned and observed
+  assignments and between calibration and receiving samples. A missing ID
+  can change an integer column to floats. Verify the work IDs before
+  comparing groups or propagating calibration uncertainty.
+- Check the original rater and group IDs before creating composite levels
+  and before reporting saved group comparisons. Correct nonfinite IDs
+  in the original ratings and refit.
+- Use the same input snapshot for estimation and storage, including when
+  progress callbacks run. Reopened fits that disagree with the original
+  IDs require verification and refitting.
+
+## mfrmpy 0.4.1.dev20 (earlier development build)
+
+- Check numeric person and facet IDs before converting them to text. An
+  unmasked NaN or an infinity could falsely link two groups of raters.
+  Check the indicated column and row positions in the original assignments.
+  If the saved fit used such an ID, correct the data and refit before reporting.
+  Ordinary missing IDs still exclude rows. Literal text IDs retain their meaning.
+- Reject complex category scores and flag selected columns named `InputRow`
+  or `OriginalIndex`. Rename these columns before fitting to protect the
+  row positions and original index in the audit.
+
+## mfrmpy 0.4.1.dev19 (earlier development build)
+
+- When the same severity contrast name refers to different weights on one
+  facet, show the subtraction order or weights in the printed analysis and
+  interval plots. Saved requests, table labels and numerical results are unchanged.
+
+## mfrmpy 0.4.1.dev18 (earlier development build)
+
+- Reopen projects containing unmasked NaNs alongside missing values in
+  pandas Float32 and Float64 columns, or complex NumPy arrays in DataFrame
+  attributes. Older files with these values can be read without refitting.
+  The same NumPy dtype checks now apply when writing and reading a project.
+  Unsupported array types are rejected before replacing an existing file.
+
+## mfrmpy 0.4.1.dev17 (earlier development build)
+
+- Explain disconnected groups in the Word and LaTeX rows for withheld
+  coefficients. Keep the original reason in the data table and CSV.
+  Preserve existing interval notes for saved numerical records. Explicitly
+  mark unavailable fixed-SD checks as unqualified for coverage.
+
+## mfrmpy 0.4.1.dev16 (earlier development build)
+
+- Keep the facet, ordered target and requested level when the fixed-SD
+  MML interval check is unavailable. A request for all levels now lists
+  one withheld row per fitted level. The original reason remains in the
+  data table. For an anchored fit with an estimated intercept alone, the
+  note explains why this check is unavailable.
+- Show the requested level on [interval plots](docs/python_library.md#plot-the-requested-comparison)
+  even when every interval is withheld. Word and LaTeX keep the target,
+  requested level and reason together for coefficient requests with no
+  estimates. Saved fits reopen without refitting. Estimates, limits and
+  the rules for returning them are unchanged.
+
+## mfrmpy 0.4.1.dev15 (earlier development build)
+
+- Mark [joint interaction estimates for unrated cells](docs/python_library.md#fit-a-joint-interaction-model)
+  with squares and a label. Flag a requested difference involving such a
+  cell in the table note. Preserve the requested interval level in the
+  figure note, including levels such as 99.99%.
+- Keep full level names in facet and rater profiles. Distinguish fixed
+  values from point estimates without intervals. Show the direction of
+  coefficients in [interval plots](docs/python_library.md#plot-the-requested-comparison).
+  Estimates, interval endpoints and eligibility are unchanged.
+- Select interval requests with a zero-based integer `index`. Boolean,
+  negative, noninteger and out-of-range positions now raise `ValueError`.
+  Previously ignored `facet` and `level` selectors also raise `ValueError`
+  for these plots. Use the position in `analysis.tables("intervals")`.
+
+## mfrmpy 0.4.1.dev14 (earlier development build)
+
+- Keep full rater and task labels in [ranked conditional shifts](docs/python_library.md#select-the-same-pair-in-several-figures).
+  Distinguish missing ratings from withheld shifts in the panels. Retain
+  the selected pair and the reason when calibration prevents a plot.
+- For `bias` and `bias_ranked`, select a saved pair by its zero-based
+  integer `index`. Boolean, negative and out-of-range positions and
+  previously ignored `facet` or `level` selections now raise `ValueError`.
+  Ranked plots require a positive integer `top_n`. ZIP export accepts
+  NumPy integers for both options. Estimates and eligibility are unchanged.
+
+## mfrmpy 0.4.1.dev13 (earlier development build)
+
+- Distinguish [pairs with no ratings from unavailable conditional shifts](docs/python_library.md#match-a-conditional-shift-to-the-heatmap)
+  using an open circle and a cross. Show the direction of a positive
+  shift on the color bar, and preserve literal level labels.
+- Split the estimate and interval heading across two lines to fit the
+  manuscript-width example. Estimates, interval levels, reporting rules
+  and public call signatures are unchanged.
+
+## mfrmpy 0.4.1.dev12 (earlier development build)
+
+- Keep the ordered group contrast, uncertainty and result together in
+  [Word and LaTeX tables](docs/python_library.md#reporting-a-group-contrast-and-conditional-shifts).
+  Separate score totals from exploratory conditional shifts. Retain the
+  reason for withholding a comparison or a failed calibration.
+- Format eligible probabilities before rounding at .001. Estimates,
+  qualification rules, `tables()` and CSV output are unchanged.
+
+## mfrmpy 0.4.1.dev11 (earlier development build)
+
+- Keep near-zero [conditional shifts](docs/python_library.md#check-a-rater-on-a-particular-task)
+  near the reference line. Omit signs on labels that round to zero and
+  distinguish these cells in the ranked plot. Coordinates, estimates and
+  tests are unchanged.
+
+## mfrmpy 0.4.1.dev10 (earlier development build)
+
+- Recheck the shared works in each group before reporting a
+  [prespecified severity contrast](docs/python_library.md#estimate-a-prespecified-two-school-rater-contrast).
+  When the saved evidence conflicts, keep the requested interval level
+  and signed reference while withholding the estimate and interval.
+- Suppress [conditional bias shifts](docs/python_library.md#check-a-rater-on-a-particular-task)
+  in tables and figures when calibration is blocked, including on reload.
+  Missing likelihood-ratio method evidence leaves the LR columns blank.
+- Updating a bias pair now replaces its previous settings in the returned
+  analysis. Keep separate results to compare settings or orientations.
+- Count sparse cells even when inference is unavailable. Keep distinct
+  facet and level names containing colons separate in the connectivity check.
+
+## mfrmpy 0.4.1.dev9 (earlier development build)
+
+- Check shared work IDs before fitting anchor scenarios, even without
+  rating IDs. Align numeric and text IDs deliberately before linking projects.
+- When both `occasion` and `rating_id` are supplied, check reused events
+  across occasions for matching rater names as well as explicit level maps.
+  [Recheck older direct links](docs/python_library.md#use-a-calibration-project-with-shared-works)
+  to recover an unverified reuse count. Work-based standard errors are unchanged.
+- Verify the saved shared-work path and the quadrature orders of both fits
+  when reading anchor sensitivity results.
+
+## mfrmpy 0.4.1.dev8 (earlier development build)
+
+- Ordinary MML now respects `maxit` when estimating population SD. Earlier
+  builds silently used at least 300 iterations as the limit. Set `maxit=300`
+  to reproduce the former budget for smaller requests. Hybrid shares the
+  budget between its EM warm start and Direct optimization. Short runs may
+  now stop without convergence.
+- Withhold general uncertainty and requested intervals at either optimization
+  bound of estimated population SD, including when reopening saved fits.
+  [Check the numerical review](docs/python_library.md#check-and-refine-mml-quadrature)
+  separately from optimizer termination. Fixed SD is unaffected by this rule.
+- The estimator source changed. For older projects,
+  [recheck fixed-SD intervals and explicitly refit joint interactions](docs/python_library.md#recheck-a-saved-fixed-sd-interval)
+  before using those outputs. Keep the original files.
+
+## mfrmpy 0.4.1.dev7 (earlier development build)
+
+- Correct the JMLE [calibration rank check](docs/analysis_scope.md#estimation-and-standard-errors)
+  when a free facet sets the origin and a work receives only minimum or
+  only maximum scores. Reopen saved projects to recheck requested additive
+  differences. Individual locations can still lack finite estimates.
+  Fitted values, constraints and fitting defaults are unchanged.
+- `check_design()` now flags the same missing links as `fit()` for
+  [in-model interactions](docs/python_library.md#specify-the-facet-design-with-a-formula-string).
+  Summaries distinguish observed links from model constraints.
+
+## mfrmpy 0.4.1.dev6 (earlier development build)
+
+- Correct false evidence of identification with fractional Q loadings.
+  Earlier builds could describe a rater difference as observed even when
+  the two raters scored separate works. Recheck [planned assignments](docs/python_library.md#compare-proposed-assignments-before-collecting-scores)
+  and observed contrast or group reports from the original design.
+  The likelihood, posterior trace identifiers and fitting defaults are unchanged.
+- Group DFF tables now handle repeated row indexes named `Group`, `Rater`
+  or `Work`. Reopen the saved project to see the counts without refitting.
+
+## mfrmpy 0.4.1.dev5 (earlier development build)
+
+- Check score coverage even when the rubric spans 1,000 or more steps.
+  In previous builds a 0–1,000 scale with only endpoint scores could
+  show rater standard errors and intervals despite a recorded JMLE
+  separation. Reopen saved results to apply the current checks. Original
+  ratings, fitted parameters and estimation defaults are unchanged.
+- Keep the recorded JMLE separation or unavailable-check reason when
+  the category audit cannot run.
+
+## mfrmpy 0.4.1.dev4 (earlier development build)
+
+- Show the retained iteration limit and tolerance in MFRM `summary()`.
+  For MML, show the engine, SD mode, quadrature rule and final point count.
+  The guide shows how to [reuse settings for one project](docs/python_library.md#reuse-your-own-fit-settings)
+  and override them for a single fit. Estimation defaults are unchanged.
+- Preserve the requested percentage in interval labels. Fixed-SD MML
+  captions could round 99.999999% to 100%. HTML, Word and LaTeX tables
+  now preserve the corresponding `IntervalLevel` value of 0.99999999.
+  Interval limits are unchanged.
+- Check named contrasts and contrasts derived from the fitted model before
+  `diagnose()` computes extra diagnostics or fits bias models. A fixed-SD
+  MML pair with a missing level still returns an unavailable comparison.
+
+## mfrmpy 0.4.1.dev3 (earlier development build)
+
+- Process identical interval requests once per `fit()` or `diagnose()` call.
+  The last occurrence still determines table order. A later call can
+  [recheck a saved interval](docs/python_library.md#recheck-a-saved-fixed-sd-interval).
+  Progress callbacks now receive one interval notification per distinct request.
+- Warn when a G/D design check ignores a conflicting column argument in favor
+  of `gd_settings`. The same columns still determine the result.
+- Use the same table names and groups for selection and summaries. Existing
+  aliases, public signatures, estimates and saved project formats are unchanged.
+
+## mfrmpy 0.4.1.dev2 (earlier development build)
+
+- Show requested interval status separately from optimizer termination in
+  `summary()`. A held comparison can have a retained or a withheld point.
+  Summaries count all requested targets and flag assignment and numerical
+  cautions, including after reopening a project.
+- Estimation, interval limits, reporting criteria and the archive format
+  are unchanged. See [how to read each check](docs/python_library.md#read-the-status-of-a-requested-interval).
+
+## mfrmpy 0.4.1.dev1 (earlier development build)
+
+- The design check, fit, and rater comparison now accept named and
+  hierarchical row indexes, including repeated labels. Saved input
+  preserves the original index. Boolean score columns use 0 and 1.
+- Reject dates and durations as scores. Check the rubric before converting
+  scores to signed integers. With no rubric supplied, the connectivity check
+  works independently of the distances between category codes.
+- Warn when an unused `Weight` column contains missing or non-unit values.
+  The public MFRM workflow continues to count each retained rating once.
+- Reject facet names that collide with parameter blocks or fitted interaction
+  names before invoking the optimizer. Rename the affected columns to fit.
+- Add independent checks of constrained RSM and PCM likelihoods and their
+  derivatives under JMLE and fixed-grid MML.
+
+To reproduce prior input handling, use the original data and saved settings
+with 0.4.1.dev0. Check the source and coding of any date-valued scores before
+refitting. The estimator defaults and archive format are unchanged.
+
+## mfrmpy 0.4.1.dev0 (earlier development build)
+
+- Check score separation for unpenalized RSM and PCM JMLE with two-way
+  interactions, including earlier projects. A full-rank fit can now withhold
+  free locations, interaction estimates and uncertainty.
+- Show assignment support for eligible MML pairs and named contrasts.
+  The table and CSV include `AssignmentSupport`. Summaries and plots flag
+  dependence on a common population or an unverified assignment check.
+  Estimates and interval endpoints are unchanged.
+- Select composite levels for group DFF even when a named contrast has
+  the same confidence level. A missing level review leaves the point
+  estimate and a reason.
+- Reject selected facet names that collide with diagnostic or report fields.
+  If an earlier project reports a conflict, rename the facet and refit
+  using the original ratings.
+- Clarify the separate fixed-SD structural review for named contrasts.
+  A passing contrast does not release withheld person precision.
+
+To reproduce earlier behavior, use the saved 0.4.0rc3 wheel, the original
+ratings and the recorded settings in an isolated environment. Keep the
+original projects and compare their current reporting status after reopening.
+
+## mfrmpy 0.4.0rc3.dev0 (earlier development build)
+
+- While measures are pending, `summary()` shows how to add Fair Average
+  and reliability. Use the returned analysis for tables and plots.
+  Short comparison summaries distinguish a missing point estimate from
+  an unavailable interval and warn against comparing unlinked groups.
+  Estimates, eligibility rules and saved projects are unchanged.
+- [Check conditional bias](docs/python_library.md#check-a-rater-on-a-particular-task)
+  on a saved fit or [fit joint interactions](docs/python_library.md#fit-a-joint-interaction-model)
+  with the example's task labels.
+- Figures can use locally installed Noto Sans JP, IPAexGothic and IPAGothic
+  for [Japanese labels](docs/python_library.md#japanese-labels-in-figures).
+  Reopen a saved project and export the figures again to use a newly
+  installed font.
+- Type checkers can flag unknown `check_design()` keywords. For dictionary
+  expansion, annotate the dictionary with `mfrmpy.types.DesignSettings`.
+  Existing column aliases and runtime behavior are unchanged.
+- Standalone figures that place disconnected MML groups on one scale
+  keep a [visible comparison warning](docs/python_library.md#reading-disconnected-rating-groups).
+  Reopen saved projects and export the figures again. Estimates, reporting
+  eligibility and the project format are unchanged.
+- The bubble chart legend identifies the size variable. If any displayed
+  point lacks an eligible SE, the chart uses rating counts throughout,
+  or equal sizes when counts are incomplete. Missing SEs previously
+  appeared as small as the smallest available SE. Labels move independently
+  of their points.
+
+## mfrmpy 0.4.0rc2 (earlier trial build)
+
+- MML person-score and reliability tables now report
+  `stat.mml_estimated_sd` in screening reasons when the population SD was
+  estimated. Fixed-SD fits keep `stat.mml_fixed_sd`. The estimates, uncertainty,
+  reporting limits and project format are unchanged. Reopen saved analyses
+  and export the tables again to update the labels in existing reports.
+- **Opening an rc1 project.** The change to `engine.py` invalidates the
+  stored source check for fixed-SD structural intervals and joint interactions.
+  [Recheck each interval](docs/python_library.md#recheck-a-saved-fixed-sd-interval)
+  with its original request. Restoring a joint interaction requires explicitly
+  fitting that separate model again. Preserve the original file.
+- The [installation guide](docs/python_library.md#choose-dependencies-for-your-analysis)
+  lists requirements for core analysis, figures, Word tables and PyMC.
+
+## mfrmpy 0.4.0rc1 (earlier trial build)
+
+The 0.4.0 trials tested compatibility before the API transition.
+See [scope of analysis](docs/python_library.md#scope-of-analysis) and
+[migration from 0.3.x](#migrating-from-03x).
+
+- Forecast one occasion from earlier ratings with `mfrmpy.drift.predict_next`.
+  A drift fit smooths over all supplied occasions, including later observations.
+- Inspect shared ratings, directed peer assignments, supplied group estimates
+  and the time structure of a calibrated drift model with the
+  [network and group plots](docs/python_library.md#rating-networks-peer-assignments-and-group-effects).
+
+- Compare [feature-dependent category steps](docs/python_library.md#when-category-use-changes-with-the-feature) on a declared rubric. The paired diagnostic and estimator distinguish a loss of identification under varying steps from a loss under stable rater steps.
+
+- Allow [rater-specific category steps](docs/python_library.md#allow-rater-specific-category-steps) in the paired prompt diagnostic and estimator. The new `step_confounded` status explains why a change identified under shared steps can become unavailable.
+
+- Opt into [allocation and recording checks](docs/python_library.md#compare-allocation-and-recording-conditions) on the three existing prompt functions. Keep prompt means fixed across strata and trace missing marks back to the planned assignments. Calls without `allocation` retain their return format.
+
+- Estimate [changes in relative severity](docs/python_library.md#how-much-does-relative-severity-change) between specified prompt means or within-prompt deviations. The paired conditional fit reports supported finite point estimates in logits. A work-level holdout flag can exclude evaluation works before averaging and fitting.
+
+- Check [complete and quasi-complete separation](docs/python_library.md#can-a-paired-comparison-have-a-finite-solution) for two planned raters per work. Separate the existence of a joint finite solution from the behavior of each requested slope contrast.
+- Correct a false loss of prompt contrast support when the two feature columns are nearly proportional but the design has maximal rank after removing the three common rater shifts. Exactly confounded slopes still fail the rank check. Fitted models are unchanged.
+- Check [between- and within-prompt rater differences](docs/python_library.md#can-the-plan-separate-between--and-within-prompt-differences) before scoring and on discordant ratings. Inspect the effect of removing each prompt separately.
+- For two raters and repeated works, [assess selective omissions](docs/python_library.md#selective-omissions-on-repeated-works) with `method="marginal"`, `cluster` and a retention bound. Keep all planned rows. This option returns sensitivity limits only.
+- Use `cluster` for [repeated works](docs/python_library.md#repeated-works-by-the-same-person) to allow dependent directions of disagreement within people. The conservative interval requires two raters and the conditional sign model.
+- Add [paired intervals](docs/python_library.md#two-raters-on-the-same-works) for two raters using a common rubric. An optional bound on selective retention gives a sensitivity interval for direct comparisons. [Additional raters](docs/python_library.md#a-comparison-through-other-raters) can link the pair under symmetric retention.
+- Apply the same fixed-SD MML checks to requested differences and named severity contrasts. For older projects, [repeat the original request](docs/python_library.md#recheck-a-saved-fixed-sd-interval) if the interval lacks current evidence. The fit stays unchanged.
+- Release cached grouping arrays when their input indices are discarded.
+
+- Reduce temporary memory use in fixed and adaptive MML quadrature. The independent adaptive information check now builds the integration grid directly.
+
+- Speed up integrity checks for analysis settings and data while preserving analysis IDs and saved project fingerprints.
+
+- Recheck JMLE identification when persons with only minimum or only maximum scores link otherwise separate panels. General uncertainty and common-scale rankings are withheld if identification is lost. Requested differences retain their own checks. With both scale endpoints supplied, `check_design()` reports the additional rank check in `jmle_calibration`. Earlier saved analyses are rechecked without refitting.
+
+- Identify unknown columns and fitted levels in input errors. For one facet, write `facets=["Rater"]`. A multi-character string such as `facets="Rater"` previously selected individual letters as column names. The fit now rejects that input. The design check reports missing scores separately for the full scale and for individual PCM step levels.
+
+- Shorten figure notes and group detailed explanations under **Figure notes** in HTML. Interval figures keep the direction, precision notices and reasons for withholding a result next to the data. SVG and PDF metadata and the ZIP manifest retain full captions.
+
+- Keep numerical cautions on interval plots and identify the direction of a coefficient difference. An MML pair plot now focuses on the requested difference. Use `analysis.plot("interval", view="levels")` to include the individual coefficients. The same request still returns the full table.
+
+- Show up to three requested differences or named contrasts in the analysis summary. Interval tables retain all comparisons. For MML, flag sensitivity near zero when a finer numerical check at the same estimates changes whether an interval includes zero. Identify an unavailable check separately. Existing estimates, interval limits and eligibility are unchanged.
+
+- Align FACETS-style scoring with the requested JMLE stopping tolerance. For the earlier development candidate use `reltol=1e-11` explicitly. The default is now the regular JMLE value of `1e-6`. Adjustments are fractions of a point in (0, 1), with a stricter ordering check for a single binary rating. Existing saved fits retain their settings.
+- Keep calculation precision in fixed-SD MML interval tables. Numeric limits, level, eligibility, coverage flag and reason accompany the existing display columns. Select columns by name when importing exported results.
+- Add [estimator guidance](docs/python_library.md#choosing-an-estimator) and opt-in `method="FACETS"` for JMLE with a separate conditional extreme-person table. Existing JMLE and MML requests keep their statistical defaults.
+- Export editable APA-style tables to Word (the `word` extra) or LaTeX, and standalone SVG or PDF plots (the `figures` extra).
+
+- Group text reports by related FACETS topics (Tables 2, 7, 8.1 and 13). Other outputs keep their mfrmpy headings. Scripts that parse text headings should use `Analysis.tables()` or the CSV manifest for stable table identifiers.
+- Use APA-style defaults for figures and offline HTML, including white backgrounds, distinguishable series, separate table and figure numbering, and horizontal table rules. Public table fields and fitted values are unchanged.
+- Add `quad_points="adaptive"` for Direct MML with fixed or estimated population SD. Review the person-specific Gauss–Hermite rule and retry at a finer order when needed.
+- Add `workflow="drift"` and `drift_settings` to `fit` for calibrated works. Use `tables("drift")` and `plot(level=...)` to inspect smoothed severity and the table for joint-posterior changes. Reports distinguish observations, interpolation and extrapolation.
+
+### MML uncertainty and quadrature
+
+- Store grouped response counts sparsely and accumulate observed information
+  in blocks of quadrature nodes, including between-block score covariance.
+  This extends standard errors and intervals to larger rating designs while
+  retaining identification and numerical checks.
+- `fit(..., method="MML", quad_points="auto")` can refit ordinary unanchored
+  RSM and PCM models at increasing orders. `analysis.tables("quadrature")`
+  shows the decisions and failed checks. Numeric orders and single-fit
+  defaults remain available. The highest reviewed fit uses 241 points.
+- The optional essay example checks pgmpy posterior probabilities against
+  direct enumeration for two raters and three scores.
+
+### Rater comparisons and figures
+
+- The DFF support table and figure now include raters with no ratings
+  in one group. Use `min_ratings` in `with_rater_dff()` to flag low counts
+  without filtering the fit. Use `top_n` and zero-based `index` to page
+  through support and restoration plots. Score colors share one scale.
+- DFF now counts only rows used for calibration. A missing composite ID
+  could previously inflate score counts and block an otherwise valid
+  comparison. A composite facet fixed at zero now withholds the estimate.
+- EM could stop during the first M-step on a large rater panel even when
+  the caller requested more iterations. The inner optimizer now allows
+  up to `max(50, maxit)` iterations. Failed steps still block inference.
+- Set `leave_one_out=True` in an anchor scenario to compare the full
+  calibration with each constraint omitted in turn. The result records
+  the omitted anchor and signed change from the full scenario. Levels
+  that reuse the same source estimate are omitted together.
+- With a planned roster, `a.plot("rater_dff", view="restoration")`
+  identifies missing ratings that could restore the contrast individually.
+  The coverage table counts sufficient, insufficient and unchecked cells.
+- Use `view="support"` in `a.plot("anchor_sensitivity", ...)` to check
+  shared works, constraints and the assignment status of each scenario.
+  The default remains the forest plot of the selected rater levels.
+- For `a.plot("rater_dff", ...)`, the default view is `"difference"`.
+  Select `style="halfeye"` for a normal approximation based on the retained
+  SE. The `"support"` view compares planned and observed works for the
+  requested pair when a roster was supplied.
+- `a.with_rater_dff(..., important_difference=...)` checks a signed difference
+  and zero against the reported interval. If multiple composite-facet
+  intervals are saved, use `interval_level` to select one. Previously the
+  first record won. An ambiguous selection now withholds the interval.
+- `a.report("html", plots=...)` accepts the same list as ZIP export.
+  The rater profile uses the anchor comparison's rater facet or `Rater`.
+  Otherwise specify `facet=` explicitly. The first facet could be a task.
+
+### Statistical fixes carried forward from the unreleased 0.3.1 candidate
+
+- Extend `interval_requests` in `mf.fit()` and `a.diagnose()` to JMLE and estimated-SD MML. Keep `difference` for ordered pairs and use `contrasts` for named zero-sum severity weights, including panel means. Preserve the existing fixed-SD MML level and pair output. JMLE distinguishes unidentified differences, separation, invariant contrasts with unverified covariance and values fixed by design. Intervals are exploratory.
+- Add group and rater totals, distinct works and overlap counts to the group DFF category table. Use `a.plot("rater_dff", view="support")` for counts by score.
+- Detect score separation across linked panels in unpenalized additive RSM and PCM JMLE. Withhold free locations and uncertainty for the affected calibration, including when reopening older projects. A connected assignment and optimizer termination alone cannot establish finite estimates.
+- Use the retained joint observed information for facet and step standard errors after a successful estimated-population-SD MML review. Label these results as exploratory. Withhold legacy conditional approximations when the joint standard errors were never saved.
+- Include fixed benchmark abilities in the FairM reference even when their scores are all at a rubric endpoint. Free extreme-score persons still block an unbounded reference mean.
 
 ## mfrmpy 0.3.0
 

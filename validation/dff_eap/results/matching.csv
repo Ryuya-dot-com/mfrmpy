@@ -1,0 +1,161 @@
+Case,Label,Minimum,Reference,Policy,Level,Group,Reason,InAdjustment,Persons,MatchedPersons,UsablePersons,RepeatedWithinPerson,SharedPlans,SharedStrata,UsableStrata,UsableRef,UsableFocal,Contrast,SE,Statistic,pValue,MirrorLevel,pAdj,Status
+pair,False,2,A,screen,R1,A,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R2,0.1569067497382455,not_flagged
+pair,False,2,A,screen,R1,B,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R2,0.1569067497382455,not_flagged
+pair,False,2,A,screen,R2,A,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,-0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R1,0.1569067497382455,not_flagged
+pair,False,2,A,screen,R2,B,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,-0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R1,0.1569067497382455,not_flagged
+pair,False,2,A,withhold,R1,A,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R2,0.1569067497382455,not_flagged
+pair,False,2,A,withhold,R1,B,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R2,0.1569067497382455,not_flagged
+pair,False,2,A,withhold,R2,A,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,-0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R1,0.1569067497382455,not_flagged
+pair,False,2,A,withhold,R2,B,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,-0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R1,0.1569067497382455,not_flagged
+pair,False,2,B,screen,R1,B,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,-0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R2,0.1569067497382455,not_flagged
+pair,False,2,B,screen,R1,A,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,-0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R2,0.1569067497382455,not_flagged
+pair,False,2,B,screen,R2,B,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R1,0.1569067497382455,not_flagged
+pair,False,2,B,screen,R2,A,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R1,0.1569067497382455,not_flagged
+pair,False,2,B,withhold,R1,B,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,-0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R2,0.1569067497382455,not_flagged
+pair,False,2,B,withhold,R1,A,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,-0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R2,0.1569067497382455,not_flagged
+pair,False,2,B,withhold,R2,B,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R1,0.1569067497382455,not_flagged
+pair,False,2,B,withhold,R2,A,,True,12,12.0,10.0,False,1.0,4.0,2.0,10.0,10.0,0.7,0.39778800147521676,3.096654275092937,0.07845337486912275,R1,0.1569067497382455,not_flagged
+different_plan,True,2,A,screen,R1,A,no_common_rating_plan,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,A,screen,R1,B,no_common_rating_plan,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,A,screen,R2,A,no_common_rating_plan,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,A,screen,R2,B,no_common_rating_plan,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,A,withhold,R1,A,no_common_rating_plan; repeated_person_level,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,A,withhold,R1,B,no_common_rating_plan; repeated_person_level,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,A,withhold,R2,A,no_common_rating_plan; repeated_person_level,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,A,withhold,R2,B,no_common_rating_plan; repeated_person_level,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,B,screen,R1,B,no_common_rating_plan,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,B,screen,R1,A,no_common_rating_plan,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,B,screen,R2,B,no_common_rating_plan,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,B,screen,R2,A,no_common_rating_plan,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,B,withhold,R1,B,no_common_rating_plan; repeated_person_level,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,B,withhold,R1,A,no_common_rating_plan; repeated_person_level,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,B,withhold,R2,B,no_common_rating_plan; repeated_person_level,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_plan,True,2,B,withhold,R2,A,no_common_rating_plan; repeated_person_level,False,12,0.0,0.0,True,0.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,A,screen,R1,A,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,A,screen,R1,B,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,A,screen,R2,A,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,A,screen,R2,B,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,A,withhold,R1,A,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,A,withhold,R1,B,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,A,withhold,R2,A,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,A,withhold,R2,B,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,B,screen,R1,B,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,B,screen,R1,A,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,B,screen,R2,B,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,B,screen,R2,A,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,B,withhold,R1,B,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,B,withhold,R1,A,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,B,withhold,R2,B,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+different_total,False,2,B,withhold,R2,A,no_common_strata,False,12,0.0,0.0,False,1.0,0.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,A,screen,R1,A,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,A,screen,R1,B,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,A,screen,R2,A,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,A,screen,R2,B,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,A,withhold,R1,A,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,A,withhold,R1,B,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,A,withhold,R2,A,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,A,withhold,R2,B,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,B,screen,R1,B,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,B,screen,R1,A,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,B,screen,R2,B,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,B,screen,R2,A,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,B,withhold,R1,B,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,B,withhold,R1,A,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,B,withhold,R2,B,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+constant,False,2,B,withhold,R2,A,no_within_stratum_variation,False,12,12.0,0.0,False,1.0,3.0,0.0,0.0,0.0,,,,,,,unavailable
+multiple,True,2,A,screen,R1,A,,True,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,0.5,0.28749445424997294,3.0246913580246915,0.08200592286667106,,0.16401184573334213,not_flagged
+multiple,True,2,A,screen,R1,B,,True,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,0.5,0.28749445424997294,3.0246913580246915,0.08200592286667106,,0.16401184573334213,not_flagged
+multiple,True,2,A,screen,R2,A,,True,12,12.0,10.0,False,2.0,5.0,3.0,10.0,10.0,-0.7,0.4099941927579439,2.915014164305949,0.0877586421345053,,0.16401184573334213,not_flagged
+multiple,True,2,A,screen,R2,B,,True,12,12.0,10.0,False,2.0,5.0,3.0,10.0,10.0,-0.7,0.4099941927579439,2.915014164305949,0.0877586421345053,,0.16401184573334213,not_flagged
+multiple,True,2,A,withhold,R1,A,repeated_person_level,False,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,0.5,,,,,,unavailable
+multiple,True,2,A,withhold,R1,B,repeated_person_level,False,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,0.5,,,,,,unavailable
+multiple,True,2,A,withhold,R2,A,repeated_person_level,False,12,12.0,10.0,False,2.0,5.0,3.0,10.0,10.0,-0.7,,,,,,unavailable
+multiple,True,2,A,withhold,R2,B,repeated_person_level,False,12,12.0,10.0,False,2.0,5.0,3.0,10.0,10.0,-0.7,,,,,,unavailable
+multiple,True,2,B,screen,R1,B,,True,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,-0.5,0.28749445424997294,3.0246913580246915,0.08200592286667106,,0.16401184573334213,not_flagged
+multiple,True,2,B,screen,R1,A,,True,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,-0.5,0.28749445424997294,3.0246913580246915,0.08200592286667106,,0.16401184573334213,not_flagged
+multiple,True,2,B,screen,R2,B,,True,12,12.0,10.0,False,2.0,5.0,3.0,10.0,10.0,0.7,0.4099941927579439,2.915014164305949,0.0877586421345053,,0.16401184573334213,not_flagged
+multiple,True,2,B,screen,R2,A,,True,12,12.0,10.0,False,2.0,5.0,3.0,10.0,10.0,0.7,0.4099941927579439,2.915014164305949,0.0877586421345053,,0.16401184573334213,not_flagged
+multiple,True,2,B,withhold,R1,B,repeated_person_level,False,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,-0.5,,,,,,unavailable
+multiple,True,2,B,withhold,R1,A,repeated_person_level,False,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,-0.5,,,,,,unavailable
+multiple,True,2,B,withhold,R2,B,repeated_person_level,False,12,12.0,10.0,False,2.0,5.0,3.0,10.0,10.0,0.7,,,,,,unavailable
+multiple,True,2,B,withhold,R2,A,repeated_person_level,False,12,12.0,10.0,False,2.0,5.0,3.0,10.0,10.0,0.7,,,,,,unavailable
+multiple,True,13,A,screen,R1,A,,True,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,0.5,0.28749445424997294,3.0246913580246915,0.08200592286667106,,0.08200592286667106,not_flagged
+multiple,True,13,A,screen,R1,B,,True,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,0.5,0.28749445424997294,3.0246913580246915,0.08200592286667106,,0.08200592286667106,not_flagged
+multiple,True,13,A,screen,R2,A,below_min_obs,False,12,,,False,,,,,,,,,,,,excluded
+multiple,True,13,A,screen,R2,B,below_min_obs,False,12,,,False,,,,,,,,,,,,excluded
+multiple,True,13,A,withhold,R1,A,repeated_person_level,False,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,0.5,,,,,,unavailable
+multiple,True,13,A,withhold,R1,B,repeated_person_level,False,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,0.5,,,,,,unavailable
+multiple,True,13,A,withhold,R2,A,below_min_obs,False,12,,,False,,,,,,,,,,,,excluded
+multiple,True,13,A,withhold,R2,B,below_min_obs,False,12,,,False,,,,,,,,,,,,excluded
+multiple,True,13,B,screen,R1,B,,True,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,-0.5,0.28749445424997294,3.0246913580246915,0.08200592286667106,,0.08200592286667106,not_flagged
+multiple,True,13,B,screen,R1,A,,True,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,-0.5,0.28749445424997294,3.0246913580246915,0.08200592286667106,,0.08200592286667106,not_flagged
+multiple,True,13,B,screen,R2,B,below_min_obs,False,12,,,False,,,,,,,,,,,,excluded
+multiple,True,13,B,screen,R2,A,below_min_obs,False,12,,,False,,,,,,,,,,,,excluded
+multiple,True,13,B,withhold,R1,B,repeated_person_level,False,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,-0.5,,,,,,unavailable
+multiple,True,13,B,withhold,R1,A,repeated_person_level,False,12,12.0,10.0,True,2.0,5.0,3.0,14.0,14.0,-0.5,,,,,,unavailable
+multiple,True,13,B,withhold,R2,B,below_min_obs,False,12,,,False,,,,,,,,,,,,excluded
+multiple,True,13,B,withhold,R2,A,below_min_obs,False,12,,,False,,,,,,,,,,,,excluded
+twice,False,2,A,screen,R1,A,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,,,,,,unavailable
+twice,False,2,A,screen,R1,B,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,,,,,,unavailable
+twice,False,2,A,screen,R2,A,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,,,,,,unavailable
+twice,False,2,A,screen,R2,B,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,,,,,,unavailable
+twice,False,2,A,withhold,R1,A,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,,,,,,unavailable
+twice,False,2,A,withhold,R1,B,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,,,,,,unavailable
+twice,False,2,A,withhold,R2,A,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,,,,,,unavailable
+twice,False,2,A,withhold,R2,B,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,,,,,,unavailable
+twice,False,2,B,screen,R1,B,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,,,,,,unavailable
+twice,False,2,B,screen,R1,A,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,,,,,,unavailable
+twice,False,2,B,screen,R2,B,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,,,,,,unavailable
+twice,False,2,B,screen,R2,A,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,,,,,,unavailable
+twice,False,2,B,withhold,R1,B,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,,,,,,unavailable
+twice,False,2,B,withhold,R1,A,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,,,,,,unavailable
+twice,False,2,B,withhold,R2,B,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,,,,,,unavailable
+twice,False,2,B,withhold,R2,A,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,,,,,,unavailable
+twice,True,2,A,screen,R1,A,,True,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,0.27446918466985204,6.504424778761062,0.010760636977964934,,0.021521273955929867,flagged
+twice,True,2,A,screen,R1,B,,True,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,0.27446918466985204,6.504424778761062,0.010760636977964934,,0.021521273955929867,flagged
+twice,True,2,A,screen,R2,A,,True,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,0.27446918466985204,6.504424778761062,0.010760636977964934,,0.021521273955929867,flagged
+twice,True,2,A,screen,R2,B,,True,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,0.27446918466985204,6.504424778761062,0.010760636977964934,,0.021521273955929867,flagged
+twice,True,2,A,withhold,R1,A,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,,,,,,unavailable
+twice,True,2,A,withhold,R1,B,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,,,,,,unavailable
+twice,True,2,A,withhold,R2,A,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,,,,,,unavailable
+twice,True,2,A,withhold,R2,B,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,,,,,,unavailable
+twice,True,2,B,screen,R1,B,,True,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,0.27446918466985204,6.504424778761062,0.010760636977964934,,0.021521273955929867,flagged
+twice,True,2,B,screen,R1,A,,True,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,0.27446918466985204,6.504424778761062,0.010760636977964934,,0.021521273955929867,flagged
+twice,True,2,B,screen,R2,B,,True,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,0.27446918466985204,6.504424778761062,0.010760636977964934,,0.021521273955929867,flagged
+twice,True,2,B,screen,R2,A,,True,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,0.27446918466985204,6.504424778761062,0.010760636977964934,,0.021521273955929867,flagged
+twice,True,2,B,withhold,R1,B,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,,,,,,unavailable
+twice,True,2,B,withhold,R1,A,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,-0.7,,,,,,unavailable
+twice,True,2,B,withhold,R2,B,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,,,,,,unavailable
+twice,True,2,B,withhold,R2,A,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,20.0,20.0,0.7,,,,,,unavailable
+fourfold,False,2,A,screen,R1,A,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,,,,,,unavailable
+fourfold,False,2,A,screen,R1,B,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,,,,,,unavailable
+fourfold,False,2,A,screen,R2,A,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,,,,,,unavailable
+fourfold,False,2,A,screen,R2,B,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,,,,,,unavailable
+fourfold,False,2,A,withhold,R1,A,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,,,,,,unavailable
+fourfold,False,2,A,withhold,R1,B,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,,,,,,unavailable
+fourfold,False,2,A,withhold,R2,A,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,,,,,,unavailable
+fourfold,False,2,A,withhold,R2,B,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,,,,,,unavailable
+fourfold,False,2,B,screen,R1,B,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,,,,,,unavailable
+fourfold,False,2,B,screen,R1,A,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,,,,,,unavailable
+fourfold,False,2,B,screen,R2,B,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,,,,,,unavailable
+fourfold,False,2,B,screen,R2,A,repeated_rating_cells_require_review,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,,,,,,unavailable
+fourfold,False,2,B,withhold,R1,B,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,,,,,,unavailable
+fourfold,False,2,B,withhold,R1,A,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,,,,,,unavailable
+fourfold,False,2,B,withhold,R2,B,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,,,,,,unavailable
+fourfold,False,2,B,withhold,R2,A,repeated_rating_cells_require_review; repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,,,,,,unavailable
+fourfold,True,2,A,screen,R1,A,,True,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,0.19214975715584523,13.271389645776567,0.00026948737018649886,,0.0005389747403729977,flagged
+fourfold,True,2,A,screen,R1,B,,True,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,0.19214975715584523,13.271389645776567,0.00026948737018649886,,0.0005389747403729977,flagged
+fourfold,True,2,A,screen,R2,A,,True,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,0.19214975715584523,13.271389645776567,0.00026948737018649886,,0.0005389747403729977,flagged
+fourfold,True,2,A,screen,R2,B,,True,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,0.19214975715584523,13.271389645776567,0.00026948737018649886,,0.0005389747403729977,flagged
+fourfold,True,2,A,withhold,R1,A,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,,,,,,unavailable
+fourfold,True,2,A,withhold,R1,B,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,,,,,,unavailable
+fourfold,True,2,A,withhold,R2,A,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,,,,,,unavailable
+fourfold,True,2,A,withhold,R2,B,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,,,,,,unavailable
+fourfold,True,2,B,screen,R1,B,,True,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,0.19214975715584523,13.271389645776567,0.00026948737018649886,,0.0005389747403729977,flagged
+fourfold,True,2,B,screen,R1,A,,True,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,0.19214975715584523,13.271389645776567,0.00026948737018649886,,0.0005389747403729977,flagged
+fourfold,True,2,B,screen,R2,B,,True,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,0.19214975715584523,13.271389645776567,0.00026948737018649886,,0.0005389747403729977,flagged
+fourfold,True,2,B,screen,R2,A,,True,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,0.19214975715584523,13.271389645776567,0.00026948737018649886,,0.0005389747403729977,flagged
+fourfold,True,2,B,withhold,R1,B,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,,,,,,unavailable
+fourfold,True,2,B,withhold,R1,A,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,-0.7,,,,,,unavailable
+fourfold,True,2,B,withhold,R2,B,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,,,,,,unavailable
+fourfold,True,2,B,withhold,R2,A,repeated_person_level,False,12,12.0,10.0,True,1.0,4.0,2.0,40.0,40.0,0.7,,,,,,unavailable

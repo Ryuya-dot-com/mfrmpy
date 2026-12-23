@@ -123,17 +123,17 @@ def test_category_design_uses_all_fitted_interactions(recovery_data, model, posi
     kwargs = fit_kw(model=model, positive_facets=positive)
     if model == "PCM":
         kwargs["step_facet"] = "Task"
-    analysis = mfrmpy.analyze(recovery_data, design="Rater + Task + Rater:Group + Rater:Task", **kwargs)
+    analysis = mfrmpy.fit(recovery_data, outputs="standard", design="Rater + Task + Rater:Group + Rater:Task", **kwargs)
     path = tmp_path / "category-interactions.mfrm"
-    mfrmpy.save_project(path, analysis)
+    analysis.save(path)
     restored = mfrmpy.load_project(path)
     result = restored["result"]
     cfg, params = result["config"], result["params"]
-    cells = mfrmpy.tables(restored, "interactions")[0][1].set_index(["FacetA", "LevelA", "FacetB", "LevelB"])
+    cells = restored.tables("interactions")[0][1].set_index(["FacetA", "LevelA", "FacetB", "LevelB"])
     for group in ("G0", "G1"):
         levels = dict(Rater="R0", Task="T1", Group=group)
         theta = 0.27
-        design = mfrmpy.category_design(restored, levels=levels, theta=theta)
+        design = restored.category_design(levels=levels, theta=theta)
         assert not design["withheld_reason"]
         assert design["interaction_constraint"] == "zero_row_and_column_sums"
         terms = design["terms"]
@@ -158,8 +158,8 @@ def test_no_interaction_fit_has_no_interaction_params(recovery_data):
 
 
 def test_fair_average_tables_use_zero_interaction_reference(recovery_data):
-    analysis = mfrmpy.analyze(
-        recovery_data,
+    analysis = mfrmpy.fit(
+        recovery_data, outputs="standard",
         facet_cols=["Rater", "Task", "Group"],
         facet_interactions=[("Rater", "Group")],
         dummy_facets=["Group"],
@@ -351,11 +351,11 @@ def test_nested_interaction_incidence_is_rank_deficient():
     assert preflight["status"] == "rank_deficient"
     assert preflight["nullity"] == identifiability["summary"]["EtaStructuralNullity"].iloc[0]
     assert preflight["nullity"] > additive["nullity"]
-    _, cells, note = mfrmpy.tables(analysis, "interactions")[0]
+    _, cells, note = analysis.tables("interactions")[0]
     assert cells["Estimate"].isna().all()
     assert "eta_rank_deficient" in note
     profile = {f: data[f].iloc[0] for f in ("Rater", "Task")}
-    prediction = mfrmpy.category_design(analysis, levels=profile)
+    prediction = analysis.category_design(levels=profile)
     assert prediction["withheld_reason"]
     assert prediction["categories"].Probability.isna().all()
     assert prediction["terms"].Kind.eq("interaction").sum() == 1
@@ -460,7 +460,7 @@ def test_dummy_facet_cannot_also_be_anchored(recovery_data):
 
 def test_interactions_survive_save_load(recovery_fit, tmp_path, monkeypatch):
     path = tmp_path / "interactions.mfrm"
-    mfrmpy.save_project(path, recovery_fit)
+    recovery_fit.save(path)
     loaded = mfrmpy.load_project(path)
     original = recovery_fit["result"]["params"]["interactions"]["Rater:Group"]
     restored = loaded["result"]["params"]["interactions"]["Rater:Group"]
@@ -471,16 +471,16 @@ def test_interactions_survive_save_load(recovery_fit, tmp_path, monkeypatch):
     assert loaded["fit_settings"]["dummy_facets"] == ["Group"]
     assert loaded["result"]["interactions"].shape[0] == 6
     monkeypatch.setattr(engine, "mfrm_estimate", lambda **_: pytest.fail("report refitted"))
-    (title, cells, note), (support_title, support, _) = mfrmpy.tables(loaded, "interactions")
+    (title, cells, note), (support_title, support, _) = loaded.tables("interactions")
     np.testing.assert_array_equal(cells["Estimate"].to_numpy(), -original.ravel())
     assert cells["SE"].isna().all()
     assert "raises the expected coded score" in note
     assert "FacetA's local measure scale" in note
     pd.testing.assert_frame_equal(support, loaded["result"]["interaction_support"])
-    assert mfrmpy.tables(loaded, "joint") == []
-    assert title in mfrmpy.report_text(loaded, kind="interactions")
-    assert "interactions" in mfrmpy.summary(loaded).set_index("Field").at["AvailableTables", "Value"]
-    _, estimates_csv, support_csv = mfrmpy.export_csv(loaded, tmp_path / "csv", kind="interactions")
+    assert loaded.tables("joint") == []
+    assert title in loaded.report(kind="interactions")
+    assert "interactions" in loaded.summary().set_index("Field").at["AvailableTables", "Value"]
+    _, estimates_csv, support_csv = loaded.export(tmp_path / "csv", format="csv", kind="interactions")
     exported = pd.read_csv(estimates_csv)
     np.testing.assert_allclose(exported["Estimate"], cells["Estimate"])
     assert exported["Note"].eq(note).all()
@@ -490,7 +490,7 @@ def test_interactions_survive_save_load(recovery_fit, tmp_path, monkeypatch):
 @pytest.mark.figures
 def test_interactions_html_uses_score_increasing_eta(recovery_fit):
     pytest.importorskip("matplotlib")
-    html = mfrmpy.report_html(recovery_fit)
+    html = recovery_fit.report("html")
     assert "In-model Interaction Estimates" in html
     assert "In-model Interaction Support" in html
     assert "raises the expected coded score" in html
@@ -499,6 +499,6 @@ def test_interactions_html_uses_score_increasing_eta(recovery_fit):
 def test_public_interaction_eta_is_independent_of_facet_orientation(recovery_data, recovery_fit):
     oriented = mfrmpy.fit(recovery_data, design="Rater + Task + Rater:Group",
                           positive_facets=["Rater"], **fit_kw())
-    default_cells = mfrmpy.tables(recovery_fit, "interactions")[0][1]
-    oriented_cells = mfrmpy.tables(oriented, "interactions")[0][1]
+    default_cells = recovery_fit.tables("interactions")[0][1]
+    oriented_cells = oriented.tables("interactions")[0][1]
     np.testing.assert_allclose(oriented_cells["Estimate"], default_cells["Estimate"], atol=1e-7)

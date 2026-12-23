@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 
 from mfrmpy._core import engine
+from mfrmpy._core._selection import WEIGHT_NOTE_JA, ignored_weight, rating_frame
 from mfrmpy._core.io_tables import TABLE_FILE_HARD_LIMIT_BYTES
 
 WEB_APP_URL = "https://mfrmpythonapplication-xodghmcghngx8cz5zmhfeg.streamlit.app"
@@ -177,6 +178,7 @@ def input_review(data, settings):
     minimum, maximum = settings["rating_min"], settings["rating_max"]
     if minimum >= maximum:
         raise ValueError("採点基準の最低点より大きい最高点を入力してください。")
+    data = rating_frame(data, score, [person, *facets])
     scores = pd.to_numeric(data[score], errors="coerce")
     present = scores.notna()
     if (present & ~np.isfinite(scores)).any():
@@ -190,10 +192,12 @@ def input_review(data, settings):
     kept_scores = pd.to_numeric(retained[score], errors="coerce")
     if kept_scores.nunique() < 2:
         raise ValueError("計算対象となる得点が2種類以上必要です。列の対応や空欄を確認してください。")
-    if ((kept_scores < minimum) | (kept_scores > maximum)).any():
+    if not kept_scores.round().between(minimum, maximum).all():
         raise ValueError(f"得点に指定範囲（{minimum}〜{maximum}）の外の値があります。得点列と採点基準を確認してください。")
     duplicates = int(retained.duplicated([person, *facets], keep=False).sum())
     messages = []
+    if ignored_weight(data, person, facets, score):
+        messages.append(WEIGHT_NOTE_JA)
     if excluded:
         messages.append(f"空欄や数値でない得点などにより、{len(data):,}行のうち{excluded:,}行が対象外になります。")
     if duplicates:

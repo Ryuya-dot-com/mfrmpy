@@ -50,7 +50,7 @@ def ratings_at(replicate, designs=TARGETS, *, school_sd=(1., 1.)):
 def review(rows, audit):
     if not audit["observation_estimable"]:
         return dict(reason=f"Assignment audit: {audit['status']}")
-    baseline = mfrmpy.analyze(rows, **FIT)["result"]
+    baseline = mfrmpy.fit(rows, outputs="standard", **FIT)["result"]
     support = output_qualification.audit_boundary_and_support(baseline)
     if (support["unsupported_internal"] or support["unobserved_global_boundary"]
             or support["unbounded_facet_levels"] or support["hypergraph_components"] > 1):
@@ -102,7 +102,7 @@ def controls():
     design = {**TARGETS, "single": (0, 0, 0)}
     rows = {name: data for name, effect, data in ratings_at(1, design) if effect == "ability_only"}
     base = rows["balanced24"]
-    public = mfrmpy.analyze(base, **FIT, joint_settings=JOINT)["joint_analysis"]
+    public = mfrmpy.fit(base, outputs="standard", **FIT, joint_settings=JOINT)["joint_analysis"]
     assert public["status"] == "unavailable" and "population-assumption-only" in public["reason"]
     one_school = pd.concat([base[base.School.eq("A")], rows["single"].loc[lambda d: d.School.eq("B")]], ignore_index=True)
     separate = base.assign(Rater=base.Rater.where(base.School.eq("A"), "B-"+base.Rater))

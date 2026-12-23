@@ -31,7 +31,7 @@ def data_and_settings(nested=False, incomplete=True, multivariate=True):
 
 
 def run(data, cfg):
-    return mfrmpy.analyze(data, workflow='gd', gd_settings=cfg)
+    return mfrmpy.fit(data, workflow='gd', gd_settings=cfg)
 
 
 @pytest.mark.parametrize('nested', [False, True])
@@ -117,12 +117,14 @@ def test_preflight_uses_selected_score_column(method):
             assert preview["score_columns"] == ["Grade"]
         else:
             assert preview["zero_variance_levels"] == {}
-        explicit = mfrmpy.check_design(frame, **roles, score="unused",
-                                       gd_settings={"method": method, "score_col": "Grade"})
+        with pytest.warns(UserWarning, match="score_col.*ignores score="):
+            explicit = mfrmpy.check_design(frame, **roles, score="unused",
+                                           gd_settings={"method": method, "score_col": "Grade"})
         assert explicit["summary"] == preview["summary"]
-    multi = mfrmpy.check_design(data, **roles, score="unused",
-                                gd_settings={"method": method, "score_cols": ["Grade", "Score"],
-                                             "composite_weights": {"Grade": 0.5, "Score": 0.5}})
+    with pytest.warns(UserWarning, match="score_cols.*ignores score="):
+        multi = mfrmpy.check_design(data, **roles, score="unused",
+                                    gd_settings={"method": method, "score_cols": ["Grade", "Score"],
+                                                 "composite_weights": {"Grade": 0.5, "Score": 0.5}})
     assert multi["score_columns"] == ["Grade", "Score"]
 
 
@@ -169,7 +171,7 @@ def test_minque_unidentified_and_local_nested_labels(nested):
     assert not r['available'] and r['reason_code'] == 'unidentified_components'
     assert r['estimation']['rank'] < r['estimation']['n_components']
     assert not mfrmpy.check_design(data, workflow='gd', gd_settings=cfg)['ok']
-    assert mfrmpy.tables(a, 'gd_kernel_gram')
+    assert a.tables('gd_kernel_gram')
     data, cfg = data_and_settings(True, incomplete=False)
     r = run(data, cfg)['gd_analysis']['result']
     assert r['design']['nested_child_units'] == 10  # local child labels count separately per parent
@@ -190,18 +192,18 @@ def test_minque_retained_outputs_and_components_only(tmp_path, monkeypatch, mult
     monkeypatch.setattr(unbalanced_gd, 'kernel_audit', lambda *a, **k: pytest.fail('must not re-audit'))
     for i, a in enumerate(analyses):
         path = tmp_path/f'{i}.mfrm'
-        mfrmpy.save_project(path, a)
+        a.save(path)
         restored = mfrmpy.load_project(path)
         assert restored['content_fingerprint'] == a['content_fingerprint']
-        summary = mfrmpy.summary(restored).set_index('Field').Value
+        summary = restored.summary().set_index('Field').Value
         assert summary['ObservedG'] == '' and summary['Method'] == 'minque0'
         assert summary['SupportsFormalInference'] == 'False'
         assert summary['OmittedRows'] == '1'
-        tables = mfrmpy.tables(restored, 'gd')
+        tables = restored.tables('gd')
         assert any('excluded_rows' in t[0] for t in tables)
-        obs = mfrmpy.tables(restored, 'gd_observed')[0][1]
+        obs = restored.tables('gd_observed')[0][1]
         assert obs.GStatus.eq('no_balanced_observed_design').all()
-        paths = mfrmpy.export_csv(restored, tmp_path/str(i))
+        paths = restored.export(tmp_path/str(i), format="csv")
         assert any('RowPosition' in p.read_text() for p in paths[1:])
         if i:
             assert a['gd_analysis']['result']['available']
@@ -232,15 +234,15 @@ def test_minque_boundaries_and_archive_validation(tmp_path):
         altered['gd_analysis']['result']['design'][field] = value
         altered['content_fingerprint'] = project.content_fingerprint(altered)
         with pytest.raises(project.ProjectError):
-            mfrmpy.save_project(tmp_path/'bad.mfrm', altered)
+            altered.save(tmp_path/'bad.mfrm')
     altered = deepcopy(a)
     altered['gd_analysis']['result']['estimation']['rank'] -= 1
     altered['content_fingerprint'] = project.content_fingerprint(altered)
     with pytest.raises(project.ProjectError):
-        mfrmpy.save_project(tmp_path/'bad-rank.mfrm', altered)
+        altered.save(tmp_path/'bad-rank.mfrm')
     failed = run(data.iloc[:0], cfg)
     assert failed['gd_analysis']['result']['reason_code'] == 'missing_data'
-    mfrmpy.save_project(tmp_path/'empty.mfrm', failed)
+    failed.save(tmp_path/'empty.mfrm')
     assert not mfrmpy.load_project(tmp_path/'empty.mfrm')['gd_analysis']['result']['available']
     for update in [dict(nesting={'Rater':['Task']}), dict(method='reml'), dict(method='anova', missing='omit')]:
         with pytest.raises(ValueError):
@@ -248,7 +250,7 @@ def test_minque_boundaries_and_archive_validation(tmp_path):
     # Component labels must not collide with column names when exporting the Gram matrix.
     renamed = data.rename(columns={'Person':'Source'})
     unusual = run(renamed, dict(cfg, object_facet='Source'))
-    assert len(mfrmpy.tables(unusual, 'gd_kernel_gram')[0][1]) == 49
+    assert len(unusual.tables('gd_kernel_gram')[0][1]) == 49
 
 
 @pytest.mark.figures
@@ -262,12 +264,12 @@ def test_minque_figures_and_html(tmp_path, monkeypatch, multi):
     monkeypatch.setattr(unbalanced_gd, 'kernel_audit', lambda *a, **k: pytest.fail('must not re-audit'))
     for i, a in enumerate(cases):
         path = tmp_path/f'{i}.mfrm'
-        mfrmpy.save_project(path, a)
+        a.save(path)
         restored = mfrmpy.load_project(path)
-        html = mfrmpy.report_html(restored)
+        html = restored.report("html")
         assert 'MINQUE(0)' in html and 'no_balanced_observed_design' in html
         for level in ([None, 'A'] if multi else [None]):
-            fig = mfrmpy.plot(restored, 'gd', level=level)
+            fig = restored.plot('gd', level=level)
             if i == 1:
                 assert any('selected_plan' in text.get_text() for text in fig.axes[0].texts)
             elif i == 2:

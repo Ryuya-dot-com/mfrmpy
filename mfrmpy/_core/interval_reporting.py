@@ -1,0 +1,276 @@
+"""Apply current holds and describe retained intervals across output formats."""
+from decimal import Decimal
+
+import pandas as pd
+
+from . import contrast_intervals, interval_precision, output_qualification, structural_intervals as intervals
+
+
+def interval_text(lower, upper):
+    """Round for reading without losing sign or collapsing distinct limits."""
+    lo, hi = f"{lower:.3f}", f"{upper:.3f}"
+    if (float(lo) == float(hi) or (lower != 0 and float(lo) == 0)
+            or (upper != 0 and float(hi) == 0)):
+        lo, hi = repr(float(lower)), repr(float(upper))
+    return f"[{lo}, {hi}]"
+
+
+def _interval_labels(table):
+    return [interval_text(row.Lower, row.Upper) if row.CIEligible else ""
+            for row in table.itertuples()]
+
+
+def category_hold(reason):
+    return reason in (output_qualification.UNOBSERVED_OWNER_ENDPOINT_HOLD_REASON,
+                      output_qualification.UNOBSERVED_BOUNDARY_CATEGORY_HOLD_REASON,
+                      output_qualification.CATEGORY_UNSUPPORTED_HOLD_REASON) or (
+        isinstance(reason, str) and "category_and_endpoint_support" in reason)
+
+
+def category_gap(result):
+    """Identify an absent score using exactly the rows used by the boundary audit."""
+    missing = {}
+    output_qualification.audit_boundary_and_support(result, missing_scores=missing)
+    if not missing:
+        return ""
+    key, (scores, count) = next(iter(missing.items()))
+    return missing_score_message(scores, key, len(missing) - 1, count=count)
+
+
+def missing_score_message(scores, key=None, n=0, *, count=None):
+    if count is None:
+        count = len(scores)
+    where = " for " + " ".join(key) if key else ""
+    numbers = ", ".join(map(str, scores[:3]))
+    if count > 3:
+        numbers += f" and {count-3} more"
+    if count == 1:
+        message = f"Score {numbers} was never observed{where}."
+    else:
+        message = f"Scores {numbers} were never observed{where}."
+    if n:
+        message += f" {n} other {'level has' if n == 1 else 'levels have'} missing categories."
+    return message
+
+
+def interval_table(analysis, entry, *, extended=False, display=False, common_gap=""):
+    if entry["status"] == "derived":
+        table, note = contrast_intervals.table(analysis, entry["settings"])
+        table["Interval"] = _interval_labels(table)
+    else:
+        try:
+            if entry["status"] != "computed":
+                raise ValueError(entry["reason"])
+            if "contrasts" in entry["settings"]:
+                raw_iv = intervals.read_structural_intervals(analysis["result"], entry["record"])
+                table, note = contrast_intervals.table(analysis, entry["settings"], structural=raw_iv)
+            else:
+                table, note = intervals.publication_table(analysis["result"], entry["record"])
+                # Format the caption here. Editing the numerical module would invalidate
+                # the source fingerprint of every saved fixed-SD interval.
+                _, separator, detail = note.partition("%: ")
+                if separator:
+                    note = interval_percent(entry["settings"]["level"]) + separator + detail
+                raw_iv = pd.DataFrame(entry["record"]["table"])
+                for col in ("Estimate", "SE", "Lower", "Upper"):
+                    table[col] = raw_iv[col].astype(float)
+                table["IntervalLevel"] = raw_iv["CI_Level"]
+                table["CIEligible"] = raw_iv["CIEligible"]
+                table["CoverageQualified"] = raw_iv["CoverageQualified"]
+                table["Reason"] = raw_iv["Reason"].astype(str)
+            table["Interval"] = _interval_labels(table)
+            if extended:
+                table["SupportsFormalInference"] = False
+        except ValueError as exc:
+            if "contrasts" in entry["settings"]:
+                table, note = contrast_intervals.table(analysis, entry["settings"], hold_reason=str(exc))
+                table["Interval"] = _interval_labels(table)
+            else:
+                # No numerical record exists. Recover only the requested labels,
+                # in subtraction order, or each fitted level for a facet request.
+                settings = entry["settings"]
+                facet, pair = settings["facet"], settings.get("difference")
+                targets = [" − ".join(pair)] if pair else analysis["result"]["config"]["facet_levels"][facet]
+                table = pd.DataFrame(dict(Target=targets, Facet=facet, IntervalLevel=settings["level"],
+                                          Use="Withheld", Reason=str(exc), CIEligible=False, CoverageQualified=False))
+                if extended:
+                    table["SupportsFormalInference"] = False
+                pct = interval_percent(settings["level"])
+                note = f"Requested level {pct}%. The fixed-SD MML interval check was unavailable."
+            if explanation := _anchor_interval_hold(analysis, str(exc)):
+                note = explanation + " " + note
+    note += contrast_intervals.assignment_support(analysis["result"], entry["settings"], table)
+    if entry["settings"].get("difference"):
+        facet = entry["settings"]["facet"]
+        positive = analysis["result"]["config"]["facet_signs"][facet] > 0
+        direction = "higher" if positive else "lower"
+        note += (f" A positive coefficient difference favors {direction} scores for the first level"
+                 " when other model terms are held constant.")
+    gap = ""
+    if any(category_hold(r) for r in table.Reason.unique()):
+        gap = common_gap or category_gap(analysis["result"])
+        if gap:
+            note += " " + gap
+    if display:
+        # Shorten only the private view. Public tables retain the reason codes.
+        held = table.Use.eq("Withheld")
+        if held.any():
+            table.loc[held, "Reason"] = table.loc[held, "Reason"].map(
+                lambda r: gap if gap and category_hold(r) else brief_hold(analysis, r))
+    for item in interval_precision.notices(analysis["result"], entry, table):
+        note += f" {item['target']}. " + interval_precision.warning(item, detail=True)
+    return table, note
+
+
+def brief_number(x):
+    return f"{x:.3f}" if x == 0 or abs(x) >= .01 else f"{x:.3g}"
+
+
+def brief_interval(row):
+    lo, hi = brief_number(row.Lower), brief_number(row.Upper)
+    return row.Interval if lo == hi else f"[{lo}, {hi}]"
+
+
+def interval_percent(level):
+    # Preserve the requested decimal level without rounding it up to 100%.
+    return format(Decimal(str(level)), "%").removesuffix("%")
+
+
+def _anchor_interval_hold(analysis, reason):
+    if reason == "Reference excludes regression, dummy facets and penalties":
+        model = analysis["result"]["config"].get("population_model", {})
+        settings = analysis["fit_settings"]
+        if (model.get("enabled") and model.get("intercept") and not model.get("terms")
+                and (settings.get("anchors") or settings.get("group_anchors"))):
+            return "This fit uses anchors and estimates the population mean. The interval check excludes both."
+    return ""
+
+
+def brief_hold(analysis, reason, *, fallback='See tables("intervals") for the reason.'):
+    if explanation := _anchor_interval_hold(analysis, reason):
+        return explanation
+    if reason == output_qualification.MML_DISCONNECTED_HOLD_REASON:
+        return "No observed ratings link the groups."
+    if reason and ("covariance_change" in reason or "quadrature_score_shift" in reason):
+        return "The estimate or its uncertainty changed with numerical precision."
+    if reason and ("optimizer" in reason or "scaled_gradient" in reason or "stationarity" in reason):
+        return "The fit did not pass the convergence check."
+    if reason and ("_" not in reason and len(reason) < 100):
+        return reason
+    return fallback
+
+
+def interval_overview(analysis, frames=None):
+    """Summarize the requested targets using the same current checks as tables()."""
+    entries = contrast_intervals.entries(analysis)
+    if not entries:
+        return []
+    if frames is None:
+        frames = (interval_table(analysis, entry)[0] for entry in entries)
+    labels = {"Withheld": "withheld", "Approximate": "exploratory", "Fixed": "fixed"}
+    counts = dict.fromkeys(labels, 0)
+    reasons, cautions, details = set(), set(), []
+    for entry, table in zip(entries, frames, strict=True):
+        settings = entry["settings"]
+        facet = settings["facet"]
+        requested = contrast_intervals.requested_rows(settings, table)
+        if len(entries) == 1 and len(requested) == 1:
+            row = requested.iloc[0]
+            target = row.Target
+            if target:
+                details.append(("IntervalTarget", f"{facet} · {target}"))
+            if row.Use == "Withheld":
+                point = "retained" if pd.notna(row.get("Estimate")) else "withheld"
+                details.append(("IntervalPointEstimate", point))
+        for row in requested.itertuples():
+            counts[row.Use] += 1
+            if row.Use == "Withheld":
+                reasons.add(row.Reason)
+            support = getattr(row, "AssignmentSupport", "")
+            if support in contrast_intervals.ASSIGNMENT_WARNINGS:
+                cautions.add(contrast_intervals.ASSIGNMENT_WARNINGS[support])
+        for item in interval_precision.notices(analysis["result"], entry, requested):
+            cautions.add(interval_precision.warning(item))
+    description = ", ".join(f"{count} {labels[key]}" for key, count in counts.items() if count)
+    rows = [("RequestedIntervals", description), *details]
+    if reasons:
+        reason = (brief_hold(analysis, next(iter(reasons))) if len(reasons) == 1
+                  else 'Multiple reasons. See tables("intervals").')
+        rows.append(("IntervalHoldReason", reason))
+    if cautions:
+        warning = " ".join(sorted(cautions))
+        if sum(counts.values()) > 1:
+            warning = warning.replace("This comparison", "At least one comparison")
+        rows.append(("IntervalCaution", warning))
+    return rows
+
+
+def contrast_label(analysis, settings, name):
+    """Disambiguate repeated names without changing table or precision-notice keys."""
+    terms = settings.get("contrasts", {}).get(name)
+    if not terms:
+        return name
+    for entry in contrast_intervals.entries(analysis):
+        other = entry["settings"]
+        if other["facet"] != settings["facet"]:
+            continue
+        weights = other.get("contrasts", {}).get(name)
+        if weights and weights != terms:
+            if len(terms) == 2 and set(terms.values()) == {-1., 1.} and all(" − " not in k for k in terms):
+                detail = " − ".join(sorted(terms, key=terms.get, reverse=True))
+            else:
+                detail = ", ".join(f"{k}={v}" for k, v in terms.items())
+            return f"{name} ({detail})"
+    return name
+
+
+def contrast_summary(analysis, *, common_gap=""):
+    """Show explicitly requested comparisons without listing every fitted level."""
+    lines = []
+    count = held = sensitive = 0
+    assignment_warnings = set()
+    for entry in contrast_intervals.entries(analysis):
+        settings = entry["settings"]
+        if not (settings.get("difference") or settings.get("contrasts")):
+            continue
+        table, _ = interval_table(analysis, entry, display=True, common_gap=common_gap)
+        scale = "severity" if "contrasts" in settings else "coefficient"
+        prefix = f'{settings["facet"]} {scale}'
+        requested = contrast_intervals.requested_rows(settings, table)
+        notices = {item["target"]: item for item in interval_precision.notices(
+            analysis["result"], entry, requested)}
+        for row in requested.itertuples():
+            status = getattr(row, "AssignmentSupport", "")
+            if status in contrast_intervals.ASSIGNMENT_WARNINGS:
+                assignment_warnings.add(status)
+            count += 1
+            if count > 3:
+                held += int(row.Use == "Withheld")
+                sensitive += int(row.Target in notices)
+                continue
+            label = f"{prefix} · {contrast_label(analysis, settings, row.Target)}"
+            if row.CIEligible:
+                bounds = brief_interval(row)
+                pct = interval_percent(row.IntervalLevel)
+                lines.append(f"{label} = {brief_number(row.Estimate)} logits · {pct}% interval {bounds}")
+                if row.Target in notices:
+                    lines.append(interval_precision.warning(notices[row.Target]))
+            elif row.Use == "Fixed":
+                lines.append(f"{label} = {brief_number(row.Estimate)} logits · Fixed by constraints")
+            else:
+                detail = "" if common_gap and row.Reason == common_gap else " " + row.Reason
+                if "Estimate" in table and pd.isna(row.Estimate):
+                    detail = " The point estimate is also withheld." + detail
+                pct = interval_percent(row.IntervalLevel)
+                lines.append(f"{label} · Interval withheld.{detail} Requested level {pct}%.")
+    if count > 3:
+        details = [f'Showing 3 of {count} comparisons', 'See tables("intervals")']
+        if held:
+            details.append(f"{held} more withheld")
+        if sensitive:
+            details.append(f"Check {sensitive} more for numerical sensitivity near zero")
+        lines.append(" · ".join(details))
+    for status, warning in contrast_intervals.ASSIGNMENT_WARNINGS.items():
+        if status in assignment_warnings:
+            lines.append(warning if count == 1 else warning.replace("This comparison", "At least one comparison"))
+    return lines

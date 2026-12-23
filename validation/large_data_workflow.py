@@ -49,22 +49,24 @@ def scenario(persons, recheck=False):
         data, person="Person", facets=["Rater"], score="Score", rater="Rater", difference=["A", "B"]))
     with tempfile.TemporaryDirectory() as directory:
         path = Path(directory) / "fit.mfrm"
-        measure("save_fit", lambda: mfrmpy.save_project(path, fitted))
+        measure("save_fit", lambda save=fitted.save: save(path))
         restored = measure("load_fit", lambda: mfrmpy.load_project(path))
         fit_bytes = path.stat().st_size
         np.testing.assert_array_equal(restored["result"]["params"]["theta"], fitted["result"]["params"]["theta"])
         del fitted
-        result = measure("measures", lambda: mfrmpy.diagnose(restored, outputs="measures"))
-        measure("one_table", lambda: mfrmpy.tables(result, "measures"))
+        result = measure("measures", lambda: restored.diagnose(outputs="measures"))
+        measure("one_table", lambda: result.tables("measures"))
         if not recheck:
-            result = measure("agreement", lambda: mfrmpy.diagnose(result, outputs="agreement"))
-            result = measure("scorefile", lambda: mfrmpy.diagnose(result, outputs="scorefile"))
+            result = measure("agreement", lambda: result.diagnose(outputs="agreement"))
+            result = measure("scorefile", lambda: result.diagnose(outputs="scorefile"))
     audit = result["result"]["identifiability"]["summary"].iloc[0]
     return dict(persons=persons, ratings=len(data), fit_archive_bytes=fit_bytes,
                 optimizer_success=bool(result["result"]["opt"].success),
                 audit_status=audit.Status, contrast_status=contrast["status"],
                 dense_design_cells=int(audit.EtaDesignRows * audit.EtaDesignColumns),
-                reduced_cells=int(audit.ReducedRows * audit.ReducedColumns), phases=phases)
+                reduced_cells=(int(audit.ReducedRows * audit.ReducedColumns)
+                               if audit.get("AuditMethod") == "person_elimination_svd" else None),
+                phases=phases)
 
 
 if __name__ == "__main__":
@@ -88,7 +90,7 @@ if __name__ == "__main__":
         paths = [Path("mfrmpy/_core") / name for name in (
             "basic_analysis.py", "engine.py", "design_rank.py", "rater_contrast.py",
             "output_qualification.py", "project.py", "desktop_analysis.py")]
-        paths += [Path("mfrmpy/__init__.py"), Path("validation/large_data_workflow.py")]
+        paths += [Path("mfrmpy/__init__.py"), Path("mfrmpy/_analysis.py"), Path("validation/large_data_workflow.py")]
         evidence = dict(python=sys.version, platform=platform.platform(), numpy=np.__version__, pandas=pd.__version__,
                         measurement="Tracemalloc peak per phase; process RSS peak cumulative within each fresh scenario.",
                         source_sha256={p.as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}, runs=runs)

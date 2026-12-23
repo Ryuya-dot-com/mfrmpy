@@ -59,9 +59,9 @@ def main():
                    selected_plan={f: 5 if f=='Rater' else 4 for f in facets})
         if name.startswith('nested'):
             cfg['nesting'] = {'Rater': 'Task'}
-        analysis = mfrmpy.analyze(data, workflow='gd', gd_settings=cfg)
+        analysis = mfrmpy.fit(data, workflow='gd', gd_settings=cfg)
         assert analysis['gd_analysis']['result']['available']
-        mfrmpy.save_project(output/f'unbalanced_gd_{name}.mfrm', analysis)
+        analysis.save(output/f'unbalanced_gd_{name}.mfrm')
         computed[name] = analysis['gd_analysis']['result']
     subprocess.run(['Rscript', 'validation/unbalanced_gd.R', args.r_library, str(output)], check=True)
     differences = []
@@ -123,7 +123,7 @@ def large_design_check():
     data['Score'] = rng.normal(size=3000)[data.Person] + .2*data.Rater + .1*data.Task + rng.normal(size=len(data))
     tracemalloc.start()
     start = time.perf_counter()
-    a = mfrmpy.analyze(data, workflow='gd', gd_settings=dict(object_facet='Person', random_facets=['Rater', 'Task'],
+    a = mfrmpy.fit(data, workflow='gd', gd_settings=dict(object_facet='Person', random_facets=['Rater', 'Task'],
         score_col='Score', method='minque0', selected_plan={'Rater': 4, 'Task': 2}, n_max_per_facet=2))
     elapsed = time.perf_counter()-start
     _, peak = tracemalloc.get_traced_memory()

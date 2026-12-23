@@ -4,7 +4,7 @@
 
 Use this page to choose an analysis and understand what its results can support.
 The current Python package supports RSM/PCM, bias diagnostics, selected
-intervals, joint interactions and G/D studies. Linked Web/desktop applications
+intervals, joint interactions, calibrated rater drift and G/D studies. Linked Web/desktop applications
 have their own release state, controls and validation; package verification
 does not certify those applications.
 
@@ -12,6 +12,8 @@ does not certify those applications.
 
 | Question | Analysis | What to distinguish |
 |---|---|---|
+| What scores might a known rater give next? | [One-step prediction](python_library.md#predict-the-next-rating-occasion) | Only ratings before the target are allowed. Supply calibrations and prior scales known before forecasting. Persistent and temporary changes can have identical histories and different outcomes. |
+| How did severity change on a calibrated panel? | [Rater drift](python_library.md#track-rater-drift-on-calibrated-works) | The Gaussian random walk uses past and future ratings. Its pointwise credible intervals condition on known locations, steps and prior SDs. Interpolated or extrapolated states have no direct observation. |
 | Does this assignment identify a contrast in a specified Q/A design? | `RatingDesign.check_contrast()` | The rank check allows free continuous abilities for each person. Estimation precision, population assumptions and skill classifications require separate evidence. [Essay example](../examples/qa_essay/README.md) |
 | Which additional ratings would identify my rater contrast? | `RatingDesign.compare_assignments()` | Compare named additions to the same planned roster. Inspect a sufficient set of assignments for each contrast and check actual participation after scoring. [Score-free API and example](python_library.md#compare-proposed-assignments-before-collecting-scores) |
 | Can these raters be compared across schools or peer panels? | `RatingDesign.rater_model()` and optional PyMC | Declare which units share each trait. The same severity contrast reports structural location support and, after sampling, a model-conditional credible interval. [API and assumptions](python_library.md#compare-rater-severity-across-groups-with-pymc) |
@@ -19,7 +21,8 @@ does not certify those applications.
 | How much does this comparison change if I choose a different anchor or allow performances of one script to differ? | `compare_assumptions()` | On the same observations, compare the change in the posterior mean, each scenario's interval, and which ratings identify the target under its measurement assumptions. [API and examples](python_library.md#compare-assumptions-on-the-same-observed-ratings) |
 | How do person measures, rater severity and task difficulty compare? | Many-facet RSM or PCM | RSM shares category steps. PCM allows separate steps for levels of the chosen step facet. A main rater effect is not a rater-by-task interaction. |
 | Does a particular combination of facet levels differ from the main-effects pattern? | Conditional bias diagnostics | These hold the original calibration fixed. They identify patterns to investigate, without confirming the presence or absence of bias. |
-| What is the uncertainty in a facet level or a planned difference? | Specified structural intervals for fixed-SD MML | Only targets passing the checks receive intervals. A difference uses the full covariance, not the sum of marginal SEs. |
+| What is the uncertainty in a facet level or a planned difference? | Specified structural intervals for MML with fixed or estimated population SD | Only targets passing the checks receive intervals. A difference uses the full covariance, including dependence between levels. |
+| Does a particular JMLE severity difference have a finite estimate? | [Named contrasts](python_library.md#which-jmle-contrasts-can-be-reported) | The check uses scores, assignments, centered steps and fitted constraints. Eligible contrasts have exploratory model-based intervals. |
 | What happens when an interaction is fitted together with main effects and steps? | Joint interaction analysis | This refits a separate model. It does not turn the fixed-calibration diagnostic into a joint test. |
 | How would numbers of raters or tasks affect score reliability? | G study and D study | These use observed scores and a declared random-facet design, not the MFRM logit scale. |
 
@@ -30,14 +33,96 @@ statistic can support inference. Read the explanation for the selected output.
 
 ## Estimation and standard errors
 
-JMLE jointly estimates person and facet parameters. Package MML uses a fixed
-normal population SD; the SD is a setting, not an estimated result. Unanchored
+JMLE jointly estimates person and facet parameters. A shared work may connect
+two panels even when their scores permit an ever-increasing severity gap.
+For unpenalized RSM and PCM fits, the package checks whether a
+direction consistent with the anchors and centering constraints improves
+at least one observed category against an alternative without worsening any
+such comparison. The check uses positive-weight rows. Unrestricted persons
+scoring only at one endpoint have their own boundary check. Fixed benchmarks
+continue to constrain calibration.
+
+**Calibration rank after extreme person scores.** For a person with an
+independently free ability, let category *k* start at zero. The RSM or PCM
+probability is proportional to `exp(k θ + bᵢₖ)`, where the finite offsets
+include all facet and step terms for rating *i*. If every rating equals
+the maximum, the person's likelihood tends to 1 as θ tends to +∞. For
+minimum scores the corresponding limit is −∞. In both cases the profiled
+log likelihood is zero for every finite choice of offsets. Such ratings
+cannot identify a relative panel location. Fixed abilities and abilities subject to
+group means remain in the check. MML integrates over a population
+distribution and has a different likelihood.
+
+For unpenalized JMLE, suppose the ability sum is zero and another facet
+has a free origin. Write its signed contribution as `s b`, with `s = ±1`.
+Replacing `b` by `b − mean(b)` and `θ` by `θ + s mean(b)` preserves every
+predictor and every within-facet difference. This gives independent
+person intercepts for the rank check and requested additive contrasts.
+A fixed value or group mean on either block prevents this change of
+origin. The joint separation check keeps the fitted coordinates because
+individual coefficients in those coordinates can diverge.
+
+For the calibration check, keep every original level and the equivalent
+constraints. In
+the additive case let *X* contain the signed location rows remaining after
+the above exclusions, *C* the homogeneous constraint rows, *p* the original
+number of location columns and *e* the number of independently free persons
+removed. The remaining nullity is `p − rank([X; C]) − e`. The subtraction
+removes only the empty person columns. A facet level that lost all its
+ratings still counts. Interaction designs use the full constrained design,
+including the zero-margin interaction columns, and subtract the same *e*.
+This audit covers linear predictor locations. Threshold support, separation
+and numerical convergence require separate checks.
+
+A positive remaining nullity blocks general standard errors, intervals,
+reliability and common-scale rankings. General tables retain technical
+terminal values with a withholding reason. An inconclusive additional rank
+check also withholds general uncertainty. A requested additive contrast
+has its own estimability check. Reopening an earlier file uses its retained
+ratings, score bounds and constraints without re-estimating parameters.
+
+The distinction between flat and strictly improving likelihood directions
+follows [Geyer (2009), Theorem 4](https://www.stat.umn.edu/geyer/gdor/phase3.pdf#page=13).
+The [FACETS Xtreme specification](https://www.winsteps.com/facetman64/xtremescore.htm)
+describes the finite score adjustment. The rank calculation and withholding
+rules above are implementation decisions in mfrmpy. The adjustment supplies
+no additional calibration observations.
+
+When separation is detected, the general tables withhold free locations and
+intervals for the calibration as a whole. The technical record keeps the
+optimizer's terminal values. For unpenalized RSM and PCM fits, the check
+includes every fitted two-way interaction. Each observation uses its signed
+cell effect. Row sums and column sums of each interaction direction must
+be zero. A strictly improving direction or a failed check also withholds
+the interaction estimates. Reopening earlier projects with these interactions
+rechecks their retained ratings. Penalized models remain outside this check.
+
+For a requested JMLE contrast, a flat likelihood direction that changes the
+target means it is unidentified. Otherwise, the check maximizes both signs
+of the target over the directions allowed by the scores and constraints.
+If separation changes the target, there is no finite estimate. If separation
+leaves it invariant, the covariance remains unverified and the result is held.
+
+When the only problem is a flat alias, an identified contrast can still
+be reported. For example, disconnected panels may support differences
+within each panel. The calculation uses all informative ratings, profiles
+independent free person effects and inverts the joint information on its
+identified subspace. It checks numerical rank against the category design,
+retains positive eigenvalues above 10⁻¹⁰ of the largest absolute eigenvalue,
+and requires a squared Newton decrement at most 10⁻⁶. Failed checks withhold
+the estimate and interval. The exploratory intervals condition on the anchors
+and model. They have no adjustment for multiple comparisons, rater dependence,
+anchor uncertainty or incidental parameter bias. Coverage has not been established.
+
+MML fixes the normal population SD at one by default. Set
+`population_sd="estimate"` to estimate it in ordinary MML. Unanchored
 MML defaults to EM and population mean zero. With structural anchors, auto
 estimates the mean using Direct optimization; `population_mean="fixed_zero"`
 explicitly retains the former anchored model. Calibration metadata changes
 uncertainty propagation, not the fitted model.
-The Web interface offers additional MML controls, including optional population
-SD estimation, whose uncertainty and model-ranking uses remain unavailable.
+For eligible estimated-SD fits the exploratory facet and step standard errors
+use the structural block of the inverse joint information, including log SD.
+The numerical review does not establish interval coverage.
 
 A standard error must be interpreted for its stated target and method.
 Conditional-information errors hold other parameters fixed. Structural
@@ -52,15 +137,40 @@ equivalence conclusions. Selected structural intervals have the separate,
 limited scope below. An available selected interval does not remove the
 restrictions on other outputs.
 
+In ordinary estimated-SD MML, the joint information calculation assumes
+an interior estimate of log SD. A constrained optimizer can terminate
+successfully at 0.05 or 10 even when a finer quadrature rule gives the
+same result. At either limit mfrmpy withholds screening uncertainty,
+including requested contrasts and reliability. These numerical bounds and
+this reporting rule are implementation choices. They do not apply to a
+prespecified fixed SD.
+
 General MML SEs and reliability summaries additionally require retained
 analytic information, stationarity, doubled-order quadrature and posterior
 score-stability evidence. Failed or missing evidence withholds SEs and
 uncertainty bars; no regularized or conditional-SE fallback is displayed.
-The review runs when diagnostics are requested, not when a fit is merely
-saved, loaded or displayed. Existing archives lacking it retain point estimates
+The review runs when diagnostics are requested or when fitting with
+[`quad_points="auto"` or `"adaptive"`](python_library.md#check-and-refine-mml-quadrature).
+Adaptive quadrature uses person-specific modes and curvature. Its information
+review uses a separate grouped sum on those grids with a per-row memory guard.
+The common-grid block calculation below applies to fixed grids.
+Saving, loading or displaying an analysis never triggers a refit.
+Existing archives lacking the review retain point estimates
 where structurally reportable and explain the uncertainty hold. General
 anchored-model covariance is currently outside this review's supported scope.
 Anchor-sensitivity intervals use their own estimated-mean calculation.
+For [shared calibration](python_library.md#use-a-calibration-project-with-shared-works),
+the two stages contribute to a single variance per work. The signed
+cross term can raise or lower the SE. The event reuse count describes
+the data and does not determine which work contributions are paired.
+
+The MML information calculation groups identical facet patterns, stores
+observed counts sparsely and processes quadrature nodes in blocks. Within-
+and between-block score covariance is combined separately for each person.
+The final information includes cross-facet, step and applicable log-SD
+terms. Fixed-SD intervals exclude the SD coordinate before inversion.
+Dense information, posterior and structural identification arrays still
+have size limits. Exceeding a limit leaves uncertainty unavailable.
 
 Shared-calibration propagated uncertainty also requires saved doubled-order
 checks of individual influences, the cross term and final covariance. Older
@@ -86,7 +196,7 @@ rank. It does not establish finite estimates or interval coverage. Saving a fit
 before diagnostics and selecting outputs do not relax inference holds.
 [Examples and returned statuses](python_library.md#which-ratings-support-a-rater-comparison)
 
-## Annual rater comparisons in the development Python API
+## Annual rater comparisons in the Python API
 
 An explicit calibration facet and level map can reuse a previous rater estimate
 across years while retaining its covariance. Keep work IDs, rating-event IDs,
@@ -110,9 +220,45 @@ show recoverable points and hold reasons without refitting.
 
 ## Specified structural intervals
 
-For supported unit-weight, fixed-SD RSM/PCM analyses, this output provides
-pointwise asymptotic normal intervals for selected levels of a non-person
-facet and a prespecified difference. It uses the full structural covariance.
+In Python, use [interval requests](python_library.md#which-jmle-contrasts-can-be-reported)
+for a pair of fitted coefficients or a named, zero-sum contrast of severity
+levels. JMLE checks each contrast as described above. In a simulation of
+60 persons, three raters, four tasks and four ratings per person, the true
+rater difference was 1.2 logits. Each design used 500 replications of the
+same generating model with a separate ability fitted for each person.
+
+| Persons double rated and pairing | JMLE intervals returned at `reltol=1e-6` | Returned at `reltol=1e-10` | True value inside returned 95% intervals at `1e-10` | Mean estimate minus truth when returned at `1e-10` |
+|---|---:|---:|---:|---:|
+| 6, balanced | 14/500 | 383/500 | 353/383 (92.2%) | +0.565 |
+| 24, balanced | 44/500 | 496/500 | 398/496 (80.2%) | +0.519 |
+| 24, indirect link | 35/500 | 488/500 | 406/488 (83.2%) | +0.562 |
+| 60, balanced | 72/500 | 497/500 | 322/497 (64.8%) | +0.522 |
+
+These two tolerances describe the historical experiment. The current
+default for JMLE with intervals requested at fit time is `1e-11`. This
+table does not estimate coverage at that tolerance.
+
+Tighter optimization helped more fits pass the score check. In these
+designs even the most connected assignment still had only four ratings
+per person, and the narrower intervals frequently missed the true value.
+These results concern this JMLE simulation only. They give no general
+coverage guarantee or correction factor.
+
+For supported unit-weight RSM/PCM MML analyses, the request can also
+include individual levels of a non-person facet. For estimated population
+SD, the calculation inverts the joint observed information including
+log SD before selecting the structural covariance. Failed or missing
+numerical evidence withholds the requested intervals. With estimated
+population SD, named contrasts require the general numerical review,
+including the posterior checks. With fixed population SD, a named contrast
+uses a separate, target-specific structural review. Its interval can pass
+even when posterior SDs are withheld. The reverse is also possible.
+
+For eligible explicit MML comparisons, the assignment check projects each
+contrast onto the row space of the observed location design with a free
+intercept for every work. A comparison outside that space depends on the
+population assumption. A shared-work path alone cannot resolve confounding
+with a task. This check leaves the fitted parameters and intervals unchanged.
 
 The calculation checks termination, identification, parameter boundaries,
 observed information and sensitivity to quadrature settings. These checks
@@ -120,8 +266,8 @@ assess numerical suitability. They do not prove that the response model fits
 the population, give a strict quadrature error bound, or guarantee
 finite-sample coverage.
 
-The approximation assumes the specified response model and fixed normal
-population, independent persons, ignorable assignment/missingness, an
+The MML approximation assumes the specified response model and normal
+population model, independent persons, ignorable assignment/missingness, an
 identified interior parameter and growing information. It does not provide
 simultaneous intervals, Person-score intervals or a test of equivalence.
 
@@ -133,7 +279,10 @@ saving and rechecking these intervals. In Desktop, register the requests in
 ## Bias diagnostics and joint interactions
 
 Conditional bias diagnostics describe cells with the original calibration
-held fixed. Sparse cells, extreme scores and disconnected rating designs can
+held fixed. [Cell shifts and their uncertainty](python_library.md#check-a-rater-on-a-particular-task)
+require a supported calibration, including optimizer termination and,
+for MML, a successful saved numerical review. Reopening a project checks
+the retained evidence. Sparse cells, extreme scores and disconnected rating designs can
 limit what can be estimated or compared. Displayed diagnostic values do not
 establish statistical significance, absence of bias or assessment fairness.
 
@@ -165,7 +314,7 @@ alongside the zero-clipped components used for the coefficients. A coefficient
 alone does not establish an acceptable assessment or validate a future design.
 
 The desktop G/D entry uses the original observed scores without requiring an
-MFRM fit. The development Python API
+MFRM fit. The Python API
 can explicitly request pointwise logit-delta intervals for G/Phi under independent
 normal random effects in the supported balanced crossed designs. This includes
 the full component covariance and random-facet uncertainty; it is a plug-in
@@ -176,7 +325,7 @@ remains withheld. The same conditions apply alongside an MFRM analysis; the
 MFRM fit does not validate the normal model for the original scores.
 [Interval assumptions and statuses](python_library.md#approximate-gphi-intervals)
 
-The development multivariate entry accepts multiple outcomes on the same complete
+The multivariate entry accepts multiple outcomes on the same complete
 balanced crossed cells and explicit nonnegative composite weights. It retains
 raw covariance components and PSD diagnostics, then projects each score/composite
 component before clipping negative scalar variances for G/Phi. This agrees with
@@ -187,7 +336,7 @@ facet counts by outcome are not supported. Missing/unbalanced/nested designs req
 the separate explicit MINQUE(0) method described below. Fixed-facet conditioning retains its existing elementary-cell checks.
 [Multivariate assumptions and weights](python_library.md#multivariate-scores-and-a-weighted-composite)
 
-The development `method="minque0"` supports one or two random facets, crossed or
+The option `method="minque0"` supports one or two random facets, crossed or
 with one non-object facet nested in the other. It estimates single-score variance
 components or covariance components for the same retained rows of multiple scores.
 `missing="error"` is the default; `missing="omit"` explicitly removes rows missing
@@ -236,6 +385,51 @@ A blank SE or interval means it is unavailable, not zero. Do not infer equality,
 absence of bias or a reliable ranking from missing uncertainty or a
 non-significant result. Use an eligible dedicated output only within its
 stated scope.
+
+## Evidence for selected examples
+
+### When a finite limit can be misleading
+
+Suppose raters A and B disagree on 64 independent binary ratings, each
+from a different work. On prompt `j` the log odds that A gives the lower
+score are `a_j + D W / 2`. Here `W` is −1 or +1 for the low or high
+feature group. Set the two prompt intercepts to 1.6 and 2.4 logits and
+the true change in A minus B severity to `D = +0.8` logits.
+
+The [exact probabilities](../validation/evidence/prompt_limit/risk.csv)
+enumerate all possible counts of which rater gave the lower score.
+Look at `negative` in the `finite_limit` rows. This is the probability
+of a wrong sign **among the extra estimates** one would release by
+accepting finite limits under separation.
+
+| Low / high counts on prompt 1 | Low / high counts on prompt 2 | Wrong sign among extra estimates |
+|---|---|---:|
+| 16 / 16 | 16 / 16 | 14.56% |
+| 58 / 2 | 2 / 2 | 99.9992% |
+
+The total number of disagreements is identical. Their allocation changes
+which results get through the rule. The [paired comparison](python_library.md#can-a-paired-comparison-have-a-finite-solution)
+withholds these limiting values. The calculation conditions on disagreement
+and does not model numerical failures.
+
+### When all anchor raters change together
+
+In this binary example, a target rater T and one of four reference raters
+score each of 800 works. Each reference rater scores 200 works. The true
+work distribution has mean +0.30 and SD 1. T becomes 0.40 logits stricter.
+We hold the reference raters' mean severity at its previous value and fix
+the population SD at 1.
+
+In the [fitted values](../validation/evidence/prompt_anchors/estimates.csv),
+select `load=balanced`, `truth_T=0.4` and `method=mean`. With stable reference
+raters the estimated change in T is +0.399 logits. When all four reference
+raters also become 0.40 logits stricter (`uniform`), it is −0.002 logits
+and the fitted population mean drops to −0.098. A common shift in severity
+can be absorbed by the population mean because the scores depend on the
+difference between work location and severity.
+
+The example uses rounded expected counts in one synthetic design. It
+illustrates an identification problem. It does not estimate repeated-sample bias.
 
 ## Comparing programs and reporting results
 

@@ -2,52 +2,57 @@
 import html
 import json
 import textwrap
+from unicodedata import east_asian_width
 
 import numpy as np
 import pandas as pd
-from matplotlib.figure import Figure
 from scipy.stats import norm
 
-from mfrmpy._core import basic_analysis as basic, desktop_analysis as desktop, engine, output_qualification, project, rater_dff, anchor_sensitivity
-from mfrmpy._core import structural_intervals as intervals, visual_maps as maps
-from mfrmpy._core import joint_interaction as joint
-from mfrmpy._core.figure_presentation import DEFAULT_PRESENTATION
+from . import anchor_sensitivity, basic_analysis as basic, engine, interval_reporting, output_qualification, project, rater_dff
+from .desktop_analysis import current_tables as current_tables
+from . import interval_precision, visual_maps as maps
+from .measure_reporting import MeasureReport, fair_scores
+from . import contrast_intervals, joint_interaction as joint
+from .figure_presentation import DEFAULT_PRESENTATION, figure_note
+from .plot_selection import (
+    CALIBRATION_PLOTS, FIGURES_HINT, KIND_ALIASES, figure_choices, pending_output, plot_requests, rater_facet, resolve_view,
+)
 
-KIND_ALIASES = {
-    'fit_pathway': 'pathway',
-    'ccc': 'category',
-    'thresholds': 'step',
-    'tcc': 'expected',
-    'residual_pca': 'pca',
-}
+try:
+    from matplotlib.figure import Figure
+except ModuleNotFoundError as exc:
+    if exc.name != "matplotlib":
+        raise
+    raise ModuleNotFoundError(FIGURES_HINT, name=exc.name) from exc
+
 
 DIAGNOSTIC_GUIDES = {
     'ja': {
         'facet': '各相水準の推定位置（logit）です。条件付き／固定SD MMLの区間バーは探索的スクリーニング用（screening_only, SupportsFormalInference=FALSE）であり、固定アンカー・極端得点・識別不能時は点位置のみを示します。',
         'rater_severity': '相の推定位置（logit）の順位図です。正方向の意味は横軸に示します。区間バーは探索的スクリーニング用（screening_only, SupportsFormalInference=FALSE）であり、正式な差の検定ではありません。',
         'step': '中心化された段階閾値オフセット（logit）のラダーです。閾値の逆転は中間カテゴリーの最頻領域が狭いことを示しますが、自動的にカテゴリー統合を決める規則ではありません。',
-        'bubble': '縦軸は推定値（logit）、横軸は適合度、円の面積はスクリーニングSE（保留時は評定数）です。0.70・1.30（またはZSTDの±2）は点検用の参照線であり、固定の合否基準ではありません。',
+        'bubble': '縦軸は推定値（logit）、横軸は適合度です。全点で探索用の標準誤差を使える場合はその値、使えない点がある場合は全点の評定数に応じてマーカーを大きくします。0.70・1.30（またはZSTDの±2）は点検用の参照線です。',
         'expected': '正味予測子（logit）に対する期待得点曲線 E[X | eta] です。採点基準の最低点・最高点と中央値を破線で示します。',
         'information': '単一評定あたりのカテゴリーFisher情報量 I(eta) と条件付きSE = 1/sqrt(I(eta)) です。較正パラメータを固定した条件付き指標（SupportsFormalInference=FALSE）です。',
         'fair_average': '観測平均得点と、相手相の厳しさ・難しさを調整した公正平均（FairM／FairZ）の比較です。45度破線からの縦方向のずれが文脈調整量を示します。',
         'unexpected': '観測得点と期待得点の乖離が大きい評定（標準化残差 StdResidual）の上位一覧です。±2・±3は点検の目安であり、入力誤りや採点基準の解釈差を原データで確認します。',
         'residual_qq': '対象者ごとに集約した標準化残差（sum(z)/sqrt(n)）の正規Q-Qプロットです。極端得点境界の対象者は除外しています。離散評定のため45度線からの軽微な乖離は生じ得ます。',
         'pca': '標準化残差の主成分分析（PCA）における上位コントラストの固有値です。第1コントラスト固有値が2.0前後以上の場合は、負荷量の正負両極と欠測の重なりを併せて確認してください。',
-        'pca_loadings': '標準化残差PCAの第1コントラスト負荷量です。正負両極（±0.4参照線）に位置する相組合せの内容的な共通性を点検します。',
+        'pca_loadings': '残差PCAの相関円です。最初の2成分でよく表される採点条件を矢印で示します。第1成分だけの表示も選べます。',
         'bias_ranked': '主効果較正を固定した条件付きバイアス交互作用セルの局所尺度シフト（FacetA 尺度・logit）の順位図です。非内部解セルは除外し、検定・区間は保留としています。',
     },
     'en': {
         'facet': 'Ranked facet-level locations (logits). Displayed interval bars are exploratory screening bands (screening_only; SupportsFormalInference=FALSE); fixed, extreme-score and unidentifiable levels show point locations only.',
         'rater_severity': 'Ranked facet locations (logits); the axis shows the direction of increasing estimates. Displayed interval bars are exploratory screening bands (screening_only; SupportsFormalInference=FALSE), not formal significance tests.',
         'step': 'Centered step threshold ladder (logits). Disordered crossings indicate narrow intermediate modal zones, not an automatic category-collapsing rule.',
-        'bubble': 'Diagnostic bubble chart of measure (logits) vs fit statistic, with bubble area proportional to screening ModelSE (or observation count when SE is withheld). Reference lines at 0.70/1.30 (or ±2 ZSTD) are inspection prompts, not fixed cutoffs.',
+        'bubble': 'Marker size increases with the exploratory ModelSE when available for every displayed point. Otherwise size reflects rating count throughout the figure. The reference lines at 0.70 and 1.30 (or ±2 ZSTD) are guides for inspection.',
         'expected': 'Expected score curve E[X | eta] across the net logit predictor, bounded by rubric minimum, midpoint and maximum reference lines.',
         'information': 'Single-observation category Fisher information I(eta) and conditional SE = 1/sqrt(I(eta)), holding calibration parameters fixed (screening_only; SupportsFormalInference=FALSE).',
         'fair_average': 'Fair average (FairM / FairZ) versus observed average score across facet levels. Vertical offsets from the 45-degree identity line show context adjustment for partner-facet locations.',
         'unexpected': 'Observations with the largest standardized residuals (StdResidual). Reference lines at ±2 and ±3 guide data and rubric inspection rather than automatic deletion.',
         'residual_qq': 'Normal Q-Q plot of person-aggregated standardized residuals (sum(z)/sqrt(n)), excluding JMLE extreme-score boundary persons. Discrete ratings produce approximate normality only.',
         'pca': 'Standardized residual PCA scree plot. Inspect substantive contrast poles alongside missingness overlap when the first contrast eigenvalue approaches or exceeds 2.0.',
-        'pca_loadings': 'First-contrast loadings from standardized residual PCA. Inspect substantive patterns contrasting opposite loading poles (±0.4 guides).',
+        'pca_loadings': 'Residual PCA correlation circle or first-component loadings. Inspect opposing directions alongside residual overlap.',
         'bias_ranked': 'Ranked descriptive local measure shifts (logits on FacetA scale) for interior bias cells with main calibration held fixed. Non-interior cells are omitted and formal tests/intervals remain withheld.',
     },
 }
@@ -55,80 +60,19 @@ DIAGNOSTIC_GUIDES = {
 
 def request_settings(analysis):
     """The saved calculation request, independent of view choices."""
+    if 'drift_analysis' in analysis:
+        return dict(workflow='drift', drift_settings=analysis['drift_analysis']['settings'])
     if analysis['kind'] == 'gd-analysis-v2':
         return dict(workflow='gd', gd_settings=analysis['gd_analysis']['settings'])
     request = dict(workflow='mfrm', **analysis['fit_settings'],
         bias_requests=[e['settings'] for e in analysis.get('bias_analyses', [])],
-        interval_requests=[e['settings'] for e in analysis.get('interval_analyses', [])],
+        interval_requests=[e['settings'] for e in contrast_intervals.entries(analysis)],
         gd_settings=analysis.get('gd_analysis', {}).get('settings'))
+    if request.pop("adaptive_quadrature", False):
+        request["quad_points"] = "adaptive"
     if 'joint_analysis' in analysis:
         request['joint_settings'] = analysis['joint_analysis']['settings']
     return request
-
-
-current_tables = desktop.current_tables
-
-
-def figure_choices(analysis, *, language=None):
-    """Each choice has explicit model/level/pair provenance, including in reports."""
-    choices = []
-    if 'result' in analysis:
-        config = analysis['result']['config']
-        levels = config['facet_levels'][config['step_facet']] if config['model'] == 'PCM' else [None]
-        for kind, title in [('wright', 'Wright map'), ('category', 'カテゴリー確率')]:
-            for level in levels:
-                suffix = f" · {config['step_facet']} = {level}" if level is not None else ''
-                choices.append((title + suffix, dict(kind=kind, level=level)))
-        choices.insert(1, ('Pathway map', dict(kind='pathway')))
-        if 'Rater' in config['facet_names']:
-            label = '評価者の寛大さ' if config.get('facet_signs', {}).get('Rater', -1) > 0 else '評価者の厳しさ'
-            choices.append((label, dict(kind='rater_severity')))
-        choices.extend([
-            ('相水準の推定値', dict(kind='facet')),
-            ('段階閾値ラダー', dict(kind='step')),
-            ('適合度バブルチャート', dict(kind='bubble')),
-            ('期待得点曲線', dict(kind='expected')),
-            ('情報量・条件付きSE曲線', dict(kind='information')),
-            ('公正平均 vs 観測平均', dict(kind='fair_average')),
-            ('予期しない応答', dict(kind='unexpected')),
-            ('標準化残差 Q-Q', dict(kind='residual_qq')),
-        ])
-    for i, entry in enumerate(analysis.get('bias_analyses', [])):
-        s = entry['settings']
-        choices.append((f"バイアス · {s['facet_a']} × {s['facet_b']}", dict(kind='bias', index=i)))
-        choices.append((f"バイアス順位 · {s['facet_a']} × {s['facet_b']}", dict(kind='bias_ranked', index=i)))
-    for i, entry in enumerate(analysis.get('interval_analyses', [])):
-        s = entry['settings']
-        suffix = ' / ' + ' − '.join(s['difference']) if s['difference'] else ''
-        choices.append((f"指定区間 {i+1} · {s['facet']}{suffix}", dict(kind='interval', index=i)))
-    if 'gd_analysis' in analysis:
-        choices.append(('D-Study · G / Phi', dict(kind='gd')))
-    if 'joint_analysis' in analysis:
-        s = analysis['joint_analysis']['settings']
-        choices.append((f"共同交互作用 · {s['facet_a']} × {s['facet_b']}", dict(kind='joint')))
-    if 'rater_dff' in analysis:
-        choices.append((rater_dff.TITLE, dict(kind='rater_dff')))
-    if 'anchor_sensitivity' in analysis:
-        choices.append((anchor_sensitivity.TITLE, dict(kind='anchor_sensitivity')))
-    if analysis.get('diagnostics', {}).get('pca_enabled'):
-        choices.append(('残差PCA · 固有値スクリー', dict(kind='pca')))
-        choices.append(('残差PCA · 第1コントラスト負荷量', dict(kind='pca_loadings')))
-    choices = [(title, opts) for title, opts in choices if not _pending_output(analysis, opts['kind'])]
-    from mfrmpy._core.desktop_i18n import text
-    return [(text(title, 'en'), opts) for title, opts in choices]
-
-
-def _pending_output(analysis, kind):
-    if 'computed_outputs' not in analysis:
-        return ''
-    done = analysis['computed_outputs']
-    if kind in {'pathway', 'facet', 'rater_severity', 'bubble', 'fair_average'} and 'measures' not in done:
-        return 'measures'
-    if kind in {'unexpected', 'residual_qq'} and 'obs' not in analysis.get('diagnostics', {}):
-        return 'measures'
-    if kind in {'pca', 'pca_loadings'} and 'pca' not in done:
-        return 'pca'
-    return ''
 
 
 def _steps(result, level):
@@ -146,7 +90,267 @@ def _empty(axes, reason):
     axes.set_axis_off()
 
 
-def _rater_dff_figure(analysis):
+def _shared_work_bars(ax, labels, observed, *, planned=None):
+    """One count per observed link. Planned works never extend an observed bar."""
+    positions = np.arange(len(labels))
+    bars = ax.barh(positions, observed, height=.46, color=maps.PRIMARY)
+    if planned is not None:
+        ax.scatter(planned, positions, marker='|', s=330, linewidths=2.5, color=maps.SECONDARY, zorder=3)
+    limit = max(1, *observed, *(planned or []))
+    for i, bar in enumerate(bars):
+        amount = str(observed[i])
+        if planned is not None:
+            amount += f" observed   /   {planned[i]} planned"
+        ax.text(max(observed[i], planned[i] if planned else 0) + .025*limit, i, amount,
+                va='center', fontsize=9, color='#19344b')
+    ax.set(yticks=positions, yticklabels=[textwrap.fill(s, 38) for s in labels],
+           ylim=(len(labels)-.5, -.5), xlim=(-.01*limit, (1.55 if planned else 1.16)*limit), xticks=[])
+    ax.tick_params(length=0, labelsize=9)
+    ax.spines[:].set_visible(False)
+
+
+def _anchor_support_figure(analysis):
+    selected = {anchor_sensitivity.TITLE, anchor_sensitivity.CONSTRAINTS, anchor_sensitivity.OCCASIONS,
+                anchor_sensitivity.WORKS, anchor_sensitivity.INTERVALS}
+    tables = {name: frame for name, frame, _ in anchor_sensitivity.tables(analysis, include=selected.__contains__)}
+    links = tables[anchor_sensitivity.WORKS]
+    scenarios = tables[anchor_sensitivity.TITLE]
+    constraints = tables[anchor_sensitivity.CONSTRAINTS]
+    labels = [f"{r.FromRater} ↔ {r.ToRater}" for r in links.itertuples()]
+    counts = links.SharedWorks.tolist()
+    if anchor_sensitivity.OCCASIONS in tables:
+        years = tables[anchor_sensitivity.OCCASIONS].iloc[0]
+        labels.append(f"{years.FirstOccasion} ↔ {years.SecondOccasion} · all raters")
+        counts.append(years.SharedWorks)
+    first = scenarios.iloc[0]
+    top = .5 + .53*len(labels)
+    bottom = 1 + .7*len(scenarios)
+    fig = Figure(figsize=(11, top+bottom+1.1), layout="constrained")
+    overlap, audit = fig.subplots(2, 1, height_ratios=[top, bottom])
+    _shared_work_bars(overlap, labels, counts)
+    path = {"direct": "direct link", "indirect": "indirect path", "none": "no observed path"}
+    overlap.set_title(f"Shared works · {path[links.Path.iloc[0]]}", loc="left", fontsize=11)
+    intervals = tables.get(anchor_sensitivity.INTERVALS)
+    has_calibration = intervals is not None and intervals.CalibrationWorks.notna().any()
+    columns = ["Scenario", "Fixed\nlevels", "Group\nmeans"]
+    widths = [2.1, .7, .7]
+    if has_calibration:
+        columns += ["Calibration\nworks", "Also in\nanalysis"]
+        widths += [1, 1]
+    columns += ["Assignment support", "Difference\n(logits)"]
+    widths += [2.4, 1.1]
+    positions = np.cumsum(widths) - .5*np.array(widths)
+    audit.set(xlim=(0, sum(widths)), ylim=(len(scenarios)-.5, -1.7))
+    audit.set_axis_off()
+    for x, title in zip(positions, columns, strict=True):
+        audit.text(x, -1, title, ha="center", va="center", fontsize=9, weight="bold", color="#334155")
+    for i, row in enumerate(scenarios.itertuples()):
+        kinds = constraints.loc[constraints.Scenario.eq(row.Scenario), "Kind"]
+        values = [textwrap.fill(row.Scenario, 22), kinds.eq("fixed").sum(), kinds.eq("group_mean").sum()]
+        if has_calibration:
+            block = intervals.loc[intervals.Scenario.eq(row.Scenario) & intervals.CalibrationWorks.notna()]
+            values += ["—", "—"] if block.empty else [
+                int(block.CalibrationWorks.iloc[0]),
+                "Unverified" if pd.isna(block.OverlapWorks.iloc[0]) else int(block.OverlapWorks.iloc[0])]
+        held = pd.isna(row.Estimate)
+        difference = "Withheld" if held else f"{row.Estimate:+.3f}"
+        if difference in ("-0.000", "+0.000"):
+            difference = "0.000"
+        values.extend([textwrap.fill(row.AssignmentSupport.replace("_", " "), 24),
+                       difference])
+        audit.axhspan(i-.47, i+.47, color="#f1f5f9" if i%2 == 0 else "#f8fafc")
+        for j, (x, value) in enumerate(zip(positions, values, strict=True)):
+            color = ("#92400e" if held else "#075985") if j == len(values)-1 else "#19344b"
+            audit.text(x, i, str(value), ha="center", va="center", fontsize=9, color=color)
+    audit.set_title(textwrap.fill(f"Severity difference · {first.FirstLevel} − {first.SecondLevel}", 90),
+                    loc="left", fontsize=11)
+    fig.suptitle("Anchor sensitivity · shared works and constraints")
+    note = ("Link counts can overlap. Shared works alone do not establish identification. "
+            "Each group mean is one constraint. Differences are exploratory.")
+    if has_calibration:
+        note += " Calibration overlap counts calibration works used in this analysis."
+    holds = [f"{', '.join(rows.Scenario)} · {reason}" for reason, rows in scenarios.groupby("Reason", sort=False)
+             if reason]
+    cue = "Shared works alone cannot establish identification."
+    if holds:
+        cue += " See the scenario table for hold reasons."
+    figure_note(fig, textwrap.fill(" ".join([note, *holds]), 118), cue)
+    return maps.style_figure(fig)
+
+
+def _dff_page(items, top_n, index):
+    if not basic._is_int(top_n) or top_n < 1:
+        raise ValueError("top_n must be a positive integer")
+    pages = max(1, (len(items) + int(top_n) - 1) // int(top_n))
+    if not basic._is_int(index) or not 0 <= index < pages:
+        raise ValueError(f"Choose a zero-based page index from 0 to {pages - 1}")
+    start = int(index) * int(top_n)
+    return items[start:start + int(top_n)], f"Page {index + 1} of {pages}"
+
+
+def _dff_support_figure(analysis, level, top_n, index):
+    if "rater_dff" not in analysis:
+        raise ValueError("The analysis has no retained group DFF request")
+    scores = analysis["rater_dff"]["audit"].get("score_support")
+    tables = {name: frame for name, frame, _ in rater_dff.tables(analysis)}
+    frame = tables.get(rater_dff.SCORES)
+    plan = tables.get(rater_dff.PLAN)
+    if frame is None or "SharedWorks" not in frame:
+        raise ValueError("The saved analysis lacks the ratings needed for group counts")
+    maximum = max(1, int(frame.Ratings.max()))
+    if level is not None:
+        frame = frame[frame.Rater == str(level)]
+        if frame.empty:
+            raise ValueError("Choose an observed or planned rater")
+    left, right = analysis["rater_dff"]["settings"]["difference"]
+    raters = list(frame.Rater.unique())
+    raters.sort(key=lambda r: r not in (left, right))
+    shown, page = _dff_page(raters, top_n, index)
+    frame = frame.loc[frame.Rater.isin(shown)]
+    ids = ["Rater", "Group"]
+    order = pd.MultiIndex.from_product([shown, sorted(frame.Group.unique())], names=ids)
+    counts = frame.drop_duplicates(ids).set_index(ids).reindex(order)
+    rubric = range(scores["rating_min"], scores["rating_max"] + 1)
+    frequency = frame.pivot(index=ids, columns="Score", values="Ratings")
+    cells = frequency.reindex(index=counts.index, columns=rubric).fillna(0).to_numpy(int)
+    height = 1.45 + .35*len(counts)
+    fig = Figure(figsize=(11, height + (2.5 if plan is not None else .75)), layout="constrained")
+    grid = fig.add_gridspec(2 if plan is not None else 1, 2, width_ratios=[1.15, 1],
+                            height_ratios=[height, 1.65] if plan is not None else [height])
+    totals = fig.add_subplot(grid[0, 0])
+    heat = fig.add_subplot(grid[0, 1], sharey=totals)
+    heat.tick_params(labelleft=False)
+    metrics = ["GroupWorks", "RaterWorks", "SharedWorks", "RaterRatings"]
+    headers = ["Group\nworks", "Rated\nworks", "Shared\nwith any", "Ratings"]
+    if plan is None:
+        metrics.append("PairSharedWorks")
+        headers.append(f"{left} & {right}\nin group")
+    if "MinRatings" in counts:
+        headers.append(f"Min. {counts.MinRatings.iloc[0]}\nratings")
+    totals.set_title(f"{page}   ·   {len(shown)} of {len(raters)} raters", loc="left", fontsize=11, pad=12)
+    totals.set_xticks(range(len(headers)), headers, fontsize=9)
+    totals.set_xlim(-.5, len(headers)-.5)
+    totals.set_yticks(range(len(counts)), [f"{r}  ·  {g}" for r, g in counts.index])
+    for (i, j), value in np.ndenumerate(counts[metrics].to_numpy()):
+        totals.text(j, i, str(value), ha="center", va="center", color="#233953")
+    for i, status in enumerate(counts.CountStatus):
+        if i % 2 == 0:
+            totals.axhspan(i-.5, i+1.5, color="#f1f5f9", zorder=0)
+        if status in ("below_min_obs", "no_ratings"):
+            totals.axhspan(i-.5, i+.5, color="#ffedd5", zorder=1)
+        if "MinRatings" in counts:
+            label = {"met": "Met", "below_min_obs": "Below", "no_ratings": "No data"}[status]
+            totals.text(len(metrics), i, label, ha="center", va="center", fontsize=9,
+                        color="#92400e" if status != "met" else "#145954")
+    image = heat.imshow(cells, cmap="viridis", vmin=0, vmax=maximum, aspect="auto")
+    heat.set_xticks(range(len(rubric)), list(rubric))
+    heat.set_xlabel("Ratings by score")
+    for (i, j), value in np.ndenumerate(cells):
+        heat.text(j, i, str(value), ha="center", va="center",
+                  color="white" if image.norm(value) < .45 else "#101820")
+    for ax in (totals, heat):
+        ax.xaxis.tick_top()
+        ax.tick_params(length=0)
+        ax.grid(False)
+        for spine in ax.spines.values():
+            spine.set_visible(False)
+    if plan is not None:
+        pair = fig.add_subplot(grid[1, :])
+        _shared_work_bars(pair, plan.Group.tolist(), plan.ObservedSharedWorks.tolist(),
+                          planned=plan.PlannedSharedWorks.tolist())
+        pair.set_title(textwrap.fill(f"Works scored by both {left} and {right} · by group", 85),
+                       loc="left", fontsize=11)
+    fig.suptitle("Group DFF · observed works and ratings")
+    row = tables[rater_dff.TITLE].iloc[0]
+    note = f"{row.Target} · {row.Status.replace('_', ' ')}. {row.Reason}".rstrip()
+    if "MinRatings" in counts:
+        note += " The minimum describes counts only. It does not determine whether the contrast is estimable."
+    if plan is not None:
+        note += " Orange marks show the plan. Only observed ratings contribute to the comparison."
+    cue = row.Reason or ("Only observed ratings contribute to the comparison." if plan is not None else "")
+    figure_note(fig, textwrap.fill(note, 118), cue)
+    return maps.style_figure(fig)
+
+
+def _dff_restoration_figure(analysis, level, top_n, index):
+    project.validate_analysis(analysis)
+    entry = analysis.get("rater_dff", {})
+    audit = entry.get("audit", {})
+    if "plan" not in audit:
+        raise ValueError("Specify planned_assignments in with_rater_dff() before reviewing missing ratings")
+    rater_dff._check_assignments(analysis)
+    missing = audit["plan"]["missing"]
+    if level is not None:
+        missing = [item for item in missing if item["assignment"][audit["rater"]] == str(level)]
+        if not missing:
+            raise ValueError("Choose a rater with missing planned ratings")
+    settings = entry["settings"]
+    first, second = settings["group_difference"]
+    left, right = settings["difference"]
+    title = f"Group DFF · ({left} − {right}) in {first} minus {second}"
+    if not missing or audit["observation_estimable"] is True:
+        _dff_page([], top_n, index)
+        fig = Figure(figsize=(9, 2), layout="constrained")
+        message = ("No planned ratings are missing." if not missing else
+                   "Observed assignments already support the contrast. Restoration was not needed.")
+        _empty(fig.subplots(), message)
+        fig.suptitle(title)
+        return maps.style_figure(fig)
+
+    # Keep the full cell identity even when several task or criterion facets vary.
+    keys = [audit["group"], audit["person"], audit["rater"]]
+    others = [f for f in analysis["fit_settings"]["facet_cols"] if f != settings["cell_facet"]]
+    column = others[-1] if others else None
+    if column and len({item["assignment"][column] for item in missing}) > 12:
+        column = None
+    keys.extend(f for f in others if f != column)
+    rows = {}
+    for item in missing:
+        cell = item["assignment"]
+        row = tuple(cell[key] for key in keys)
+        rows.setdefault(row, {})[cell[column] if column else "Rating"] = item["restores_contrast"]
+    ordered = sorted(rows, key=lambda key: (True not in rows[key].values(), key))
+    shown, page = _dff_page(ordered, top_n, index)
+    cols = sorted({c for row in ordered for c in rows[row]})
+    fig = Figure(figsize=(max(8, 4 + .9*len(cols)), 2.2 + .32*len(shown)), layout="constrained")
+    ax = fig.subplots()
+    colors = {True: ("Yes", maps.COLORS[3], "white"), False: ("No", "#e1e8ef", "#26384c"),
+              None: ("?", "#ffe5af", "#7a420c")}
+    for i, row in enumerate(shown):
+        for j, col in enumerate(cols):
+            if col in rows[row]:
+                text, color, ink = colors[rows[row][col]]
+                ax.barh(i, .98, height=.93, left=j-.49, color=color)
+                ax.text(j, i, text, ha="center", va="center", color=ink, fontsize=9)
+    ax.set(xlim=(-.5, len(cols)-.5), ylim=(len(shown)-.5, -.5))
+    ax.set_yticks(range(len(shown)), ["  ·  ".join(row) for row in shown])
+    ax.set_xticks(range(len(cols)), [textwrap.fill(c, 12) for c in cols])
+    ax.xaxis.tick_top()
+    ax.tick_params(length=0, labelsize=9)
+    ax.spines[:].set_visible(False)
+    count = sum(item["restores_contrast"] is True for item in missing)
+    unchecked = sum(item["restores_contrast"] is None for item in missing)
+    ax.set_title(page + "    |    " + "  ·  ".join(keys) + (f"   /   {column}" if column else ""),
+                 loc="left", fontsize=10, pad=12)
+    ax.set_xlabel(f"Single ratings that restore identification: {count} of {len(missing)} missing"
+                  f"   ·   {unchecked} unchecked   ·   {len(shown)} of {len(rows)} rows shown\n"
+                  "Yes = sufficient alone    No = insufficient alone    ? = unchecked    Blank = no missing rating",
+                  fontsize=9, labelpad=8, linespacing=1.6)
+    fig.suptitle(textwrap.fill(title, 88))
+    fig.supxlabel("Each rating is checked separately. Structural support does not guarantee precision.", fontsize=9)
+    return maps.style_figure(fig)
+
+
+def _difference_guides(ax, threshold):
+    ax.axvline(0, color='#64748b', linewidth=.8, zorder=0)
+    if threshold is None:
+        return ""
+    ax.axvline(threshold, color=maps.SECONDARY, linestyle='--', linewidth=1, zorder=1,
+               label=f"Reference {threshold:g}")
+    return f" Dashed line: prespecified important difference = {threshold:g} logits."
+
+
+def _rater_dff_figure(analysis, style):
     project.validate_analysis(analysis)
     if "rater_dff" not in analysis:
         raise ValueError("The analysis has no retained group DFF request")
@@ -155,20 +359,31 @@ def _rater_dff_figure(analysis):
     ax, support = fig.subplots(2, 1)
     label = row["Target"]
     if row["CI_Level"] is not None:
-        label += f" · {row['CI_Level']:.0%} model-based interval"
+        label += f" · {100*row['CI_Level']:g}% model-based interval"
     ax.set_title(textwrap.fill(label, 76))
+    note = rater_dff.NOTE
+    guide = ""
     if row["Estimate"] is None:
         _empty(ax, row["Reason"])
     else:
         x = row["Estimate"]
-        ax.axvline(0, color='gray', linewidth=.7)
+        guide = _difference_guides(ax, row.get("ImportantDifference"))
+        note += guide
+        _forest_point(ax, x, row["Lower"], row["Upper"], 0, maps.SECONDARY, 'o', style, se=row["SE"])
         if row["SE"] is None:
-            ax.plot(x, 0, 'o', color='#2563eb')
             ax.text(.01, .85, textwrap.fill(row["Reason"], 72), transform=ax.transAxes, va='top', fontsize=8)
-        else:
-            ax.errorbar(x, 0, xerr=[[x-row["Lower"]], [row["Upper"]-x]], fmt='o', capsize=4, color='#2563eb')
+        elif style == "halfeye":
+            ax.set_ylim(.08, -.32)
         ax.set(yticks=[], xlabel='Severity contrast (logits)')
-    support.set_title("Shared works by group")
+    if links:
+        support.set_title("Shared works by group")
+    else:
+        requested = []
+        if row.get("RequestedIntervalLevel") is not None:
+            requested.append(f"Requested interval level: {100*row['RequestedIntervalLevel']:g}%")
+        if row.get("ImportantDifference") is not None:
+            requested.append(f"Reference difference: {row['ImportantDifference']:g} logits")
+        _empty(support, " · ".join(requested) or "Shared works could not be verified.")
     support.set_axis_off()
     for i, link in enumerate(links):
         y = 1-(i+.5)/len(links)
@@ -183,23 +398,128 @@ def _rater_dff_figure(analysis):
         support.text(.585, y, count, transform=support.transAxes, ha='center', va='center',
                      bbox=dict(facecolor='white', edgecolor='none', pad=2), fontsize=9)
     fig.suptitle(rater_dff.TITLE)
-    fig.supxlabel(textwrap.fill(rater_dff.NOTE, 110), fontsize=8)
+    if style == "halfeye" and row["SE"] is not None:
+        note += " Shading shows a normal approximation from the retained estimate and SE."
+    cue = "Positive values mean the first rater is relatively stricter in the first group." if row["Estimate"] is not None else ""
+    if style == "halfeye" and row["SE"] is not None:
+        cue += " Shading shows a normal approximation."
+    figure_note(fig, textwrap.fill(note, 110), cue + guide)
     return maps.style_figure(fig)
 
 
-def _forest_point(ax, estimate, low, high, y, color, marker, style, height=.25):
+def _forest_point(ax, estimate, low, high, y, color, marker, style, height=.25, *, se=None):
     if pd.isna(estimate):
         return
     if pd.isna(low) or high == low:
         ax.plot(estimate, y, marker=marker, color=color, linestyle='none')
         return
     ax.errorbar(estimate, y, xerr=[[estimate-low], [high-estimate]], fmt=marker, capsize=4, color=color)
-    if style == 'halfeye':
-        # Normal confidence approximation from the retained Wald SE, not draws.
-        from scipy.stats import norm
-        se = (high-low)/(2*norm.ppf(.975))
+    if style == 'halfeye' and pd.notna(se) and se > 0:
         x = np.linspace(estimate-3.5*se, estimate+3.5*se, 161)
         ax.fill_between(x, y, y-height*np.exp(-.5*((x-estimate)/se)**2), color=color, alpha=.25)
+
+
+def _contrast_figure(analysis, entry, view, presentation):
+    """Use the same qualification, target order and notes as the public table."""
+    settings = entry["settings"]
+    facet = settings["facet"]
+    pair = settings.get("difference")
+    named = "contrasts" in settings
+    if view == "difference" and not (pair or named):
+        raise ValueError("Request a difference or named contrasts to plot comparisons")
+    if view == "levels" and (named or analysis["result"]["config"]["method"] == "JMLE"):
+        raise ValueError("Level views require an MML request for facet levels or a pair")
+    frame, note = interval_reporting.interval_table(analysis, entry, display=True)
+
+    pair_only = bool(pair) and view != "levels"
+    if pair_only:
+        frame = contrast_intervals.requested_rows(settings, frame)
+    notices = {item["target"]: item for item in interval_precision.notices(
+        analysis["result"], entry, frame)}
+    labels = []
+    for i, row in enumerate(frame.itertuples()):
+        label = interval_reporting.contrast_label(analysis, settings, row.Target)
+        if pair and not pair_only and i == len(frame)-1:
+            label += " (difference)"
+        if row.Use == "Fixed":
+            label += " (fixed)"
+        label = textwrap.fill(label, 23, break_on_hyphens=False)
+        support = getattr(row, "AssignmentSupport", "")
+        if support == "population_dependent":
+            label += "\n(common population\nrequired)"
+        elif support == "unverified":
+            label += "\n(support unverified)"
+        labels.append(label)
+    # Allow long labels and held rows to occupy more than one line.
+    heights = [max(.45, .19*(label.count("\n")+1)+.16,
+                   .66 if row.Use == "Withheld" or row.Target in notices else 0.)
+               for label, row in zip(labels, frame.itertuples())]
+    y = np.cumsum(heights) - np.asarray(heights)/2
+    caption = textwrap.fill(note, 100, break_on_hyphens=False)
+    height = 1.29 + sum(heights)  # Two header lines at manuscript width.
+    if presentation == "explained":
+        height += .32
+    fig = Figure(figsize=(7.5, height), layout="constrained")
+    ax, values = fig.subplots(1, 2, width_ratios=(1.4, 1))
+    values.set_axis_off()
+    values.set_xlim(0, 1)
+    for axis in (ax, values):
+        axis.set_ylim(sum(heights), 0)
+    ax.set_yticks(y, labels)
+    for tick in ax.get_yticklabels():
+        tick.set_parse_math(False)
+    shown = frame.CIEligible | frame.Use.eq("Fixed")
+    if shown.any():
+        ax.axvline(0, color="#777777", linestyle="--", linewidth=.85, zorder=0)
+        direction = "higher" if analysis["result"]["config"]["facet_signs"][facet] > 0 else "lower"
+        if pair_only:
+            label = f"{facet} (logits) · Positive = {direction} scores for {pair[0]}"
+            if len(label) > 53:
+                label = f"{facet} (logits)\nPositive = {direction} scores for the first level"
+        elif named:
+            label = f"{facet} severity contrast (logits)"
+        else:
+            label = f"{facet} coefficient (logits)\nHigher values predict {direction} scores"
+        ax.set_xlabel(label, fontsize=9, parse_math=False)
+    else:
+        ax.set_xticks([])
+        scale = "severity contrast" if named else "coefficient"
+        if pair_only:
+            scale += " difference"
+        ax.set_xlabel(f"{facet} {scale}", fontsize=9, parse_math=False)
+    pct = interval_reporting.interval_percent(settings["level"])
+    if frame.CIEligible.any():
+        values.set_title(f"Estimate\n[{pct}% exploratory interval]", fontsize=9)
+    else:
+        values.set_title(f"Requested level\n{pct}%", fontsize=9)
+    for i, (pos, row) in enumerate(zip(y, frame.itertuples())):
+        if not row.CIEligible and row.Use != "Fixed":
+            ax.text(.5, pos, textwrap.fill(row.Reason, 42),
+                    transform=ax.get_yaxis_transform(), ha="center", va="center",
+                    fontsize=8, backgroundcolor="white", parse_math=False)
+            values.text(.5, pos, "Interval withheld", ha="center", va="center", fontsize=9)
+            continue
+        fixed = row.Use == "Fixed"
+        _forest_point(ax, row.Estimate, row.Lower, row.Upper, pos, "#344955" if fixed else maps.PRIMARY,
+                      "D" if fixed else "o", "forest")
+        item = notices.get(row.Target) if not pair or i == len(frame)-1 else None
+        text = interval_reporting.brief_number(row.Estimate)
+        if row.CIEligible:
+            limits = interval_reporting.brief_interval(row)
+            if len(text) + len(limits) > 30:
+                limits = limits.replace(", ", ",\n") if len(limits) > 30 else limits
+                text += "\n" + limits
+            else:
+                text += " " + limits
+        values.text(.5, pos, text, ha="center", va="bottom" if item else "center", fontsize=9)
+        if item:
+            warning = ("Including zero depends on precision" if item["lower"] is not None
+                       else "Near zero. Finer check unavailable.")
+            values.text(.5, pos, warning, ha="center", va="top", fontsize=8, fontstyle="italic")
+    fig.suptitle(f"Requested intervals · {facet}", parse_math=False)
+    # Direction, holds and precision notices are already adjacent to the data.
+    figure_note(fig, caption)
+    return maps.style_figure(fig)
 
 
 def _anchor_sensitivity_figure(analysis, *, view='levels', style='forest', levels=None):
@@ -207,8 +527,12 @@ def _anchor_sensitivity_figure(analysis, *, view='levels', style='forest', level
     project.validate_analysis(analysis)
     if 'anchor_sensitivity' not in analysis:
         raise ValueError('No retained anchor sensitivity analysis')
+    if view == "support":
+        if levels is not None or style != "forest":
+            raise ValueError("Anchor support uses the saved pair and has no distribution style")
+        return _anchor_support_figure(analysis)
     if view not in ('levels', 'difference') or style not in ('forest', 'halfeye'):
-        raise ValueError("Use view='levels'|'difference' and style='forest'|'halfeye'")
+        raise ValueError("Use view='levels'|'difference'|'support' and style='forest'|'halfeye'")
     if view == 'difference':
         if levels is not None:
             raise ValueError('levels selects individual levels; the difference is retained from the analysis')
@@ -226,7 +550,7 @@ def _anchor_sensitivity_figure(analysis, *, view='levels', style='forest', level
     heights = [max(2.2, .32*len(rows)+1.5) for _, rows in groups]
     fig = Figure(figsize=(11, sum(heights)+1.7), layout='constrained')
     axes = fig.subplots(len(groups), 1, squeeze=False, gridspec_kw={'height_ratios': heights}).ravel()
-    colors = ('#0072b2', '#d55e00', '#009e73', '#cc79a7', '#e69f00', '#56b4e9', '#000000', '#6a3d9a')
+    colors = maps.COLORS
     markers = ('o', 's', '^', 'D', 'v', 'P', 'X', '*')
     spacing = .7/len(levels)
     for ax, (name, rows) in zip(axes, groups, strict=True):
@@ -238,12 +562,12 @@ def _anchor_sensitivity_figure(analysis, *, view='levels', style='forest', level
             fixed = block.index[block.Status.eq('fixed')].tolist()
             if fixed:
                 notes.append('Fixed: ' + ', '.join(fixed))
-            ticks.append(textwrap.fill(basis + ('\n' + '; '.join(notes) if notes else ''), 40))
+            ticks.append(basis.replace('_', ' ').capitalize() + ('\n' + textwrap.fill('; '.join(notes), 40) if notes else ''))
             for i, label in enumerate(levels):
                 row = block.loc[label]
                 y = j + (i-(len(levels)-1)/2)*spacing
                 _forest_point(ax, row.Estimate, row.Lower, row.Upper, y, colors[i % len(colors)],
-                              markers[i % len(markers)], style, height=spacing*.8)
+                              markers[i % len(markers)], style, height=spacing*.8, se=row.SE)
         for i, label in enumerate(levels):
             ax.plot([], [], marker=markers[i % len(markers)], color=colors[i % len(colors)], linestyle='none', label=label)
         ax.legend(loc='best', ncol=min(4, len(levels)), fontsize=9)
@@ -261,7 +585,10 @@ def _anchor_sensitivity_figure(analysis, *, view='levels', style='forest', level
     if style == 'halfeye':
         note += ' Shading: normal approximation from estimate and SE, not posterior or empirical draws.'
     fig.suptitle('Rater levels · ' + ('color-coded forest' if style == 'forest' else 'normal-approximation half-eyes'))
-    fig.supxlabel(textwrap.fill(note, 115), fontsize=8)
+    cue = "Origins may differ. Interval overlap cannot establish a difference."
+    if style == "halfeye":
+        cue += " Shading shows a normal approximation."
+    figure_note(fig, textwrap.fill(note, 115), cue)
     return maps.style_figure(fig)
 
 
@@ -280,21 +607,22 @@ def _anchor_difference_figure(analysis, *, style='forest'):
                              Lower=None, Upper=None, Reason=scenario["reason"] or "Intervals not retained"))
     fig = Figure(figsize=(11, max(4.5, .7 * len(rows) + 2)), layout='constrained')
     ax = fig.subplots()
-    colors = {"shared_calibration": "#d88627", "conditional": "#2563eb", "no_anchors": "#2176ae"}
+    colors = {"shared_calibration": maps.ACCENT, "conditional": maps.SECONDARY, "no_anchors": maps.PRIMARY}
     labels = []
     for index, row in enumerate(rows):
-        label = row["Scenario"] + " · " + row["Basis"]
+        label = row["Scenario"]
+        if row["Basis"] != "no_anchors" or label != anchor_sensitivity.REFERENCE:
+            label += " · " + row["Basis"].replace("_", " ")
         if row["Reason"]:
             label += "\n" + row["Reason"]
         labels.append(textwrap.fill(label, 48))
         if row["Estimate"] is not None:
             x = row["Estimate"]
             color = colors.get(row["Basis"], "#64748b")
-            _forest_point(ax, x, row["Lower"], row["Upper"], index, color, 'o', style)
+            _forest_point(ax, x, row["Lower"], row["Upper"], index, color, 'o', style, se=row.get("SE"))
+    guide = ""
     if any(row["Estimate"] is not None for row in rows):
-        ax.axvline(0, color='#64748b', linewidth=.8)
-        if entry.get("important_difference") is not None:
-            ax.axvline(entry["important_difference"], color='#64748b', linestyle='--', linewidth=.8)
+        guide = _difference_guides(ax, entry.get("important_difference"))
     else:
         ax.set_xticks([])
         ax.text(.5, .5, 'Contrast withheld', transform=ax.transAxes, ha='center', va='center')
@@ -304,11 +632,14 @@ def _anchor_difference_figure(analysis, *, style='forest'):
     fig.suptitle('Anchor sensitivity · 95% model-based intervals when available')
     note = ('Conditional intervals hold anchors fixed; shared intervals include calibration, receiving and cross terms. '
             'CoverageQualified=False. Sampling-error propagation does not correct drift in the anchored raters.')
-    if entry.get("important_difference") is not None:
-        note += f' Dashed line: prespecified important difference = {entry["important_difference"]:g} logits.'
+    note += guide
     if style == 'halfeye':
         note += ' Shading: normal approximation from estimate and SE, not posterior or empirical draws.'
-    fig.supxlabel(textwrap.fill(note, 110), fontsize=8)
+    has_interval = any(pd.notna(row["Lower"]) for row in rows)
+    cue = "Intervals do not account for anchor drift." if has_interval else ""
+    if style == "halfeye" and has_interval:
+        cue += " Shading shows a normal approximation."
+    figure_note(fig, textwrap.fill(note, 110), cue + guide)
     return maps.style_figure(fig)
 
 
@@ -345,7 +676,9 @@ def _facet_estimates_figure(analysis, *, facet=None, rater_default=False, top_n=
     result, diagnostics = _require_mfrm(analysis, 'rater_severity' if rater_default else 'facet')
     fnames = list(result.get('config', {}).get('facet_names') or [])
     if rater_default and facet is None:
-        facet = 'Rater' if 'Rater' in fnames else (fnames[0] if fnames else None)
+        facet = rater_facet(analysis)
+        if facet is None:
+            raise ValueError("Specify facet= for the rater profile when no rater facet is identified")
     raw = diagnostics.get('measures')
     extra = raw['Facet'].astype(str).unique() if isinstance(raw, pd.DataFrame) and 'Facet' in raw.columns else ()
     _validate_facet_choice(facet, result, extra)
@@ -355,7 +688,7 @@ def _facet_estimates_figure(analysis, *, facet=None, rater_default=False, top_n=
     if facet is not None:
         positive = result['config'].get('facet_signs', {}).get(facet, -1) > 0 or facet == 'Person'
         xlabel += ' · higher values ' + ('raise' if positive else 'lower') + ' expected scores'
-        if rater_default and facet.casefold() == 'rater':
+        if rater_default and (facet.casefold() == 'rater' or facet == rater_facet(analysis)):
             title_base = 'Rater leniency profile' if positive else 'Rater severity profile'
         title_base += f' · {facet}'
 
@@ -365,27 +698,18 @@ def _facet_estimates_figure(analysis, *, facet=None, rater_default=False, top_n=
     if hold_reason == output_qualification.OPTIMIZER_TERMINATION_HOLD_REASON:
         _empty(ax, 'Withheld: ' + maps.map_caution(result))
         fig.suptitle(title_base)
-        fig.supxlabel(textwrap.fill(maps.map_caution(result), 110), fontsize=8)
+        figure_note(fig, textwrap.fill(maps.map_caution(result), 110))
         return maps.style_figure(fig)
 
-    q = engine.qualify_measures_for_reporting(
-        raw if isinstance(raw, pd.DataFrame) else pd.DataFrame(),
-        result,
-        obs_df=diagnostics.get('obs'),
-    )
+    report = MeasureReport(result, diagnostics)
+    q = report.qualified
     if q.empty or not {'Facet', 'Level', 'Estimate'}.issubset(q.columns):
         _empty(ax, 'No facet-level estimates available')
         fig.suptitle(title_base)
         return maps.style_figure(fig)
 
-    q['Estimate'] = pd.to_numeric(q['Estimate'], errors='coerce')
-    rows = q.loc[q['Facet'].astype(str).eq(str(facet)) if facet is not None else ~q['Facet'].astype(str).eq('Person')].copy()
-    if facet == 'Person':
-        for col in ('FiniteJMLEEstimate', 'PersonInferenceReady'):
-            if col in rows.columns:
-                rows = rows.loc[~rows[col].eq(False).fillna(False)]
-    if 'UnboundedFacetEstimate' in rows.columns:
-        rows = rows.loc[~rows['UnboundedFacetEstimate'].eq(True).fillna(False)]
+    rows = report.plot_rows(facet)
+    rows['Estimate'] = pd.to_numeric(rows['Estimate'], errors='coerce')
     rows = rows.loc[np.isfinite(rows['Estimate'])].copy()
     if rows.empty:
         _empty(ax, 'No finite estimates available for the selected facet')
@@ -400,6 +724,7 @@ def _facet_estimates_figure(analysis, *, facet=None, rater_default=False, top_n=
     rows = rows.assign(_f_ord=rows['Facet'].astype(str).map(lambda f: facet_order.get(f, 999)))
     rows = rows.sort_values(['_f_ord', 'Estimate'], kind='mergesort').drop(columns=['_f_ord']).reset_index(drop=True)
 
+    ax.set_ylim(-.55, len(rows) - .45)
     ax.axvline(0, color='#8593a4', linestyle='--', linewidth=.8, zorder=1)
     multi_facet = rows['Facet'].astype(str).nunique() > 1
     ci_ok = (
@@ -412,7 +737,6 @@ def _facet_estimates_figure(analysis, *, facet=None, rater_default=False, top_n=
         sub = rows.loc[rows['Facet'].astype(str).eq(fname)]
         color = maps.COLORS[idx % len(maps.COLORS)]
         sub_ci = sub.loc[ci_ok.loc[sub.index]]
-        sub_pt = sub.loc[~ci_ok.loc[sub.index]]
         if not sub_ci.empty:
             x = sub_ci['Estimate'].to_numpy(dtype=float)
             lo = pd.to_numeric(sub_ci['EffectiveCI_Lower'], errors='coerce').to_numpy(dtype=float)
@@ -421,33 +745,43 @@ def _facet_estimates_figure(analysis, *, facet=None, rater_default=False, top_n=
                 x, sub_ci['_y'].to_numpy(), xerr=np.vstack([np.maximum(0., x - lo), np.maximum(0., hi - x)]),
                 fmt='o', color=color, capsize=3, markersize=5.5, linewidth=1.1, label=fname if multi_facet else 'Screening interval',
             )
-        if not sub_pt.empty:
-            ax.scatter(
-                sub_pt['Estimate'].to_numpy(dtype=float), sub_pt['_y'].to_numpy(),
-                marker='D', s=42, color=color, edgecolors='#1e293b', linewidths=.7, zorder=4,
-                label=(f'{fname} (point only)' if multi_facet else 'Point only (fixed / withheld SE)'),
-            )
+        for fixed, marker, status in ((True, 'D', 'Fixed'), (False, 'o', 'Point only')):
+            points = sub.loc[~ci_ok.loc[sub.index] & sub.Fixed.eq(fixed)]
+            if not points.empty:
+                ax.scatter(points.Estimate, points['_y'], marker=marker, s=42, zorder=4,
+                           facecolors=color if fixed else 'white', edgecolors=color,
+                           label=f'{fname} ({status})' if multi_facet else status)
         artist = ax.scatter(sub['Estimate'].to_numpy(dtype=float), sub['_y'].to_numpy(), s=1, alpha=0)
         maps._record_points(fig, artist, sub)
 
-    ylabels = [
-        (f"{r.Facet}: {r.Level}" if multi_facet else str(r.Level))[:28]
-        for r in rows.itertuples(index=False)
-    ]
-    ax.set_yticks(rows['_y'].to_numpy(), ylabels)
+    ylabels = []
+    for row, has_interval in zip(rows.itertuples(), ci_ok, strict=True):
+        label = f"{row.Facet}: {row.Level}" if multi_facet else str(row.Level)
+        width = max(14, 28 * len(label) // max(1, _label_width(label)))
+        label = textwrap.fill(label, width, drop_whitespace=False, break_on_hyphens=False)
+        if not has_interval:
+            label += '\n(fixed)' if row.Fixed else '\n(point only)'
+        ylabels.append(label)
+    lines = max(label.count('\n') + 1 for label in ylabels)
+    fig.set_figheight(max(3.2, 1.5 + (.20 * lines + .06) * len(rows)))
+    ax.set_yticks(rows['_y'].to_numpy(), ylabels, parse_math=False)
     ax.invert_yaxis()
-    ax.set_xlabel(xlabel)
-    if multi_facet or (ci_ok.any() and (~ci_ok).any()):
+    ax.set_xlabel(xlabel, parse_math=False)
+    if multi_facet:
         ax.legend(fontsize=8, loc='best', frameon=False)
-    fig.suptitle(title_base)
+    fig.suptitle(title_base, parse_math=False)
     trunc_note = f' Showing top {top_n} levels by |Estimate|.' if truncated else ''
-    caution = maps.map_caution(result)
     band_note = (
         'Exploratory screening bands (screening_only; SupportsFormalInference=FALSE).'
         if ci_ok.any()
-        else 'Uncertainty intervals withheld; showing point estimates only.'
+        else 'No screening intervals are shown.'
     )
-    fig.supxlabel(textwrap.fill((band_note + trunc_note + (' ' + caution if caution else '')).strip(), 115), fontsize=8)
+    cue = "Bands are exploratory." if ci_ok.any() else "No screening intervals."
+    if rows.Fixed.any():
+        band_note += ' Diamonds mark fixed values.'
+    if (~ci_ok & ~rows.Fixed).any():
+        band_note += ' Open circles mark point estimates without an interval.'
+    maps.diagnostic_note(fig, result, band_note + trunc_note, cue + trunc_note, compare_locations=True)
     return maps.style_figure(fig)
 
 
@@ -463,7 +797,7 @@ def _step_ladder_figure(analysis, *, level=None):
     }:
         _empty(ax, 'Withheld: ' + maps.map_caution(result))
         fig.suptitle('Step threshold ladder')
-        fig.supxlabel(textwrap.fill(maps.map_caution(result), 110), fontsize=8)
+        figure_note(fig, textwrap.fill(maps.map_caution(result), 110))
         return maps.style_figure(fig)
 
     series_list = _step_series_list(result, level)
@@ -476,7 +810,7 @@ def _step_ladder_figure(analysis, *, level=None):
         xs = np.arange(1, len(steps) + 1)
         max_k = max(max_k, len(steps))
         color = maps.COLORS[idx % len(maps.COLORS)]
-        ax.plot(xs, steps, marker='o', linewidth=1.5, markersize=6, color=color, label=lbl)
+        ax.plot(xs, steps, marker=maps.MARKERS[idx % len(maps.MARKERS)], linewidth=1.5, markersize=6, color=color, label=lbl)
         diffs = np.diff(steps)
         if np.any(diffs < -1e-12):
             disordered_groups += 1
@@ -492,9 +826,8 @@ def _step_ladder_figure(analysis, *, level=None):
         ax.legend(fontsize=8, ncols=min(3, len(series_list) + 1), frameon=False)
     disorder_txt = f' · {disordered_groups} disordered ladder(s)' if disordered_groups else ''
     fig.suptitle('Step threshold ladder' + disorder_txt)
-    caution = maps.map_caution(result)
     note = 'Centered step offsets (logits). Step disorder indicates narrow intermediate modal zones, not an automatic category-merging rule.'
-    fig.supxlabel(textwrap.fill((note + (' ' + caution if caution else '')).strip(), 115), fontsize=8)
+    maps.diagnostic_note(fig, result, note)
     return maps.style_figure(fig)
 
 
@@ -507,20 +840,9 @@ def _bubble_figure(analysis, *, facet=None, statistic='Infit', top_n=60, mnsq_ra
     extra = raw['Facet'].astype(str).unique() if isinstance(raw, pd.DataFrame) and 'Facet' in raw.columns else ()
     _validate_facet_choice(facet, result, extra)
     top_n = max(1, int(top_n))
-    q = engine.qualify_measures_for_reporting(
-        raw if isinstance(raw, pd.DataFrame) else pd.DataFrame(),
-        result,
-        obs_df=diagnostics.get('obs'),
-    )
     fig = Figure(figsize=(9, 4.8), layout='constrained')
     ax = fig.subplots()
-    rows = q.loc[q['Facet'].astype(str).eq(str(facet)) if facet is not None else ~q['Facet'].astype(str).eq('Person')].copy() if not q.empty else pd.DataFrame()
-    if facet == 'Person' and not rows.empty:
-        for col in ('FiniteJMLEEstimate', 'PersonInferenceReady'):
-            if col in rows.columns:
-                rows = rows.loc[~rows[col].eq(False).fillna(False)]
-    if not rows.empty and 'UnboundedFacetEstimate' in rows.columns:
-        rows = rows.loc[~rows['UnboundedFacetEstimate'].eq(True).fillna(False)]
+    rows = MeasureReport(result, diagnostics).plot_rows(facet)
     guard_detail = ''
     if not rows.empty:
         f_statuses = set(rows.get('FitStatus', pd.Series(dtype=str)).astype(str))
@@ -541,7 +863,7 @@ def _bubble_figure(analysis, *, facet=None, statistic='Infit', top_n=60, mnsq_ra
     if rows.empty:
         _empty(ax, 'No finite measure / fit pairs' + (f' ({guard_detail.strip()})' if guard_detail else ''))
         fig.suptitle(f'Diagnostic bubble chart · {statistic}')
-        fig.supxlabel(textwrap.fill((maps.map_caution(result) + guard_detail).strip() or 'Bubble chart unavailable.', 115), fontsize=8)
+        maps.diagnostic_note(fig, result, guard_detail or "Bubble chart unavailable.")
         return maps.style_figure(fig)
 
     ref_x = 0.0 if is_zstd else 1.0
@@ -550,13 +872,20 @@ def _bubble_figure(analysis, *, facet=None, statistic='Infit', top_n=60, mnsq_ra
 
     se_vals = pd.to_numeric(rows.get('ModelSE', np.nan), errors='coerce')
     se_ok = rows.get('SEUse', pd.Series('', index=rows.index)).astype(str).eq('screening_only') & np.isfinite(se_vals) & (se_vals > 0)
-    if se_ok.any():
-        raw_s = se_vals.where(se_ok, float(se_vals.loc[se_ok].min())).to_numpy(dtype=float)
-        size_note = 'Bubble area proportional to screening ModelSE (SupportsFormalInference=FALSE).'
+    # Use one size variable throughout. A missing SE must never look like the smallest SE.
+    if se_ok.all():
+        raw_s = se_vals.to_numpy(dtype=float)
+        size_key = "Size by ModelSE"
+        size_note = "Marker size increases with exploratory ModelSE (SupportsFormalInference=FALSE)."
     else:
-        n_vals = pd.to_numeric(rows.get('N_Fit', 1.0), errors='coerce').fillna(1.0).clip(lower=1.0)
-        raw_s = n_vals.to_numpy(dtype=float)
-        size_note = 'Bubble area proportional to observation count N_Fit (SE withheld).'
+        raw_s = pd.to_numeric(rows.get('N_Fit', pd.Series(np.nan, index=rows.index)),
+                              errors='coerce').to_numpy(dtype=float)
+        size_key = "Size by rating count"
+        size_note = "An exploratory SE is unavailable for at least one point. Marker size reflects rating count (N_Fit) throughout."
+        if not np.isfinite(raw_s).all() or (raw_s <= 0).any():
+            raw_s = np.ones(len(rows))
+            size_key = "Uniform size"
+            size_note = "Incomplete SEs and rating counts prevent size comparisons."
     s_ptp = float(np.ptp(raw_s))
     areas = np.full(len(rows), 130.0) if s_ptp < 1e-12 else 65.0 + 235.0 * (raw_s - float(raw_s.min())) / s_ptp
     rows = rows.assign(_area=areas)
@@ -573,21 +902,51 @@ def _bubble_figure(analysis, *, facet=None, statistic='Infit', top_n=60, mnsq_ra
             continue
         artist = ax.scatter(
             sub[statistic], sub['Estimate'], s=sub['_area'],
-            color=maps.COLORS[idx % len(maps.COLORS)], alpha=.68,
+            color=maps.COLORS[idx % len(maps.COLORS)], marker=maps.MARKERS[idx % len(maps.MARKERS)], alpha=.75,
             edgecolors='#1e293b', linewidths=.8, zorder=3, label=fname,
         )
         maps._record_points(fig, artist, sub)
-        if len(rows) <= 16:
-            for _, r in sub.iterrows():
-                ax.annotate(str(r['Level'])[:18], (r[statistic], r['Estimate']), xytext=(5, 4), textcoords='offset points', fontsize=8)
     ax.set(xlabel=f'Approximate {stat_base} ZSTD' if is_zstd else f'{stat_base} MnSq', ylabel='Measure (logits)')
     ax.set_xlim(*maps.pathway_axis_range(rows, statistic))
     ax.margins(y=.18)
-    ax.legend(loc='best', frameon=False, fontsize=8)
+    if len(rows) <= 16:
+        _label_bubbles(ax, rows, statistic)
+    legend = ax.legend(loc='best', frameon=False, fontsize=8, title=size_key, title_fontsize=9)
+    for marker in legend.legend_handles:
+        marker.set_sizes([35])
     fig.suptitle(f'Diagnostic bubble chart · {statistic}' + (f' · {facet}' if facet else ''))
-    caution = maps.map_caution(result)
-    fig.supxlabel(textwrap.fill(' '.join(p for p in (size_note, guard_detail.strip(), caution) if p), 115), fontsize=8)
+    maps.diagnostic_note(fig, result, size_note + guard_detail, size_note + guard_detail, compare_locations=True)
     return maps.style_figure(fig)
+
+
+def _label_bubbles(ax, rows, statistic):
+    """Separate nearby labels in axis coordinates without moving the observations."""
+    x0, x1 = ax.get_xlim()
+    y0, y1 = ax.get_ylim()
+    x = (rows[statistic].to_numpy() - x0) / (x1 - x0)
+    y = (rows.Estimate.to_numpy() - y0) / (y1 - y0)
+    # Alternate the side of the label around the median. Face inward near the edges.
+    left = ((x >= .28) & (x < np.median(x))) | (x > .72)
+    for side in (True, False):
+        indices = np.flatnonzero(left == side)
+        order = indices[np.argsort(y[indices], kind="stable")]
+        if not len(order):
+            continue
+        gap = min(.07, .92 / len(order))
+        offsets = np.arange(len(order)) * gap
+        positions = np.maximum.accumulate(y[order] - offsets)
+        positions = np.clip(positions, .04, .96 - offsets[-1]) + offsets
+        for i, pos in zip(order, positions, strict=True):
+            row = rows.iloc[i]
+            nearby = x[np.abs(y - pos) < .065]
+            if side:
+                label_x = max(.22, nearby.min(initial=x[i]) - .034)
+            else:
+                label_x = min(.78, nearby.max(initial=x[i]) + .034)
+            ax.annotate(str(row.Level)[:18], (row[statistic], row.Estimate),
+                        xytext=(label_x, pos), textcoords="axes fraction",
+                        ha="right" if side else "left", va="center", fontsize=8,
+                        arrowprops=dict(arrowstyle="-", color="#707b86", lw=.6, shrinkB=6))
 
 
 def _expected_score_figure(analysis, *, level=None):
@@ -602,7 +961,7 @@ def _expected_score_figure(analysis, *, level=None):
         ax = fig.subplots()
         _empty(ax, 'Withheld: ' + maps.map_caution(result))
         fig.suptitle('Expected score curve')
-        fig.supxlabel(textwrap.fill(maps.map_caution(result), 110), fontsize=8)
+        figure_note(fig, textwrap.fill(maps.map_caution(result), 110))
         return maps.style_figure(fig)
     series_list = _step_series_list(result, level)
     rmin = int(result['prep']['rating_min'])
@@ -619,13 +978,13 @@ def _expected_score_figure(analysis, *, level=None):
     for idx, (lbl, steps) in enumerate(series_list):
         probs = engine.category_prob_rsm(eta, np.r_[0., np.cumsum(steps)])
         expected = rmin + probs @ scores
-        ax.plot(eta, expected, linewidth=1.8, color=maps.COLORS[idx % len(maps.COLORS)], label=lbl)
+        ax.plot(eta, expected, linewidth=1.5, label=lbl, **maps.curve_style(idx))
     ax.set(xlabel='Net predictor (logits)', ylabel='Expected score', ylim=(rmin - 0.15, rmax + 0.15))
     if len(series_list) > 1:
         ax.legend(fontsize=8, ncols=min(3, len(series_list)), frameon=False)
     title_lbl = series_list[0][0] if len(series_list) == 1 else f"PCM · {result['config']['step_facet']} levels"
     fig.suptitle(f'{title_lbl} · expected score curve')
-    fig.supxlabel(textwrap.fill(maps.map_caution(result) or 'Model-implied expected score E[X | eta] on the original rating scale.', 115), fontsize=8)
+    maps.diagnostic_note(fig, result, "Model-implied expected score on the original rating scale.")
     return maps.style_figure(fig)
 
 
@@ -641,7 +1000,7 @@ def _information_figure(analysis, *, level=None):
         ax = fig.subplots()
         _empty(ax, 'Withheld: ' + maps.map_caution(result))
         fig.suptitle('Information and conditional SE')
-        fig.supxlabel(textwrap.fill(maps.map_caution(result), 110), fontsize=8)
+        figure_note(fig, textwrap.fill(maps.map_caution(result), 110))
         return maps.style_figure(fig)
     series_list = _step_series_list(result, level)
     all_steps = np.concatenate([s for _, s in series_list])
@@ -657,18 +1016,16 @@ def _information_figure(analysis, *, level=None):
         info = np.maximum((probs * (ks - mean_k[:, None]) ** 2).sum(axis=1), 1e-12)
         sem = 1.0 / np.sqrt(info)
         sem_interior_max = max(sem_interior_max, float(np.percentile(sem, 90)) * 1.35)
-        color = maps.COLORS[idx % len(maps.COLORS)]
-        left.plot(eta, info, linewidth=1.7, color=color, label=lbl)
-        right.plot(eta, sem, linewidth=1.7, color=color, label=lbl)
+        left.plot(eta, info, linewidth=1.5, label=lbl, **maps.curve_style(idx))
+        right.plot(eta, sem, linewidth=1.5, label=lbl, **maps.curve_style(idx))
     left.set(xlabel='Net predictor (logits)', ylabel='Fisher information I(eta)', title='Category information', ylim=(0, None))
     right.set(xlabel='Net predictor (logits)', ylabel='Conditional SE (logits)', title='Conditional SE = 1 / sqrt(I)', ylim=(0, min(8.0, sem_interior_max)))
     if len(series_list) > 1:
         left.legend(fontsize=8, frameon=False)
     title_lbl = series_list[0][0] if len(series_list) == 1 else f"PCM · {result['config']['step_facet']} levels"
     fig.suptitle(f'{title_lbl} · information and conditional SE')
-    caution = maps.map_caution(result)
     note = 'Single-observation Fisher information and conditional SE holding calibration parameters fixed (screening_only; SupportsFormalInference=FALSE).'
-    fig.supxlabel(textwrap.fill((note + (' ' + caution if caution else '')).strip(), 115), fontsize=8)
+    maps.diagnostic_note(fig, result, note, "Exploratory SE for one rating with calibration held fixed.")
     return maps.style_figure(fig)
 
 
@@ -678,14 +1035,14 @@ def _fair_average_figure(analysis, *, facet=None, statistic='FairM', top_n=60):
     _validate_facet_choice(facet, result, report_tables.keys())
     metric = 'FairZ' if statistic == 'FairZ' else 'FairM'
     target_facets = [str(facet)] if facet is not None else [f for f in result['config']['facet_names'] if f in report_tables]
-    qualified = desktop._fair_average_table(analysis)
+    qualified = fair_scores(analysis)
     fig = Figure(figsize=(9, 4.8), layout='constrained')
     ax = fig.subplots()
     if qualified is None:
         _empty(ax, 'Fair-average table is unavailable')
         fig.suptitle('Fair vs observed average')
         return maps.style_figure(fig)
-    df = qualified[1].loc[qualified[1].Facet.isin(target_facets)].copy()
+    df = qualified.loc[qualified.Facet.isin(target_facets)].copy()
     df['ObservedAverage'] = pd.to_numeric(df['ObservedAverage'], errors='coerce')
     fallback_note = ''
     if metric not in df.columns or not np.isfinite(pd.to_numeric(df[metric], errors='coerce')).any():
@@ -712,18 +1069,29 @@ def _fair_average_figure(analysis, *, facet=None, statistic='FairM', top_n=60):
         sub = df.loc[df['Facet'].astype(str).eq(fname)]
         artist = ax.scatter(
             sub['ObservedAverage'], sub[metric], s=58,
-            color=maps.COLORS[idx % len(maps.COLORS)], edgecolors='white', linewidths=.7, zorder=3, label=fname,
+            color=maps.COLORS[idx % len(maps.COLORS)], marker=maps.MARKERS[idx % len(maps.MARKERS)],
+            edgecolors='white', linewidths=.7, zorder=3, label=fname,
         )
         maps._record_points(fig, artist, sub)
-        if len(df) <= 16:
-            for _, r in sub.iterrows():
-                ax.annotate(str(r['Level'])[:18], (r['ObservedAverage'], r[metric]), xytext=(5, 4), textcoords='offset points', fontsize=8)
+    if len(df) <= 16:
+        # Place labels away from the identity line. Move text only, never points.
+        spacing = .047 * (hi - lo + 2 * pad)
+        for above, side in df.groupby(df[metric] >= df.ObservedAverage):
+            direction = 1 if above else -1
+            limit = (hi if above else -lo) + .75 * pad
+            last = -np.inf
+            for i, (_, r) in enumerate(side.sort_values(metric, ascending=bool(above)).iterrows()):
+                x, y = r['ObservedAverage'], r[metric]
+                last = min(max(direction * y, last + spacing), limit - (len(side) - i - 1) * spacing)
+                ax.annotate(str(r['Level'])[:18], (x, y), xytext=(x - direction * pad * .48, direction * last),
+                            ha='right' if above else 'left', va='center', fontsize=8,
+                            bbox=dict(facecolor='white', edgecolor='none', pad=.5),
+                            arrowprops=dict(arrowstyle='-', color='#666666', lw=.55, shrinkB=4))
     ax.set(xlim=(lo - pad, hi + pad), ylim=(lo - pad, hi + pad), xlabel='Observed average score', ylabel=f'Fair average ({metric})')
     ax.legend(fontsize=8, loc='best', frameon=False)
     fig.suptitle(f'Fair ({metric}) vs observed average' + (f' · {facet}' if facet else ''))
-    caution = maps.map_caution(result)
     note = 'Vertical segments show score-scale adjustment for partner-facet context.'
-    fig.supxlabel(textwrap.fill(' '.join(p for p in (note, fallback_note, caution) if p), 115), fontsize=8)
+    maps.diagnostic_note(fig, result, " ".join((note, fallback_note)), fallback_note, compare_locations=True)
     return maps.style_figure(fig)
 
 
@@ -785,9 +1153,9 @@ def _unexpected_figure(analysis, *, top_n=25):
         ax.plot([0, z_i], [y_i, y_i], color='#cbd5e1', linewidth=1.1, zorder=2)
     pos = zs >= 0
     if np.any(pos):
-        ax.scatter(zs[pos], ys[pos], color='#d88627', s=52, zorder=3, label='Higher than expected (z > 0)')
+        ax.scatter(zs[pos], ys[pos], color=maps.ACCENT, s=52, zorder=3, label='Higher than expected (z > 0)')
     if np.any(~pos):
-        ax.scatter(zs[~pos], ys[~pos], color='#2176ae', s=52, zorder=3, label='Lower than expected (z < 0)')
+        ax.scatter(zs[~pos], ys[~pos], color=maps.PRIMARY, s=52, zorder=3, label='Lower than expected (z < 0)')
     ax.set_yticks(ys, labels, fontsize=8)
     ax.set_xlabel('Standardized residual (StdResidual)')
     lim = max(3.3, float(np.max(np.abs(zs))) * 1.12)
@@ -795,7 +1163,9 @@ def _unexpected_figure(analysis, *, top_n=25):
     ax.legend(fontsize=8, loc='best', frameon=False)
     fig.suptitle('Unexpected responses · standardized residuals')
     excl_note = f' Excluded {n_excluded} zero-variance/boundary row(s).' if n_excluded else ''
-    fig.supxlabel(textwrap.fill((rule_note + excl_note + ' ' + maps.map_caution(result)).strip(), 115), fontsize=8)
+    cue = (f"Showing {len(shown)} of {n_ge2} ratings with |z| ≥ 2." if n_ge2
+           else f"All |z| < 2. Showing the {len(shown)} largest absolute residuals.")
+    maps.diagnostic_note(fig, result, rule_note + excl_note, cue + excl_note)
     return maps.style_figure(fig)
 
 
@@ -826,18 +1196,83 @@ def _residual_qq_figure(analysis):
     for gy in (-2.0, 2.0):
         ax.axhline(gy, color='#cbd5e1', linestyle=':', linewidth=.8)
     q_rows = pd.DataFrame({'Person': ordered.index, 'TheoreticalQuantile': theo, 'SampleQuantile': samp})
-    artist = ax.scatter(theo, samp, color='#2176ae', s=46, alpha=.85, edgecolors='white', linewidths=.6, zorder=3, label=f'Persons (n = {n})')
+    artist = ax.scatter(theo, samp, color=maps.PRIMARY, s=46, alpha=.85, edgecolors='white', linewidths=.6, zorder=3, label=f'Persons (n = {n})')
     maps._record_points(fig, artist, q_rows)
     ax.set(xlabel='Theoretical N(0, 1) quantile', ylabel='Person residual sum(z) / sqrt(n)', xlim=(lo - .15, hi + .15), ylim=(lo - .15, hi + .15))
     ax.legend(fontsize=8, loc='upper left', frameon=False)
     fig.suptitle('Normal Q-Q of person standardized residuals')
     excl_txt = f' Excluded {n_excluded} boundary/zero-variance observation(s).' if n_excluded else ''
     note = f'Aggregated across ratings per interior person (n = {n}). Discrete polytomous ratings yield approximate normality.{excl_txt}'
-    fig.supxlabel(textwrap.fill((note + ' ' + maps.map_caution(result)).strip(), 115), fontsize=8)
+    maps.diagnostic_note(fig, result, note, excl_txt)
     return maps.style_figure(fig)
 
 
-def _pca_loadings_figure(analysis, *, facet=None, top_n=30):
+def _pca_circle(pca, facet, top_n):
+    """Map residual columns onto the first two components of the retained PCA."""
+    from matplotlib import colormaps
+    from matplotlib.patches import Circle
+
+    if not basic._is_int(top_n) or top_n < 1:
+        raise ValueError("top_n must be a positive integer")
+    loadings = pca['loadings']
+    xy = loadings[['PC1', 'PC2']].apply(pd.to_numeric, errors='coerce')
+    # A positive-definiteness correction can raise the diagonal above 1.
+    # Convert loadings to correlations using *all* variance of each column.
+    cor = pca.get('cor_matrix')
+    if isinstance(cor, pd.DataFrame):
+        variance = np.diag(cor.loc[xy.index, xy.index].to_numpy(dtype=float))
+        xy = xy.div(np.sqrt(np.where(variance > 0, variance, np.nan)), axis=0)
+    xy = xy.loc[np.isfinite(xy).all(axis=1)]
+    if xy.empty:
+        return None
+    quality = xy.pow(2).sum(axis=1)
+    if (quality > 1 + 1e-7).any():
+        return None  # A legacy record may lack the corrected diagonal.
+    shown = xy.loc[quality.nlargest(top_n).index]
+    nside = max((shown.PC1 < 0).sum(), (shown.PC1 >= 0).sum())
+    height = max(5.6, .23*nside + 1.6)
+    # Horizontal space inside the axes keeps long identifiers clear of the y title.
+    margin = .17 * max(len(str(name)) for name in shown.index) / (height - 1)
+    fig = Figure(figsize=(height + margin*(height-1), height), layout='constrained')
+    ax = fig.subplots()
+    ax.set_aspect('equal')
+    ax.add_patch(Circle((0, 0), 1, fill=False, edgecolor='#77838a', lw=1))
+    ax.plot([-1, 1], [0, 0], ls='--', lw=.75, color='#9aa8b5', zorder=0)
+    ax.axvline(0, ls='--', lw=.75, color='#9aa8b5', zorder=0)
+    # Muted unlabelled columns keep the full pattern visible.
+    rest = xy.drop(shown.index)
+    ax.scatter(rest.PC1, rest.PC2, s=15, color='#a5b2bb', alpha=.8, zorder=2)
+    cmap = colormaps['viridis']
+    for name, (x, y) in shown.iterrows():
+        ax.annotate('', xy=(x, y), xytext=(0, 0),
+                    arrowprops=dict(arrowstyle='-|>', lw=1.4, shrinkA=0, shrinkB=0,
+                                    color=cmap(.05 + .68*quality[name]), mutation_scale=11))
+    # Place labels in two ordered margins. Keep endpoints at their exact coordinates.
+    for side in (-1, 1):
+        part = shown.loc[shown.PC1.lt(0) == (side < 0)].sort_values('PC2')
+        spacing = min(.105, 1.88/max(1, len(part)-1))
+        last = -1.0 - spacing
+        for j, (name, (x, y)) in enumerate(part.iterrows()):
+            last = min(max(y*1.15, last+spacing), 1 - (len(part)-1-j)*spacing)
+            ax.annotate(str(name), xy=(x, y), xytext=(side*1.07, last),
+                        ha='left' if side > 0 else 'right', va='center', fontsize=8.5,
+                        parse_math=False, arrowprops=dict(arrowstyle='-', color='#a2acb3',
+                                                         lw=.65, shrinkA=3, shrinkB=4))
+    ev = np.asarray(pca['eigenvalues'], dtype=float)
+    pct = ev[:2] / ev.sum() * 100
+    ticks = [-1, -.5, 0, .5, 1]
+    ax.set(xlim=(-1.1-margin, 1.1+margin), ylim=(-1.07, 1.07), xticks=ticks, yticks=ticks,
+           xlabel=f'Dim 1 ({pct[0]:.1f}%)', ylabel=f'Dim 2 ({pct[1]:.1f}%)')
+    fig.suptitle('Residual PCA · correlation circle' + (f' · {facet}' if facet else ''))
+    figure_note(fig, f'Arrows show the {len(shown)} best represented of {len(xy)} residual columns. '
+                'Coordinates are correlations with the first two components. Longer, lighter arrows '
+                'indicate greater squared correlation summed over these axes. Gray points are other columns. '
+                'Axis signs are arbitrary. Check residual overlap and stability before interpreting groups.',
+                'Longer arrows indicate better representation on these two axes. Axis signs are arbitrary.')
+    return maps.style_figure(fig)
+
+
+def _pca_loadings_figure(analysis, *, facet=None, top_n=30, view=None):
     result, diagnostics = _require_mfrm(analysis, 'pca_loadings')
     _validate_facet_choice(facet, result)
     if facet is not None:
@@ -846,6 +1281,16 @@ def _pca_loadings_figure(analysis, *, facet=None, top_n=30):
     else:
         pca = diagnostics.get('pca')
         reason = diagnostics.get('pca_reason', '')
+    frame = pca.get('loadings') if isinstance(pca, dict) else None
+    if (view != 'pc1' and isinstance(frame, pd.DataFrame) and {'PC1', 'PC2'} <= set(frame)
+            and len(pca.get('eigenvalues', ())) >= 2 and np.sum(pca['eigenvalues']) > 0):
+        circle = _pca_circle(pca, facet, top_n)
+        if circle is not None:
+            return circle
+    if view == 'circle':
+        fig = Figure(figsize=(9, 3), layout='constrained')
+        _empty(fig.subplots(), reason or 'Residual PCA circle unavailable: two valid components required.')
+        return maps.style_figure(fig)
     fig = Figure(figsize=(9, 4.8), layout='constrained')
     ax = fig.subplots()
     loadings = pca.get('loadings') if isinstance(pca, dict) else None
@@ -871,47 +1316,228 @@ def _pca_loadings_figure(analysis, *, facet=None, top_n=30):
         ax.plot([0, v_i], [y_i, y_i], color='#cbd5e1', linewidth=1.2, zorder=2)
     pos = vals >= 0
     if np.any(pos):
-        ax.scatter(vals[pos], ys[pos], color='#2176ae', s=54, zorder=3, label='Positive pole (PC1 >= 0)')
+        ax.scatter(vals[pos], ys[pos], color=maps.PRIMARY, s=54, zorder=3, label='Positive pole (PC1 >= 0)')
     if np.any(~pos):
-        ax.scatter(vals[~pos], ys[~pos], color='#d88627', s=54, zorder=3, label='Negative pole (PC1 < 0)')
+        ax.scatter(vals[~pos], ys[~pos], color=maps.ACCENT, s=54, zorder=3, label='Negative pole (PC1 < 0)')
     ax.set_yticks(ys, [str(idx)[:26] for idx in s.index], fontsize=8)
     ax.set(xlabel='Contrast 1 loading (PC1)', xlim=(-1.05, 1.05))
     ax.legend(fontsize=8, loc='best', frameon=False)
     ev1 = float(pca['eigenvalues'][0]) if len(pca.get('eigenvalues', ())) else np.nan
     ev_txt = f' (EV1 = {ev1:.2f})' if np.isfinite(ev1) else ''
     fig.suptitle('Standardized residual PCA · Contrast 1 loadings' + (f' · {facet}' if facet else '') + ev_txt)
-    fig.supxlabel('Inspect substantive content contrasting opposite poles (±0.4 guides) alongside missingness overlap.', fontsize=8)
+    figure_note(fig, "Inspect substantive content contrasting opposite poles (±0.4 guides) alongside missingness overlap.")
     return maps.style_figure(fig)
 
 
-def _bias_ranked_figure(analysis, *, index=0, top_n=30):
+def _label_width(label):
+    """Approximate printed width for choosing line and panel breaks only."""
+    return sum(2 if east_asian_width(c) in ('W', 'F') else 1 for c in str(label))
+
+
+def _interaction_panels(table, settings, *, observed=None, direction=None, style='forest'):
+    """One shared horizontal scale for retained cells, grouped by the second facet."""
+    a, b = settings['facet_a'], settings['facet_b']
+    conditional = observed is not None
+    if conditional:
+        cells = table.rename(columns={'Level A': 'LevelA', 'Level B': 'LevelB', 'Bias Size': 'Estimate'})
+        allowed = cells.Calculation.eq('Interior solution')
+        xlabel = f'Local {a} measure shift (logits)\nPositive = {direction} scores'
+        detail = (f'Positive shifts predict {direction} scores with calibration held fixed. '
+                  'See the diagnostic table for cell status and any exploratory statistics.')
+        cue = 'Exploratory conditional shifts. Calibration held fixed.'
+    else:
+        # The optional contrast has its own target and covariance. It stays in the table.
+        cells = table.loc[table.Kind.eq('cell')]
+        allowed = cells.CIEligible.eq(True)
+        xlabel = 'Additional predictor shift (logits)'
+        pct = interval_reporting.interval_percent(settings['level'])
+        detail = joint.CAUTION + f" Intervals are {pct}% pointwise model approximations."
+        cue = 'Positive interactions raise expected scores. Intervals are exploratory.'
+        if (allowed & cells.Ratings.eq(0)).any():
+            gap_note = ' Squares mark cells with no ratings. Their estimates depend on the model constraints.'
+            detail += gap_note
+            cue += gap_note
+        if style == 'halfeye':
+            detail += ' Shading represents a normal approximation using each retained SE.'
+            cue += ' Shading shows a normal approximation.'
+    ok = allowed & np.isfinite(pd.to_numeric(cells.Estimate, errors='coerce'))
+    if not ok.any():
+        fig = Figure(figsize=(9, 3), layout='constrained')
+        reason = ('No interior conditional bias estimates available' if conditional else
+                  ', '.join(sorted(set(cells.Reason.dropna().astype(str)))))
+        _empty(fig.subplots(), 'Withheld: ' + (reason or 'No eligible cells'))
+        if conditional:
+            fig.suptitle(f'{a} × {b} · conditional shifts', parse_math=False)
+        figure_note(fig, detail)
+        return maps.style_figure(fig)
+    rows = list(cells.LevelA.unique())
+    groups = list(cells.LevelB.unique())
+    if conditional:
+        # A diagnostic row can be absent from an archive even for an observed level.
+        rows = list(dict.fromkeys([*rows, *observed.unique(level=0)]))
+        groups = list(dict.fromkeys([*groups, *observed.unique(level=1)]))
+    ncols = 2 if len(groups) == 4 else min(3, len(groups))
+    if max(map(_label_width, rows)) > 16 or any(_label_width(f'{b} · {group}') > 30 for group in groups):
+        ncols = 1
+    nrows = (len(groups) + ncols - 1) // ncols
+    fig = Figure(figsize=(max(7, 4.35*ncols), max(3.5, 1.2 + .55*len(rows))*nrows),
+                 layout='constrained')
+    axes = fig.subplots(nrows, ncols, squeeze=False, sharex=True)
+    for i, group in enumerate(groups):
+        ax = axes.flat[i]
+        color = maps.COLORS[(0, 3, 4, 1, 2, 5)[i % 6]]
+        subset = cells.loc[(cells.LevelB == group) & ok].set_index('LevelA')
+        ax.axvline(0, color='#66727c', linewidth=.9, linestyle='--', zorder=0)
+        labels = [str(r) for r in rows]
+        ax.set_ylim(len(rows)-.48, -.65)
+        ax.set_ylabel(a, parse_math=False)
+        if len(groups) > 1:
+            ax.set_title(f'{b} · {group}', fontsize=11, parse_math=False)
+        else:
+            ax.set_ylabel(f'{a}  ({b} = {group})', parse_math=False)
+        for y, name in enumerate(rows):
+            if name not in subset.index:
+                status = 'Withheld'
+                if conditional:
+                    status = 'Shift withheld' if (name, group) in observed else 'No ratings'
+                ax.text(.03, y, status, transform=ax.get_yaxis_transform(), va='center',
+                        fontsize=8, backgroundcolor='white')
+                continue
+            row = subset.loc[name]
+            x = float(row.Estimate)
+            if conditional:
+                ax.plot(x, y, marker='o', markersize=6, color=color)
+                displayed = np.round(x, 3)
+                ax.annotate(f'{displayed:+.3f}' if displayed else '0.000', (x, y),
+                            xytext=(0, 9), textcoords='offset points',
+                            color=color, ha='center', fontsize=9, bbox=dict(facecolor='white', edgecolor='none', pad=.5))
+            else:
+                marker = 's' if row.Ratings == 0 else 'o'
+                if row.Ratings == 0:
+                    labels[y] += '\n(no ratings)'
+                _forest_point(ax, x, row.Lower, row.Upper, y, color, marker, style, height=.42, se=row.SE)
+        ax.set_yticks(range(len(rows)), labels, parse_math=False)
+        ax.tick_params(labelbottom=True)
+        if i+ncols >= len(groups):
+            ax.set_xlabel(xlabel, parse_math=False, fontsize=9 if conditional else 10)
+    for ax in list(axes.flat)[len(groups):]:
+        fig.delaxes(ax)
+    from matplotlib.ticker import MaxNLocator
+    axes[0, 0].xaxis.set_major_locator(MaxNLocator(nbins=5, symmetric=True))
+    lo, hi = axes[0, 0].get_xlim()
+    bound = 1.1*max(abs(lo), abs(hi))
+    if conditional:
+        # Keep numerical noise below the three-decimal label resolution.
+        bound = max(bound, .005)
+    axes[0, 0].set_xlim(-bound, bound)
+    fig.suptitle(f"{a} × {b} · " + ('conditional shifts' if conditional else 'joint interaction'), parse_math=False)
+    if not conditional and not ok.all():
+        detail += ' See the source table for withheld cells and reasons.'
+    figure_note(fig, detail, cue)
+    return maps.style_figure(fig)
+
+
+def _bias_empty_reason(entry, table):
+    if table is None or table.empty:
+        return entry['result'].get('_skip_reason') or 'No computed cells'
+    return table['Reason'].iloc[0] if 'Reason' in table else ''
+
+
+def _bias_heatmap(ax, table, settings, observed, direction):
+    """Map qualified shifts and distinguish missing ratings from withheld estimates."""
+    from matplotlib import colormaps
+
+    a, b = settings["facet_a"], settings["facet_b"]
+    values = table["Bias Size"].where(table.Calculation.eq("Interior solution"))
+    pivot = table.assign(value=values).pivot(index="Level A", columns="Level B", values="value")
+    pivot = pivot.reindex(index=pivot.index.union(observed.unique(level=0)),
+                          columns=pivot.columns.union(observed.unique(level=1)))
+    array = np.ma.masked_invalid(pivot.to_numpy(dtype=float))
+    limit = max(1., float(np.max(np.abs(array)))) if array.count() else 1.
+    cmap = colormaps["RdBu_r"].with_extremes(bad="#e1e6ec")
+    artist = ax.imshow(array, cmap=cmap, vmin=-limit, vmax=limit, aspect="auto", interpolation="nearest")
+    mask = np.ma.getmaskarray(array)
+    if mask.any():
+        # A missing diagnostic row in an older archive need not mean no ratings.
+        y, x = np.nonzero(mask)
+        gaps = pd.MultiIndex.from_arrays([pivot.index[y], pivot.columns[x]])
+        rated = gaps.isin(observed)
+        if not rated.all():
+            ax.scatter(x[~rated], y[~rated], marker="o", s=32, facecolors="none",
+                       edgecolors="#344955", label="No ratings")
+        if rated.any():
+            ax.scatter(x[rated], y[rated], marker="x", s=32, color="#344955", label="Shift withheld")
+        ax.legend(loc="lower center", bbox_to_anchor=(.5, 1), ncols=2, fontsize=9, handletextpad=.25)
+    if array.size <= 100:
+        for y, x in zip(*np.nonzero(~mask)):
+            value = array[y, x]
+            ax.text(x, y, f"{value:z.2f}", ha="center", va="center",
+                    color="white" if abs(value) > .65*limit else "#172330", fontsize=9)
+    ax.set_xticks(range(len(pivot.columns)), pivot.columns, rotation=30, ha="right")
+    ax.set_yticks(range(len(pivot.index)), pivot.index)
+    for tick in ax.get_xticklabels() + ax.get_yticklabels():
+        tick.set_parse_math(False)
+    ax.set_xlabel(b, parse_math=False)
+    ax.set_ylabel(a, parse_math=False)
+    bar = ax.figure.colorbar(artist, ax=ax)
+    bar.set_label(f"Local {a} shift (logits)\nPositive = {direction} scores", parse_math=False, fontsize=9)
+    figure_note(ax.figure, f"Exploratory conditional shifts on the {a} scale with calibration held fixed. "
+                f"Positive shifts predict {direction} scores. Color represents the shift, not significance. "
+                "Check the cell calculation and observed ratings in the table.",
+                "Exploratory shifts with calibration held fixed. See the table for cell status.")
+
+
+def _bias_figure(analysis, kind, index, view, top_n):
+    """Select and qualify the same saved pair once for all conditional views."""
     from mfrmpy._core import bias_analysis as bias
-    result, _ = _require_mfrm(analysis, 'bias_ranked')
+    result, _ = _require_mfrm(analysis, kind)
     entries = analysis.get('bias_analyses') or []
     if not entries:
-        raise ValueError('No bias_analyses recorded in this project')
+        raise ValueError('No bias diagnostic recorded. Pass bias_requests to fit() or analysis.diagnose().')
+    if not basic._is_int(index) or not 0 <= index < len(entries):
+        raise ValueError(f'Choose a zero-based bias index from 0 to {len(entries) - 1}')
+    ranked = kind == 'bias_ranked'
+    if ranked and (not basic._is_int(top_n) or top_n < 1):
+        raise ValueError('top_n must be a positive integer')
     entry = entries[index]
-    s = entry['settings']
-    label = s['facet_a'] + ' × ' + s['facet_b']
+    settings = entry['settings']
+    a, b = settings['facet_a'], settings['facet_b']
+    label = f'{a} × {b}'
     table = bias._bias_table_for_publication({label: entry['result']}, result['config']['model'], result=result)
+    direction = 'higher' if result['config']['facet_signs'].get(a, 1 if a == 'Person' else -1) > 0 else 'lower'
+    reason = _bias_empty_reason(entry, table)
+    observed = None
+    if not reason and not ranked:
+        pairs = result['prep']['data'][[a, b]].drop_duplicates().astype(str)
+        observed = pd.MultiIndex.from_frame(pairs)
+        if view != 'heatmap':
+            return _interaction_panels(table, settings, observed=observed, direction=direction)
     fig = Figure(figsize=(9, 4.8), layout='constrained')
     ax = fig.subplots()
-    if table is None or table.empty:
-        _empty(ax, entry['result'].get('_skip_reason', 'No computed cells'))
-        fig.suptitle(label + ' · ranked conditional shifts')
-        fig.supxlabel('Tests / intervals withheld.', fontsize=8)
-        return maps.style_figure(fig)
+    if reason:
+        _empty(ax, reason)
+        figure_note(fig, str(reason), 'Conditional shifts withheld.')
+    elif ranked:
+        _bias_ranked(ax, table, a, direction, top_n)
+    else:
+        _bias_heatmap(ax, table, settings, observed, direction)
+    suffix = 'ranked conditional shifts' if ranked else 'descriptive cell estimates'
+    fig.suptitle(f'{label} · {suffix}', parse_math=False)
+    return maps.style_figure(fig)
+
+
+def _bias_ranked(ax, table, facet, direction, top_n):
+    fig = ax.figure
     interior = table.loc[table['Calculation'].eq('Interior solution')].copy()
     interior['Bias Size'] = pd.to_numeric(interior['Bias Size'], errors='coerce')
     interior = interior.loc[np.isfinite(interior['Bias Size'])].copy()
-    omitted = len(table) - len(interior)
-    if interior.empty:
+    available = len(interior)
+    if not available:
         _empty(ax, 'No interior conditional bias estimates available')
-        fig.suptitle(label + ' · ranked conditional shifts')
-        fig.supxlabel(f'Omitted {omitted} non-interior cell(s). Tests / intervals withheld.', fontsize=8)
-        return maps.style_figure(fig)
-    if len(interior) > max(1, int(top_n)):
-        interior = interior.assign(_ab=interior['Bias Size'].abs()).sort_values('_ab', ascending=False).head(int(top_n)).drop(columns=['_ab'])
+        figure_note(fig, 'See the diagnostic table for cell status.', 'Conditional shifts withheld.')
+        return
+    if available > top_n:
+        interior = interior.loc[interior['Bias Size'].abs().nlargest(top_n).index]
     interior = interior.sort_values('Bias Size', kind='mergesort').reset_index(drop=True)
     ys = np.arange(len(interior))
     vals = interior['Bias Size'].to_numpy(dtype=float)
@@ -920,41 +1546,184 @@ def _bias_ranked_figure(analysis, *, index=0, top_n=30):
         ax.axvline(gx, color='#8a98a7', linestyle='--', linewidth=.85)
     for y_i, v_i in zip(ys, vals):
         ax.plot([0, v_i], [y_i, y_i], color='#cbd5e1', linewidth=1.2, zorder=2)
-    pos = vals >= 0
-    if np.any(pos):
-        ax.scatter(vals[pos], ys[pos], color='#d88627', s=52, zorder=3, label='Positive shift')
-    if np.any(~pos):
-        ax.scatter(vals[~pos], ys[~pos], color='#2176ae', s=52, zorder=3, label='Negative shift')
-    cell_labels = [
-        f"{r['Level A']} × {r['Level B']} (n={int(r.get('Ratings', r.get('Observed Count', 0)))})"[:30]
-        for _, r in interior.iterrows()
-    ]
-    ax.set_yticks(ys, cell_labels, fontsize=8)
+    displayed = np.round(vals, 3)
+    for mask, color, marker, legend in (
+        (displayed > 0, maps.ACCENT, 'o', 'Positive shift'),
+        (displayed < 0, maps.PRIMARY, 's', 'Negative shift'),
+        (displayed == 0, '#64748b', 'D', 'Rounds to 0.000'),
+    ):
+        if mask.any():
+            ax.scatter(vals[mask], ys[mask], color=color, marker=marker, s=46, zorder=3, label=legend)
+    cell_labels = []
+    for _, row in interior.iterrows():
+        left, right = str(row['Level A']), str(row['Level B'])
+        if pd.notna(row.get('Ratings')):
+            right += f" (n={int(row['Ratings'])})"
+        # Keep both identifiers, even when two cells share a long prefix.
+        split = _label_width(left + right) > 32 or '×' in left + right
+        cell_labels.append(left + ('\n' if split else ' ') + '× ' + right)
+    lines = max(text.count('\n') + 1 for text in cell_labels)
+    fig.set_figheight(max(4.8, 1.4 + len(interior) * (.22 * lines + .08)))
+    ax.set_yticks(ys, cell_labels, parse_math=False)
     lim = max(0.75, float(np.max(np.abs(vals))) * 1.15)
-    ax.set(xlabel=f"Local {s['facet_a']} measure shift (logits)", xlim=(-lim, lim))
-    ax.legend(fontsize=8, loc='best', frameon=False)
-    fig.suptitle(label + ' · ranked conditional shifts')
-    omit_txt = f' Omitted {omitted} non-interior cell(s).' if omitted else ''
-    fig.supxlabel(f'Descriptive cell estimates with main calibration held fixed; tests / intervals withheld.{omit_txt}', fontsize=8)
+    ax.set_xlim(-lim, lim)
+    ax.set_xlabel(f"Local {facet} measure shift (logits)\nPositive = {direction} scores", parse_math=False)
+    ax.legend(fontsize=8, loc='lower center', bbox_to_anchor=(.5, 1), ncols=3,
+              columnspacing=.8, handletextpad=.2)
+    count = f'Showing {len(interior)} of {available} finite interior shifts'
+    if available > top_n:
+        count += ' with the largest absolute values'
+    omitted = len(table) - available
+    detail = f'{count}. Positive shifts predict {direction} scores with calibration held fixed.'
+    if omitted:
+        detail += f' Withheld shifts in the diagnostic table: {omitted}.'
+    figure_note(fig, detail + ' The dashed lines at ±0.5 logits are visual references only.',
+                f'{count}. Exploratory estimates with calibration held fixed.')
+
+
+def _drift_network(rows, rater):
+    """Unroll the retained random walk, aligned with its smoothed state marginals."""
+    from matplotlib.patches import Ellipse, FancyArrowPatch, Rectangle
+
+    fig = Figure(figsize=(max(7.6, 2.05*len(rows)), 5.5), layout="constrained")
+    graph, estimates = fig.subplots(2, 1, sharex=True, height_ratios=[1, 1.22])
+    graph.set_axis_off()
+    graph.set(xlim=(-.56, len(rows)-.44), ylim=(-.07, 1.13))
+    color = maps.PRIMARY
+    for i, row in enumerate(rows.itertuples()):
+        if i:
+            graph.add_patch(FancyArrowPatch((i-.74, .81), (i-.26, .81),
+                            arrowstyle="-|>", color="#526274", mutation_scale=13, lw=1.25))
+            graph.text(i-.5, .89, f"SD {row.InnovationSD:g}", ha="center", fontsize=8)
+        graph.add_patch(Ellipse((i, .81), .50, .38, facecolor=maps.SECONDARY, edgecolor="none"))
+        graph.text(i, .81, "Severity", ha="center", va="center", color="white", fontsize=10)
+        observed = row.Status == "observed"
+        if observed:
+            graph.add_patch(FancyArrowPatch((i, .62), (i, .375), arrowstyle="-|>",
+                            color="#526274", mutation_scale=12, lw=1.15))
+        box_color = color if observed else "#74828c"
+        graph.add_patch(Rectangle((i-.27, .11), .54, .25, facecolor="#edf6f5" if observed else "white",
+                                  edgecolor=box_color, ls="-" if observed else "--", lw=1.1))
+        label = f"{row.Ratings} rating" + ("s" if row.Ratings != 1 else "") if observed else "No ratings"
+        graph.text(i, .235, label, ha="center", va="center", fontsize=9, color="#183d4d")
+        graph.text(i, .017, row.Status.capitalize(), ha="center", va="center", fontsize=8.5)
+    x = np.arange(len(rows))
+    estimates.axhline(0, color="#778590", ls="--", lw=.8)
+    estimates.plot(x, rows.Severity, color=maps.COLORS[3], lw=1.4, zorder=1)
+    for i, row in enumerate(rows.itertuples()):
+        estimates.vlines(i, row.Lower, row.Upper, lw=1.9, color=color)
+        estimates.hlines([row.Lower, row.Upper], i-.037, i+.037, lw=1.3, color=color)
+        estimates.scatter(i, row.Severity, edgecolor=color, linewidth=1.6, zorder=3, s=66,
+                          facecolor=color if row.Status == "observed" else "white",
+                          marker="^" if row.Status == "extrapolated" else "o")
+        estimates.annotate(f"{row.Severity:+.2f}", (i, row.Severity), xytext=(10, 7),
+                           textcoords="offset points", fontsize=9, color="#16283d",
+                           bbox=dict(facecolor="white", edgecolor="none", pad=.5))
+    bound = max(1., np.ceil(max(rows.Upper.max(), -rows.Lower.min()) + .08))
+    estimates.set_ylim(-bound, bound)
+    estimates.set_xticks(x, rows.Occasion, rotation=30 if max(map(len, rows.Occasion)) > 10 else 0)
+    estimates.set_xlabel(f"Occasion · {rater}")
+    estimates.set_ylabel(f"Severity (logits)\nMean and {100*rows.Level.iloc[0]:g}% credible interval")
+    fig.suptitle("Dynamic Bayesian network · rater severity")
+    figure_note(fig, "Arrows describe the assumed random walk and observation model. "
+                f"Initial SD {rows.InitialSD.iloc[0]:g}. Observations are conditioned on fixed work calibrations "
+                "and steps. Hollow symbols mark states with no local ratings. The means and pointwise intervals "
+                "use all occasions, including later ratings. An unobserved excursion cannot be recovered from "
+                "the transitions alone.", "Smoothed estimates use all occasions. Open symbols have no local ratings.")
     return maps.style_figure(fig)
 
 
-def analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statistic='Infit', presentation=DEFAULT_PRESENTATION, gd_swap=False, top_n=40, view='levels', style='forest', levels=None):
+def analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statistic='Infit', presentation=DEFAULT_PRESENTATION, gd_swap=False, top_n=40, view=None, style='forest', levels=None):
     from mfrmpy._core.figure_presentation import matplotlib_figure
     project.require_reportable_input(analysis)
     canonical = KIND_ALIASES.get(str(kind), str(kind))
-    if canonical != 'anchor_sensitivity' and (view != 'levels' or style != 'forest' or levels is not None):
-        raise ValueError('view, style and levels are options for anchor_sensitivity figures')
-    if pending := _pending_output(analysis, canonical):
-        raise ValueError(f"Output not computed. Use mfrmpy.diagnose(analysis, outputs='{pending}') first.")
-    fig = _analysis_figure(analysis, canonical, level=level, index=index, facet=facet, statistic=statistic, gd_swap=gd_swap, top_n=top_n, view=view, style=style, levels=levels)
+    view = resolve_view(canonical, level=level, view=view, statistic=statistic, levels=levels, style=style)
+    if canonical == "rater_network":
+        from mfrmpy.plots import rater_network
+        result, _ = _require_mfrm(analysis, canonical)
+        name = facet if facet is not None else rater_facet(analysis)
+        facets = result["config"]["facet_names"]
+        if name not in facets:
+            raise ValueError("Select the rater facet with facet=")
+        return rater_network(result["prep"]["data"], rater=name, score="Score",
+                             units=["Person", *(f for f in facets if f != name)],
+                             presentation=presentation)
+    if pending := pending_output(analysis, canonical):
+        raise ValueError(f"Output not computed. Use details = analysis.diagnose(outputs='{pending}'), "
+                         "then plot from details.")
+    fig = _analysis_figure(analysis, canonical, level=level, index=index, facet=facet, statistic=statistic, gd_swap=gd_swap, top_n=top_n, view=view, style=style, levels=levels, presentation=presentation)
     return matplotlib_figure(fig, presentation)
 
 
-def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statistic='Infit', gd_swap=False, top_n=40, view='levels', style='forest', levels=None):
+def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statistic='Infit', gd_swap=False, top_n=40, view=None, style='forest', levels=None, presentation=DEFAULT_PRESENTATION):
     """Draw retained values only; unavailable intervals never become error bars."""
+    if "drift_analysis" in analysis or kind == "drift":
+        if "drift_analysis" not in analysis or kind != "drift":
+            raise ValueError("Use kind='drift' only with a standalone drift analysis")
+        table = analysis["drift_analysis"]["table"]
+        name = table.Rater.iloc[0] if level is None else str(level)
+        rows = table[table.Rater == name]
+        if rows.empty:
+            raise ValueError("Select a retained rater with level")
+        if view == "network":
+            return _drift_network(rows, name)
+        fig = Figure(figsize=(7.5, 4.5), layout="constrained")
+        ax = fig.subplots()
+        x = np.arange(len(rows))
+        ax.axhline(0, lw=.9, ls="--", color="#747c83")
+        ax.plot(x, rows.Severity, color=maps.PRIMARY, lw=1.5)
+        ax.vlines(x, rows.Lower, rows.Upper, color=maps.PRIMARY, lw=2,
+                  label=f"{rows.Level.iloc[0]:.1%} credible interval")
+        for state, marker, face in (("observed", "o", maps.PRIMARY), ("interpolated", "o", "white"),
+                                    ("extrapolated", "^", "white")):
+            mask = rows.Status.eq(state).to_numpy()
+            if mask.any():
+                ax.scatter(x[mask], rows.Severity[mask], marker=marker, s=65, zorder=3,
+                           color=face, edgecolor=maps.PRIMARY, label=state.capitalize())
+        ax.set_xticks(x, rows.Occasion, rotation=35 if len(rows) > 6 else 0)
+        ax.set_ylabel("Severity (logits, higher is stricter)")
+        ax.set_xlabel(f"Occasion · {name}")
+        ax.spines[["right", "top"]].set_visible(False)
+        ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(.5, 1.15), ncol=4, fontsize=9)
+        fig.suptitle(f"Rater drift · {name}")
+        fig.supxlabel("Posterior smoothing conditional on calibrations and prior SDs", fontsize=9)
+        return maps.style_figure(fig)
+    if kind in ('bias', 'bias_ranked'):
+        if facet is not None or level is not None:
+            raise ValueError("Select a saved bias pair by index, without facet or level")
+        # The qualified cell table carries the calibration hold and the pair identity.
+        return _bias_figure(analysis, kind, index, view, top_n)
+    result = analysis.get('result', {})
+    if (result.get('config', {}).get('method') == 'JMLE'
+            and kind in CALIBRATION_PLOTS):
+        reason = output_qualification.calibration_screening_block_reason(result)
+        if reason in output_qualification.JMLE_SEPARATION_HOLDS:
+            fig = Figure(figsize=(9, 3), layout='constrained')
+            _empty(fig.subplots(), output_qualification.boundary_and_support_hold_message(reason))
+            return maps.style_figure(fig)
+        if (kind in {"wright", "facet", "rater_severity", "fair_average", "pathway", "bubble"}
+                and output_qualification.identifiability_audit_state(result) in
+                {"eta_rank_deficient", "calibration_rank_unverified"}):
+            fig = Figure(figsize=(9, 3), layout='constrained')
+            _empty(fig.subplots(), "Common-scale comparison withheld. "
+                   + output_qualification.jmle_inference_hold_message(result))
+            return maps.style_figure(fig)
+    if kind == 'interval':
+        entries = contrast_intervals.entries(analysis)
+        if not entries:
+            raise ValueError("No intervals requested. Pass interval_requests to fit() or analysis.diagnose().")
+        if facet is not None or level is not None:
+            raise ValueError("Select a saved interval request by index, without facet or level")
+        if not basic._is_int(index) or not 0 <= index < len(entries):
+            raise ValueError(f"Choose a zero-based interval index from 0 to {len(entries)-1}")
+        entry = entries[index]
+        return _contrast_figure(analysis, entry, view, presentation)
     if kind == 'rater_dff':
-        return _rater_dff_figure(analysis)
+        if view == "restoration":
+            return _dff_restoration_figure(analysis, level, top_n, index)
+        if view == "support":
+            return _dff_support_figure(analysis, level, top_n, index)
+        return _rater_dff_figure(analysis, style)
     if kind == 'anchor_sensitivity':
         return _anchor_sensitivity_figure(analysis, view=view, style=style, levels=levels)
     if kind == 'pathway':
@@ -979,90 +1748,55 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
     if kind == 'residual_qq':
         return _residual_qq_figure(analysis)
     if kind == 'pca_loadings':
-        return _pca_loadings_figure(analysis, facet=facet, top_n=top_n)
-    if kind == 'bias_ranked':
-        return _bias_ranked_figure(analysis, index=index, top_n=top_n)
+        return _pca_loadings_figure(analysis, facet=facet, top_n=top_n, view=view)
     if kind in {'wright', 'category'}:
         result, _ = _require_mfrm(analysis, kind)
+        if kind == 'wright':
+            block = output_qualification.calibration_screening_block_reason(result)
+            if block and block != output_qualification.MML_DISCONNECTED_HOLD_REASON:
+                fig = Figure(figsize=(9, 3), layout="constrained")
+                reason = output_qualification.calibration_screening_block_message(result)
+                if block == output_qualification.OPTIMIZER_TERMINATION_HOLD_REASON:
+                    reason = "Non-converged. " + reason
+                    if output_qualification.boundary_and_support_hold_reason(result) == output_qualification.MML_DISCONNECTED_HOLD_REASON:
+                        reason += " Do not compare unlinked groups."
+                _empty(fig.subplots(), "Wright map withheld. " + reason)
+                return maps.style_figure(fig)
+            if view == "panels":
+                from .wright_panels import panels
+                return panels(analysis, metric=None if statistic == "Infit" else statistic,
+                              facet=facet, levels=levels)
         steps, label = _steps(result, level)
         if not np.isfinite(steps).all():
             raise ValueError('Category steps must be finite')
         if kind == 'wright':
+            names = result["config"]["facet_names"]
+            if (any(len(v) > 10 for v in result["config"]["facet_levels"].values())
+                    and len(names) <= 5 and max(map(len, names)) <= 24
+                    and len(analysis.get("fit_settings", {}).get("person_col") or "") <= 24):
+                from .wright_panels import panels
+                return panels(analysis, offsets=(steps, label))
             fig = maps.wright_figure(result)
             ax = fig.axes[1]
             for step in steps:
-                ax.axhline(float(step), color='#c07125', linestyle=':', linewidth=.8)
+                ax.axhline(float(step), color='#656565', linestyle=':', linewidth=.8, zorder=0)
             lo, hi = ax.get_ylim()
             ax.set_ylim(min(lo, float(steps.min())-.2), max(hi, float(steps.max())+.2))
-            ax.set_title('Facet locations / step offsets\n' + label, fontsize=10)
+            ax.set_title('Higher facet locations predict lower scores\n' + label + ' · dotted step offsets', fontsize=10)
             return fig
         return maps.category_probability_figure(result, steps, title=label + ' · category probabilities', figsize=(9, 4.8))
     fig = Figure(figsize=(9, 4.8), layout='constrained')
     ax = fig.subplots()
-    if kind == 'bias':
-        from mfrmpy._core import bias_analysis as bias
-        entry = analysis['bias_analyses'][index]
-        s = entry['settings']; label = s['facet_a'] + ' × ' + s['facet_b']
-        table = bias._bias_table_for_publication({label: entry['result']}, analysis['result']['config']['model'], result=analysis['result'])
-        if table is None:
-            _empty(ax, entry['result'].get('_skip_reason', 'No computed cells'))
-        else:
-            # Non-interior cells remain visible as gaps; their reason is in the table.
-            values = table.assign(value=table['Bias Size'].where(table.Calculation.eq('Interior solution')))
-            pivot = values.pivot(index='Level A', columns='Level B', values='value')
-            array = np.ma.masked_invalid(pivot.to_numpy(dtype=float))
-            from matplotlib import colormaps
-            limit = max(1., float(np.max(np.abs(array)))) if array.count() else 1.
-            cmap = colormaps['RdBu_r'].with_extremes(bad='#cbd5e1')
-            artist = ax.imshow(array, cmap=cmap, vmin=-limit, vmax=limit, aspect='auto')
-            if array.size <= 100:
-                for (y, x), value in np.ndenumerate(array.data):
-                    if not np.ma.getmaskarray(array)[y, x]:
-                        ax.text(x, y, f'{value:.2f}', ha='center', va='center',
-                                color='white' if abs(value) > .65*limit else '#172330', fontsize=9)
-            ax.set_xticks(range(len(pivot.columns)), pivot.columns, rotation=30, ha='right')
-            ax.set_yticks(range(len(pivot.index)), pivot.index)
-            ax.set(xlabel=s['facet_b'], ylabel=s['facet_a'])
-            fig.colorbar(artist, ax=ax, label=f"Local {s['facet_a']} measure shift (logits)")
-        fig.suptitle(label + ' · descriptive cell estimates')
-        fig.supxlabel('Tests / intervals withheld. Gaps: no interior estimate; see cell status in table.', fontsize=8)
-    elif kind == 'interval':
-        entry = analysis['interval_analyses'][index]
-        try:
-            if entry['status'] != 'computed':
-                raise ValueError(entry['reason'])
-            table = intervals.read_structural_intervals(analysis['result'], entry['record'])
-            available = table.loc[table.CIEligible.eq(True)]
-            if available.empty:
-                _empty(ax, 'Intervals withheld: ' + '; '.join(table.Reason.unique()))
-            else:
-                x = available.Estimate.to_numpy()
-                ax.errorbar(x, range(len(x)), xerr=np.array([x-available.Lower, available.Upper-x]), fmt='o', capsize=4)
-                ax.set_yticks(range(len(x)), available.Target)
-                ax.set_xlabel('Logits'); ax.invert_yaxis()
-            fig.suptitle(f"{100*entry['settings']['level']:g}% intervals · {entry['settings']['facet']}")
-            fig.supxlabel(textwrap.fill(intervals.CAUTION, 110), fontsize=8)
-        except ValueError as exc:
-            _empty(ax, 'Withheld: ' + str(exc))
-    elif kind == 'joint':
+    if kind == 'joint':
         entry = analysis['joint_analysis']
         try:
             if entry['status'] != 'computed':
                 raise ValueError(entry['reason'])
             table = joint.read_joint_interaction(analysis['result'], entry['record'])
-            available = table[table.CIEligible.eq(True)]
-            if available.empty:
-                _empty(ax, 'Withheld: '+', '.join(sorted(set(table.Reason))))
-            else:
-                x = available.Estimate.to_numpy(dtype=float)
-                ax.errorbar(x, range(len(x)), xerr=np.array([x-available.Lower, available.Upper-x]), fmt='o', capsize=4)
-                ax.set_yticks(range(len(x)), available.Target)
-                ax.axvline(0, color='gray', linewidth=.7)
-                ax.set_xlabel('Additional predictor shift (logits)'); ax.invert_yaxis()
-            fig.suptitle(f"Joint interaction · {100*entry['settings']['level']:g}% pointwise intervals")
-            fig.supxlabel(textwrap.fill(joint.CAUTION, 110), fontsize=8)
         except ValueError as exc:
             _empty(ax, 'Withheld: '+str(exc))
+        else:
+            return _interaction_panels(table, entry['settings'], style=style)
     elif kind == 'gd':
         entry = analysis['gd_analysis']; result = entry['result']
         target_label = ''
@@ -1109,11 +1843,13 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
                 groups = plot_table.groupby(facets[1], sort=True)
             else:
                 groups = [(None, table)]
-            for group, rows in groups:
+            for group_index, (group, rows) in enumerate(groups):
                 rows = rows.sort_values(facets[0])
                 suffix = f' · {facets[1]}={group}' if group is not None else ''
-                line, = ax.plot(rows[facets[0]], rows.G, marker='o', label='G' + suffix)
-                ax.plot(rows[facets[0]], rows.Phi, marker='x', linestyle='--', color=line.get_color(), label='Phi' + suffix)
+                line, = ax.plot(rows[facets[0]], rows.G, marker=maps.MARKERS[group_index % len(maps.MARKERS)],
+                                color=maps.COLORS[group_index % len(maps.COLORS)], label='G' + suffix)
+                ax.plot(rows[facets[0]], rows.Phi, marker=line.get_marker(), markerfacecolor='white',
+                        linestyle='--', color=line.get_color(), label='Phi' + suffix)
                 if result.get('coefficient_intervals') and (group is None or group == result['selected_plan'][facets[1]]):
                     for coefficient in ('G', 'Phi'):
                         ax.fill_between(rows[facets[0]], rows[coefficient+'_lower'], rows[coefficient+'_upper'],
@@ -1135,7 +1871,12 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
                          if ci else 'Point projections; intervals withheld.')
         if entry['settings'].get('method') == 'minque0':
             interval_note += ' Future balanced mean. ' + result['design'].get('count_convention', '')
-        fig.supxlabel(target_note + textwrap.fill('G: relative decisions; Phi: absolute decisions. ' + interval_note, 110), fontsize=8)
+        detail = target_note + textwrap.fill('G: relative decisions; Phi: absolute decisions. ' + interval_note, 110)
+        cue = (f"Shading shows {100*ci['confidence']:g}% pointwise approximations{band_slice}."
+               if ci else "Intervals withheld.")
+        if entry['settings'].get('method') == 'minque0':
+            cue += " Future balanced mean."
+        figure_note(fig, detail, target_note + cue, width=110)
     elif kind == 'pca':
         pca = analysis.get('diagnostics', {}).get('pca')
         if not isinstance(pca, dict) or len(pca.get('eigenvalues', [])) == 0:
@@ -1145,31 +1886,68 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
             k = min(15, len(ev))
             xs = np.arange(1, k + 1)
             ys = ev[:k]
-            ax.bar(xs, ys, color='#2563eb', alpha=0.82, width=0.62, label='Eigenvalue')
+            from matplotlib import colormaps
+            bars = ax.bar(xs, ys, color=colormaps['viridis'](np.linspace(.07, .72, k)),
+                          width=.68, label='Eigenvalue')
+            if ev.sum() > 0:
+                ax.bar_label(bars, labels=[f'{100*y/ev.sum():.1f}%' for y in ys],
+                             padding=6, fontsize=8, bbox=dict(facecolor='white', edgecolor='none', pad=.3))
             ax.plot(xs, ys, color='#0f172a', marker='o', linewidth=1.4, markersize=4.5)
-            ax.axhline(2.0, color='#b45309', linestyle='--', linewidth=1.1, label='Inspection prompt (EV = 2.0)')
+            ax.axhline(2.0, color=maps.SECONDARY, linestyle='--', linewidth=1.1, label='Inspection prompt (EV = 2.0)')
             ax.axhline(1.0, color='#64748b', linestyle=':', linewidth=0.9, label='Unit variance (EV = 1.0)')
             ax.set_xticks(xs, [f'PC{i}' for i in xs], rotation=0 if k <= 10 else 30)
             ax.set(
                 xlabel='Residual principal contrast',
                 ylabel='Eigenvalue (standardized residual units)',
-                ylim=(0, max(2.4, float(ys.max()) * 1.15)),
+                ylim=(0, max(2.4, float(ys.max()) * 1.25)),
             )
-            ax.legend(fontsize=8, loc='upper right')
+            ax.legend(fontsize=8, loc='upper center', bbox_to_anchor=(.5, 1.1), ncols=3)
         fig.suptitle('Standardized residual PCA · scree plot')
-        fig.supxlabel(
-            'Eigenvalue sum equals residual column count. Inspect substantive contrast poles alongside missingness overlap.',
-            fontsize=8,
-        )
+        figure_note(fig, "Percentages use all retained eigenvalues. Inspect opposite poles alongside missingness overlap.")
     else:
-        raise ValueError('Unknown desktop figure')
+        raise ValueError(f"Unknown plot {kind!r}. See AvailablePlots in analysis.summary().")
     return maps.style_figure(fig)
 
 
+def _report_limits(state):
+    """Keep reporting limits visible even when the numerical details are closed."""
+    reason = state["formal_hold_reason"]
+    if reason == output_qualification.MML_DISCONNECTED_HOLD_REASON:
+        yield ("Do not compare unlinked groups. Their relative locations depend on "
+               "the assumed population distribution. Check for shared ratings or anchors.")
+    elif reason == output_qualification.JMLE_AUDIT_SIZE_LIMIT_HOLD_REASON:
+        yield "The model was too large to verify that the ratings identify all estimates."
+    elif reason and reason not in (output_qualification.FIXED_SD_MML_INFERENCE_HOLD_REASON,
+                                  output_qualification.ESTIMATED_SD_MML_INFERENCE_HOLD_REASON):
+        yield state["formal_hold_message"]
+    if state["screening_block_reason"] == "stat.mml.general_numerical_review_unavailable":
+        yield ("Standard errors and intervals in the general tables are withheld. "
+               "Check the numerical accuracy of the fit before using them.")
+    elif state["screening_block_reason"] and state["screening_block_reason"] != reason:
+        yield state["screening_block_message"]
+
+
+def _interval_heading(analysis, settings, *, include_levels):
+    """Name the requested target even if its estimate or interval was withheld."""
+    facet = settings["facet"]
+    prefix = f"Requested {interval_reporting.interval_percent(settings['level'])}%"
+    if contrasts := settings.get("contrasts"):
+        if len(contrasts) == 1:
+            name = interval_reporting.contrast_label(analysis, settings, next(iter(contrasts)))
+            return f"{prefix} Interval for the {facet} Severity Contrast “{name}”"
+        return f"{prefix} Intervals for {len(contrasts)} {facet} Severity Contrasts"
+    if pair := settings.get("difference"):
+        difference = " − ".join(pair)
+        if not include_levels or analysis["result"]["config"]["method"] == "JMLE":
+            return f"{prefix} Interval for the {facet} Coefficient Difference ({difference})"
+        return f"{prefix} Intervals for {facet} Coefficients and the Difference {difference}"
+    return f"{prefix} Intervals for {facet} Coefficients"
+
+
 def report_html(analysis, *, pathway_facet=None, pathway_statistic='Infit', facet=None, statistic=None,
-                presentation=None, language=None, gd_swap=None):
+                presentation=None, language=None, gd_swap=None, plots=None):
     """Offline HTML with every requested table and explicitly labelled figure."""
-    from mfrmpy._core.figure_presentation import caption_html
+    from mfrmpy._core.figure_presentation import REPORT_STYLE, caption_html
     from mfrmpy._core.desktop_i18n import text
     if facet is not None and pathway_facet is not None and facet != pathway_facet:
         raise ValueError('Specify either facet or pathway_facet, not both')
@@ -1185,35 +1963,63 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic='Infit', face
     gd_swap = (view.get('gd_swap') == '1') if gd_swap is None else bool(gd_swap)
     tables = current_tables(analysis)
     escape = html.escape
-    kind = ('G/D-Study' if analysis['kind'] == 'gd-analysis-v2' else
-            analysis['fit_settings']['model'] + ' / ' + analysis['fit_settings']['method'])
-    parts = [f'<!doctype html><html lang="{language}"><meta charset="utf-8"><title>MFRM analysis</title>',
-        '<style>body{font:16px sans-serif;margin:2em;max-width:1200px}table{border-collapse:collapse;font-size:12px}',
-        'td,th{padding:.4em;border-bottom:1px solid #bbb}section{overflow-x:auto}svg{max-width:100%;height:auto}pre{white-space:pre-wrap}</style>',
-        '<h1>' + escape(kind) + '</h1><p>Analysis ID: ' + escape(analysis['analysis_id']) + '</p>',
+    if 'drift_analysis' in analysis:
+        title = 'Rater drift across occasions on calibrated works'
+    elif analysis['kind'] == 'gd-analysis-v2':
+        title = 'Generalizability and decision studies of observed scores'
+    else:
+        count = len(analysis['result']['prep']['data'])
+        title = f"Many-facet Rasch analysis of {count:,} {'rating' if count == 1 else 'ratings'}"
+    parts = [f'<!doctype html><html lang="{language}"><head><meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        '<title>' + escape(title) + ' | mfrmpy</title>',
+        '<style>' + REPORT_STYLE + '</style></head><body><main>',
+        '<h1>' + escape(title) + '</h1>']
+    if 'result' in analysis:
+        result = analysis['result']
+        model, method = result['config']['model'], result['config']['method']
+        model_name = {'RSM': 'Rating scale model (RSM)', 'PCM': 'Partial credit model (PCM)'}.get(model, model)
+        estimator = {'MML': 'marginal maximum likelihood (MML)',
+                     'JMLE': 'joint maximum likelihood estimation (JMLE)'}.get(method, method)
+        parts.append('<p class="method">' + escape(f'{model_name} with {estimator}') + '</p>')
+        parts.append('<h2>Limits on comparisons and individual scores</h2>')
+        state = output_qualification.run_qualification_state(result)
+        parts.extend('<p><b>' + escape(note) + '</b></p>' for note in _report_limits(state) if note)
+        parts.append('<p>The general tables are exploratory. Check what you can report for each '
+                     'comparison and for individual scores separately. An interval that includes '
+                     'zero does not prove equivalence.</p>')
+        if 'joint_analysis' in analysis:
+            parts.append('<p>' + escape(text('通常の表・Wright map等は元の主効果モデルです。共同交互作用は別モデルとして再推定した結果を専用の表・図に示します。', language)) + '</p>')
+    parts.extend([
         '<p>' + escape(text('プロジェクトには入力データと識別子を含みます。表示・報告では再推定しません。', language)) + '</p>',
-        '<h2>Settings</h2><pre>' + escape(json.dumps(request_settings(analysis), ensure_ascii=False, indent=2)) + '</pre>']
+        '<details><summary>Data columns and analysis settings</summary><p>Analysis ID: ' + escape(analysis['analysis_id']) + '</p>',
+        '<pre>' + escape(json.dumps(request_settings(analysis), ensure_ascii=False, indent=2)) + '</pre>'])
     if 'computed_outputs' in analysis:
         parts.append('<p>Computed outputs: ' + escape(', '.join(analysis['computed_outputs']) or 'none')
                      + '. Other diagnostics have not been computed.</p>')
+    parts.append('</details>')
     if 'result' in analysis:
-        result = analysis['result']
-        current = basic.qualification_snapshot(result)
         original = analysis.get('qualification_at_save')
+        changed = isinstance(original, dict) and (
+            original.get('calibration_hold_reason') != state['formal_hold_reason']
+            or original.get('calibration_hold_message') != state['formal_hold_message']
+        )
+        if changed:
+            parts.append('<p>The reporting conditions have changed since this analysis was saved. '
+                         'Review the previous and current conditions below.</p>')
+        parts.append('<details><summary>Estimation and numerical checks</summary>')
         for note in (
             basic.reporting_facts.optimizer_termination_text(result),
             basic.reporting_facts.recorded_method_details(result),
-            f"Run qualification: state={current['run_state']}; SupportsFormalInference=FALSE; "
-            f"formal_hold_reason={current['calibration_hold_reason'] or 'none'}; "
-            f"screening_block_reason={current['screening_block_reason'] or 'none'}.",
-            current['calibration_hold_message'],
+            f"Run qualification: state={state['state']}; SupportsFormalInference=FALSE; "
+            f"formal_hold_reason={state['formal_hold_reason'] or 'none'}; "
+            f"screening_block_reason={state['screening_block_reason'] or 'none'}.",
+            state['formal_hold_message'],
+            state['screening_block_message'] if state['screening_block_reason'] != state['formal_hold_reason'] else '',
         ):
             if note:
                 parts.append('<p>' + escape(note) + '</p>')
-        if isinstance(original, dict) and (
-            original.get('calibration_hold_reason') != current['calibration_hold_reason']
-            or original.get('calibration_hold_message') != current['calibration_hold_message']
-        ):
+        if changed:
             saved_reason = str(original.get('calibration_hold_reason') or 'none')
             saved_msg = str(original.get('calibration_hold_message') or '')
             parts.append(
@@ -1222,30 +2028,56 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic='Infit', face
                     + (f" — {saved_msg}" if saved_msg else "")
                 ) + '</p>'
             )
-        parts.append('<p>' + escape(text('個人得点と一般表の利用条件を、指定区間の利用条件から判断しないでください。自動的な同等性の結論は保留です。', language)) + '</p>')
-        if 'joint_analysis' in analysis:
-            parts.append('<p>' + escape(text('通常の表・Wright map等は元の主効果モデルです。共同交互作用は別モデルとして再推定した結果を専用の表・図に示します。', language)) + '</p>')
-    for title, table, note in tables:
+        parts.append('</details>')
+    index_position = len(parts)
+    contents = []
+    # The table list follows request order. Figures can select any order or view.
+    requests = contrast_intervals.entries(analysis)
+    interval_tables = iter(requests)
+    for number, (title, table, note) in enumerate(tables, 1):
+        if title.startswith("Specified intervals: "):
+            heading = escape(_interval_heading(analysis, next(interval_tables)["settings"], include_levels=True))
+        else:
+            heading = escape(text(title, language))
+        contents.append(f'<li><a href="#table-{number}">Table {number}. {heading}</a></li>')
         parts.extend([
-            '<h2>' + escape(text(title, language)) + '</h2><section>',
-            table.to_html(index=False, escape=True),
-            '</section><p>' + escape(text(note, language)) + '</p>',
+            f'<div class="result" id="table-{number}"><strong>Table {number}</strong>',
+            '<h2>' + heading + '</h2><section>',
+            table.to_html(index=False, escape=True, border=0, formatters={"IntervalLevel": str}),
+            '</section><p><em>Note.</em> ' + escape(text(note, language)) + '</p></div>',
         ])
-    for i, (title, options) in enumerate(figure_choices(analysis)):
-        options = dict(options)
+    selected = figure_choices(analysis) if plots is None else plot_requests(analysis, plots)
+    for i, (title, options) in enumerate(selected):
+        options.setdefault('presentation', presentation)
         if options['kind'] == 'pathway':
-            options.update(facet=pathway_facet, statistic=pathway_statistic)
+            options.setdefault('facet', pathway_facet)
+            options.setdefault('statistic', pathway_statistic)
         elif options['kind'] == 'gd':
-            options.update(gd_swap=gd_swap)
-        fig = analysis_figure(analysis, **options, presentation=presentation)
+            options.setdefault('gd_swap', gd_swap)
+        fig = analysis_figure(analysis, **options)
         svg = basic.figure_bytes(analysis, 'figure_' + str(i), figure=fig).decode('utf-8')
-        heading = text(title, language)
-        parts.extend(['<h2>' + escape(heading) + '</h2>', svg[svg.index('<svg'):]])
-        if presentation == 'manuscript':
-            parts.append(caption_html(fig._mfrm_caption, heading=heading))
-        if options['kind'] in maps.MAP_GUIDES:
-            parts.append('<p>' + escape((maps.MAP_GUIDES if language == 'ja' else maps.MAP_GUIDES_EN)[options['kind']][1]) + '</p>')
-        elif options['kind'] in DIAGNOSTIC_GUIDES.get(language, {}):
-            parts.append('<p>' + escape(DIAGNOSTIC_GUIDES[language][options['kind']]) + '</p>')
-    parts.append('<h2>Source</h2><pre>' + escape(json.dumps(analysis['source'], ensure_ascii=False, indent=2)) + '</pre></html>')
+        kind = KIND_ALIASES.get(options["kind"], options["kind"])
+        if kind == "interval":
+            settings = requests[options.get("index", 0)]["settings"]
+            heading = _interval_heading(analysis, settings, include_levels=options.get("view") == "levels")
+        else:
+            heading = text(title, language) if title else fig._mfrm_caption['title'] or f'Figure {i+1}'
+        contents.append(f'<li><a href="#figure-{i+1}">Figure {i+1}. {escape(heading)}</a></li>')
+        parts.extend([f'<figure id="figure-{i+1}"><strong>Figure {i+1}</strong>',
+                      '<h2>' + escape(heading) + '</h2>', svg[svg.index('<svg'):]])
+        guide = (maps.MAP_GUIDES_EN[kind][1] if kind in maps.MAP_GUIDES_EN
+                 else DIAGNOSTIC_GUIDES["en"].get(kind, ""))
+        parts.append(caption_html(fig._mfrm_caption, heading=heading, guide=guide,
+                                  brief=fig._mfrm_display_note,
+                                  explained=options["presentation"] == "explained"))
+        fig.clear()
+        parts.append('</figure>')
+    if len(contents) > 1:
+        kinds = "tables" if tables else "figures"
+        if 0 < len(tables) < len(contents):
+            kinds = "tables and figures"
+        parts.insert(index_position, f'<details class="contents"><summary>List of {kinds}</summary>'
+                     '<nav><ul>' + ''.join(contents) + '</ul></nav></details>')
+    parts.append('<details><summary>Software versions and source checksums</summary><pre>' + escape(json.dumps(analysis['source'], ensure_ascii=False, indent=2))
+                 + '</pre></details></main></body></html>')
     return '\n'.join(parts)

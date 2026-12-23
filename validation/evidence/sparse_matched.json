@@ -1,0 +1,15 @@
+{
+  "designs": [
+    "panel_60_20",
+    "panel_60_30",
+    "panel_90_20",
+    "panel_90_30"
+  ],
+  "numpy": "2.5.5",
+  "original_manifest": "5608225da0d66949328872eb9d243ec55c42f899a7d3d330772d18d795e3ed75",
+  "pandas": "3.1.2",
+  "python": "3.12.6 (v3.12.6:a4a2d2b0d85, Sep  6 2024, 16:08:03) [Clang 13.0.0 (clang-1300.0.29.30)]",
+  "reps": 500,
+  "seed": 2026121504,
+  "study_sha256": "79f2b10db1f359ea792977ee4fcc94e808ccb029e2862dfe952b12fe08234199"
+}

@@ -3,6 +3,7 @@
 import numpy as np
 import pandas as pd
 from mfrmpy._core import output_qualification
+from .measure_reporting import MeasureReport
 
 
 def current_manuscript_hold(result: dict) -> str:
@@ -119,6 +120,8 @@ def recorded_method_details(result: dict) -> str:
     """Describe recorded settings, never filling unknown settings with defaults."""
     config = result.get("config", {})
     sentences = []
+    if "facets_xtreme" in config:
+        sentences.append(f"FACETS-style person scoring used Xtreme = {config['facets_xtreme']:g}.")
     settings = [("optimizer", "optimizer"), ("mml_engine", "MML engine"), ("maxit", "maximum iterations"),
                 ("reltol", "stopping tolerance")]
     recorded = [f"{label} = {config[key]}" for key, label in settings if config.get(key) is not None]
@@ -144,7 +147,8 @@ def recorded_method_details(result: dict) -> str:
         sentences.append(f"Likelihood weights used the recorded column {config['weight_col']}; counts of ratings remain unweighted.")
     if str(config.get("method", "")).upper() == "MML":
         if config.get("quad_points") is not None:
-            sentences.append(f"The recorded MML quadrature size was {config['quad_points']} nodes.")
+            rule = "person-specific adaptive" if config.get("adaptive_quadrature") else "common"
+            sentences.append(f"MML used {config['quad_points']} nodes on a {rule} quadrature grid.")
         if config.get("estimate_population_sd"):
             sentences.append("The person population SD was estimated; its recorded terminal value was "
                              f"{config.get('estimated_population_sd', 'not recorded')}.")
@@ -200,46 +204,33 @@ def publication_measure_table(
     extended: bool = False,
 ) -> tuple[pd.DataFrame, str]:
     """Shared qualified measure and fit table across tables, HTML, CSV, Word/PDF, and reloaded projects."""
-    from mfrmpy._core.engine import qualify_measures_for_reporting
+    return measure_table(MeasureReport(result, diagnostics), fit_note=fit_note, extended=extended)
 
-    diagnostics = diagnostics or {}
-    measures = diagnostics.get("measures")
-    if isinstance(measures, pd.DataFrame) and not measures.empty:
-        for key in ("Facet", "Level"):
-            if key not in measures or measures[key].astype("string").str.strip().fillna("").eq("").any():
-                return pd.DataFrame(), f"Measure estimates are withheld because saved {key} identifiers are missing."
-    qualified = qualify_measures_for_reporting(
-        measures,
-        result,
-        obs_df=diagnostics.get("obs"),
-    )
-    if not isinstance(qualified, pd.DataFrame) or qualified.empty:
+
+def measure_table(report: MeasureReport, *, fit_note: str, extended: bool) -> tuple[pd.DataFrame, str]:
+    if report.identifier_hold:
+        return pd.DataFrame(), report.identifier_hold
+    qualified = report.qualified
+    if qualified.empty:
         return pd.DataFrame(), ""
 
-    person = qualified.get("Facet", pd.Series("", index=qualified.index)).astype(str).eq("Person")
-    person_held = pd.Series(False, index=qualified.index)
-    for column in ("FiniteJMLEEstimate", "PersonInferenceReady"):
-        if column in qualified.columns:
-            person_held |= person & qualified[column].eq(False).fillna(False)
-    unbounded_facet = qualified.get("UnboundedFacetEstimate", pd.Series(False, index=qualified.index)).eq(True).fillna(False)
-    level_held = person_held | unbounded_facet
-    # Only mask Estimate/Fit on level-specific boundary holds, not run-level screening-eligible holds.
-    se_eligible = qualified["SEUse"].eq("screening_only")
-    ci_eligible = qualified["CIUse"].eq("screening_only")
-
-    est_col = pd.to_numeric(qualified.get("Estimate", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
-    model_se_col = pd.to_numeric(qualified.get("ModelSE", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(se_eligible, np.nan).round(3)
-    real_se_col = pd.to_numeric(qualified.get("RealSE", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(se_eligible, np.nan).round(3)
-    lo_col = pd.to_numeric(qualified.get("CI_Lower", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(ci_eligible, np.nan).round(3)
-    hi_col = pd.to_numeric(qualified.get("CI_Upper", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(ci_eligible, np.nan).round(3)
-    lvl_col = pd.to_numeric(qualified.get("CI_Level", pd.Series(0.95, index=qualified.index)), errors="coerce").where(ci_eligible, np.nan).round(3)
+    result = report.result
+    unbounded_facet = report.unbounded_facets
+    est_col = report.estimates.round(3)
+    model_se_col = report.number("ModelSE", report.se_eligible).round(3)
+    real_se_col = report.number("RealSE", report.se_eligible).round(3)
+    lo_col = report.number("CI_Lower", report.ci_eligible).round(3)
+    hi_col = report.number("CI_Upper", report.ci_eligible).round(3)
+    lvl_col = report.number("CI_Level", report.ci_eligible, default=.95).round(3)
     is_mml = str(((result or {}).get("config") or {}).get("method", "")).upper() == "MML"
-    infit_src = qualified["Infit"] if "Infit" in qualified.columns else qualified.get("InfitMnSq", pd.Series(np.nan, index=qualified.index))
-    outfit_src = qualified["Outfit"] if "Outfit" in qualified.columns else qualified.get("OutfitMnSq", pd.Series(np.nan, index=qualified.index))
-    infit_col = pd.to_numeric(infit_src, errors="coerce").where(~level_held, np.nan).round(3)
-    outfit_col = pd.to_numeric(outfit_src, errors="coerce").where(~level_held, np.nan).round(3)
-    post_infit_col = pd.to_numeric(qualified.get("PostInfitMnSq", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
-    post_outfit_col = pd.to_numeric(qualified.get("PostOutfitMnSq", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
+
+    def fit_value(column):
+        return report.number(column, ~report.level_held).round(3)
+
+    infit_col = fit_value("Infit" if "Infit" in qualified else "InfitMnSq")
+    outfit_col = fit_value("Outfit" if "Outfit" in qualified else "OutfitMnSq")
+    post_infit_col = fit_value("PostInfitMnSq")
+    post_outfit_col = fit_value("PostOutfitMnSq")
     basis = qualified["Basis"].astype(str)
 
     if not extended:
@@ -265,12 +256,12 @@ def publication_measure_table(
             out["Interval level"] = lvl_col
         out["Basis"] = basis
     else:
-        infit_z = pd.to_numeric(qualified.get("InfitZSTD", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
-        outfit_z = pd.to_numeric(qualified.get("OutfitZSTD", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
-        post_infit_z = pd.to_numeric(qualified.get("PostInfitZSTD", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
-        post_outfit_z = pd.to_numeric(qualified.get("PostOutfitZSTD", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
-        df_infit = pd.to_numeric(qualified.get("DF_Infit", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
-        df_outfit = pd.to_numeric(qualified.get("DF_Outfit", pd.Series(np.nan, index=qualified.index)), errors="coerce").where(~level_held, np.nan).round(3)
+        infit_z = fit_value("InfitZSTD")
+        outfit_z = fit_value("OutfitZSTD")
+        post_infit_z = fit_value("PostInfitZSTD")
+        post_outfit_z = fit_value("PostOutfitZSTD")
+        df_infit = fit_value("DF_Infit")
+        df_outfit = fit_value("DF_Outfit")
         cols_dict: dict[str, object] = {
             "Facet": qualified["Facet"].astype(str),
             "Level": qualified["Level"].astype(str),
@@ -345,6 +336,11 @@ def publication_measure_table(
             "Posterior SD: conditional posterior spread given fitted parameters, not the sampling SE of EAP; "
             "normal bands are screening_only (SupportsFormalInference=FALSE)."
         ),
+        "Observed info (estimated-SD)": (
+            "Observed info (estimated-SD): SEs use the structural block of the inverse joint "
+            "observed information, including uncertainty in the estimated population SD. "
+            "Intervals are screening_only (SupportsFormalInference=FALSE)."
+        ),
         "Observed info (fixed-SD)": (
             "Observed info (fixed-SD): MML observed-information delta-method SE under fixed population SD; "
             "general-table normal bands are screening_only (SupportsFormalInference=FALSE; use Specified intervals for target-checked pointwise intervals)."
@@ -396,6 +392,7 @@ def publication_measure_table(
     if "stat.stat_003.covariance_rank_deficient" in reason_set:
         hold_detail += " Hold cause: rank-deficient or regularized MML covariance (stat.stat_003.covariance_rank_deficient)."
     for b_code in (
+        *output_qualification.JMLE_SEPARATION_HOLDS,
         output_qualification.CATEGORY_UNSUPPORTED_HOLD_REASON,
         output_qualification.UNOBSERVED_OWNER_ENDPOINT_HOLD_REASON,
         output_qualification.UNOBSERVED_BOUNDARY_CATEGORY_HOLD_REASON,

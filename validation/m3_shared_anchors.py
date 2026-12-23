@@ -58,7 +58,9 @@ def person_contributions(likelihood, point):
     posterior = np.exp(log_joint - loglik[:, None])
     expected = np.einsum("qik,ikd->qid", np.exp(log_prob), design)
     observed = counts @ design.reshape(-1, likelihood.linear_d)
-    score = observed - np.einsum("nq,ni,qid->nd", posterior, likelihood.cell_totals, expected, optimize=True)
+    # This benchmark has only 60 people by 12 item-rater combinations.
+    totals = likelihood.cell_totals.toarray()
+    score = observed - np.einsum("nq,ni,qid->nd", posterior, totals, expected, optimize=True)
     return loglik, np.c_[score, np.zeros(len(loglik))]
 
 

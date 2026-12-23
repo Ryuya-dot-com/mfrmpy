@@ -27,8 +27,8 @@ def _flags(series):
     return values.astype(bool)
 
 
-def _ordinary_exposures(rows, unit):
-    return rows.loc[~rows.reference].groupby(unit, sort=False).cumcount().add(1)
+def _ordinary_exposures(rows):
+    return rows.loc[~rows.reference].groupby("unit", sort=False).cumcount().add(1)
 
 
 def _contrast_checker(rows, levels, facets):
@@ -79,81 +79,33 @@ def _contrast_rows(rows, levels, unit, factors, targets):
     return results
 
 
-def _audit(rows, levels, factors, unit, work, positions_key):
+def _audit(rows, levels, factors):
     windows = []
     ordinary = {}
     for window in levels["window"]:
         group = rows[rows.window.eq(window)]
-        ordinary[window] = set(group.loc[~group.reference, unit])
+        ordinary[window] = set(group.loc[~group.reference, "unit"])
         windows.append({
             "window": window, "presentations": len(group),
-            f"ordinary_{unit}s": len(ordinary[window]),
+            "ordinary_units": len(ordinary[window]),
             "reference_presentations": int(group.reference.sum()),
-            f"reference_{work}s": sorted(set(group.loc[group.reference, work])),
+            "reference_works": sorted(set(group.loc[group.reference, "work"])),
         })
-    overlap = [{"windows": [a, b], f"{unit}s": sorted(ordinary[a] & ordinary[b])}
+    overlap = [{"windows": [a, b], "units": sorted(ordinary[a] & ordinary[b])}
                for a, b in combinations(ordinary, 2)]
     positions = [f for f in factors if f != "window"]
     counts = rows.groupby(positions, sort=True).size().reset_index(name="presentations")
     targets = [f for f in factors if f != "production"]
-    contrasts = _contrast_rows(rows, levels, unit, factors, targets)
-    contrasts.extend(_contrast_rows(rows, levels, work, factors, ["window"]))
-    return {"presentations": len(rows), "windows": windows, f"shared_ordinary_{unit}s": overlap,
-            positions_key: counts.to_dict("records"), "contrasts": contrasts}
+    contrasts = _contrast_rows(rows, levels, "unit", factors, targets)
+    contrasts.extend(_contrast_rows(rows, levels, "work", factors, ["window"]))
+    return {"presentations": len(rows), "windows": windows, "shared_ordinary_units": overlap,
+            "position_counts": counts.to_dict("records"), "contrasts": contrasts}
 
 
 def schedule_ids(series):
     if _blank_or_na_mask(series).any():
         raise ValueError(f"{series.name} contains a missing ID")
     return normalized_rating_ids(series)
-
-
-def _check_schedule(schedule, columns, unit, work, observed, positions_key):
-    if not isinstance(schedule, pd.DataFrame) or schedule.empty or not schedule.columns.is_unique:
-        raise ValueError("Provide a nonempty schedule with unique column names")
-    if any(columns[f] is None for f in (unit, work, "exposure", "window", "presentation")):
-        raise ValueError("Specify columns for both IDs, exposure, window and presentation")
-    if columns["rater"] is None and "Rater" in schedule:
-        columns["rater"] = "Rater"
-    columns = {role: name for role, name in columns.items() if name is not None}
-    if len(set(columns.values())) != len(columns):
-        raise ValueError("Use a distinct column for each schedule role")
-    missing = [col for col in columns.values() if col not in schedule]
-    if missing:
-        raise ValueError(f"Missing schedule columns: {missing}")
-    rows = schedule[list(columns.values())].copy().reset_index(drop=True)
-    rows.columns = list(columns)
-    factors = [f for f in ("task", "exposure", "window", "production") if f in columns]
-    for role in (unit, work, "task", "window", "production", "rater"):
-        if role in columns:
-            rows[role] = schedule_ids(rows[role].rename(columns[role]))
-    if "rater" in columns and rows.rater.nunique() != 1:
-        raise ValueError("Provide one rater's session per audit")
-    rows["presentation"] = _positions(rows.presentation)
-    if rows.presentation.duplicated().any():
-        raise ValueError("Presentation positions must be unique within the session")
-    rows = rows.sort_values("presentation")
-    rows["reference"] = _flags(rows.reference) if "reference" in columns else False
-    attributes = [unit, "reference", *[f for f in ("task", "production") if f in columns]]
-    if rows.groupby(work)[attributes].nunique().gt(1).any().any():
-        raise ValueError(f"Each {work} must have consistent {', '.join(attributes)} attributes")
-    exposure_values = _positions(rows.exposure)
-    expected = _ordinary_exposures(rows, unit)
-    if not exposure_values.loc[expected.index].eq(expected).all():
-        raise ValueError(f"Ordinary exposure must count presentations of each {unit} in session order from one")
-    rows["exposure"] = exposure_values.astype(str)
-    levels = {f: sorted(rows[f].unique()) for f in [unit, work, *factors]}
-    levels["window"] = list(rows.window.unique())
-    levels["exposure"] = sorted(levels["exposure"], key=int)
-    report = {"planned": _audit(rows, levels, factors, unit, work, positions_key)}
-    if observed in columns:
-        retained = _flags(rows[observed])
-        actual = rows.loc[retained].copy()
-        exposures = _ordinary_exposures(actual, unit)
-        actual.loc[exposures.index, "exposure"] = exposures.astype(str)
-        report[observed] = _audit(actual, levels, factors, unit, work, positions_key)
-        report["omitted_presentations"] = rows.loc[~retained, "presentation"].tolist()
-    return report
 
 
 def check_rating_schedule(schedule, *, unit="Unit", work="Work", task="Task",
@@ -168,19 +120,48 @@ def check_rating_schedule(schedule, *, unit="Unit", work="Work", task="Task",
     columns = dict(unit=unit, work=work, task=task, exposure=exposure, window=window,
                    presentation=presentation, reference=reference, production=production_order,
                    observed=observed, rater=rater)
-    return _check_schedule(schedule, columns, "unit", "work", "observed", "position_counts")
-
-
-def check_presentation_order(schedule, *, speaker="Speaker", recording="Recording",
-                             task="Task", exposure="Exposure", window="Window",
-                             presentation="Presentation", reference="Reference",
-                             production_order=None, played=None, rater=None):
-    """Audit a listening session with speaker, recording and playback terminology.
-
-    The same design checks are available via check_rating_schedule() for other
-    assessment media. Exposure counts ordinary presentations within speaker.
-    """
-    columns = dict(speaker=speaker, recording=recording, task=task, exposure=exposure,
-                   window=window, presentation=presentation, reference=reference,
-                   production=production_order, played=played, rater=rater)
-    return _check_schedule(schedule, columns, "speaker", "recording", "played", "task_positions")
+    if not isinstance(schedule, pd.DataFrame) or schedule.empty or not schedule.columns.is_unique:
+        raise ValueError("Provide a nonempty schedule with unique column names")
+    if any(columns[f] is None for f in ("unit", "work", "exposure", "window", "presentation")):
+        raise ValueError("Specify columns for both IDs, exposure, window and presentation")
+    if columns["rater"] is None and "Rater" in schedule:
+        columns["rater"] = "Rater"
+    columns = {role: name for role, name in columns.items() if name is not None}
+    if len(set(columns.values())) != len(columns):
+        raise ValueError("Use a distinct column for each schedule role")
+    missing = [col for col in columns.values() if col not in schedule]
+    if missing:
+        raise ValueError(f"Missing schedule columns: {missing}")
+    rows = schedule[list(columns.values())].copy().reset_index(drop=True)
+    rows.columns = list(columns)
+    factors = [f for f in ("task", "exposure", "window", "production") if f in columns]
+    for role in ("unit", "work", "task", "window", "production", "rater"):
+        if role in columns:
+            rows[role] = schedule_ids(rows[role].rename(columns[role]))
+    if "rater" in columns and rows.rater.nunique() != 1:
+        raise ValueError("Provide one rater's session per audit")
+    rows["presentation"] = _positions(rows.presentation)
+    if rows.presentation.duplicated().any():
+        raise ValueError("Presentation positions must be unique within the session")
+    rows = rows.sort_values("presentation")
+    rows["reference"] = _flags(rows.reference) if "reference" in columns else False
+    attributes = ["unit", "reference", *[f for f in ("task", "production") if f in columns]]
+    if rows.groupby("work")[attributes].nunique().gt(1).any().any():
+        raise ValueError(f"Each work must have consistent {', '.join(attributes)} attributes")
+    exposure_values = _positions(rows.exposure)
+    expected = _ordinary_exposures(rows)
+    if not exposure_values.loc[expected.index].eq(expected).all():
+        raise ValueError("Ordinary exposure must count presentations of each unit in session order from one")
+    rows["exposure"] = exposure_values.astype(str)
+    levels = {f: sorted(rows[f].unique()) for f in ["unit", "work", *factors]}
+    levels["window"] = list(rows.window.unique())
+    levels["exposure"] = sorted(levels["exposure"], key=int)
+    report = {"planned": _audit(rows, levels, factors)}
+    if "observed" in columns:
+        retained = _flags(rows["observed"])
+        actual = rows.loc[retained].copy()
+        exposures = _ordinary_exposures(actual)
+        actual.loc[exposures.index, "exposure"] = exposures.astype(str)
+        report["observed"] = _audit(actual, levels, factors)
+        report["omitted_presentations"] = rows.loc[~retained, "presentation"].tolist()
+    return report

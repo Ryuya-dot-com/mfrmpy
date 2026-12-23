@@ -50,8 +50,8 @@ def test_cell_bias_sign_convention_matches_mfrmr_and_converts_legacy_archives(tm
     df = _synthetic_rsm_probe(seed=20260401, r0_t1_strict_shift=1.2)
 
     # 1) Default orientation (Rater & Task have negative sign = -1): stricter cell has ObsExpAvg < 0 and BiasSize > 0
-    an = mfrmpy.analyze(
-        df,
+    an = mfrmpy.fit(
+        df, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -61,7 +61,7 @@ def test_cell_bias_sign_convention_matches_mfrmr_and_converts_legacy_archives(tm
         method="JMLE",
         bias_requests=[{"facet_a": "Rater", "facet_b": "Task"}],
     )
-    pub_bias = mfrmpy.tables(an, "bias")[0][1]
+    pub_bias = an.tables("bias")[0][1]
     cell = pub_bias.loc[pub_bias["Level A"].eq("R0") & pub_bias["Level B"].eq("T1")].iloc[0]
     obs_exp = float(cell["ObsExpAvg"])
     bias_size = float(cell["BiasSize"])
@@ -101,14 +101,14 @@ def test_cell_bias_sign_convention_matches_mfrmr_and_converts_legacy_archives(tm
     assert float(t1_r0_vs_r1["Contrast"]) > 0.4  # T1 is harder under R0 than under R1
 
     # Figures use FacetA measure scale and updated label
-    fig_heat = mfrmpy.plot(an, "bias")
-    fig_rank = mfrmpy.plot(an, "bias_ranked")
+    fig_heat = an.plot("bias", view="heatmap")
+    fig_rank = an.plot("bias_ranked")
     assert "Local Rater measure shift (logits)" in fig_rank.axes[0].get_xlabel()
     assert any(t.get_text() == f"{float(raw_cell['Bias Size']):.2f}" for t in fig_heat.axes[0].texts)
 
     # 2) Under positive_facets=["Rater"], positive Rater = lenient, so stricter R0xT1 has BiasSize < 0 (same sign as ObsExpAvg)
-    an_pos = mfrmpy.analyze(
-        df,
+    an_pos = mfrmpy.fit(
+        df, outputs="standard",
         person_col="Person",
         facet_cols=["Rater", "Task"],
         score_col="Score",
@@ -119,7 +119,7 @@ def test_cell_bias_sign_convention_matches_mfrmr_and_converts_legacy_archives(tm
         positive_facets=["Rater"],
         bias_requests=[{"facet_a": "Rater", "facet_b": "Task"}],
     )
-    pos_cell = mfrmpy.tables(an_pos, "bias")[0][1]
+    pos_cell = an_pos.tables("bias")[0][1]
     pos_r0_t1 = pos_cell.loc[pos_cell["Level A"].eq("R0") & pos_cell["Level B"].eq("T1")].iloc[0]
     assert float(pos_r0_t1["ObsExpAvg"]) < -0.15
     assert float(pos_r0_t1["BiasSize"]) == pytest.approx(-bias_size, abs=2e-3)
@@ -139,19 +139,19 @@ def test_cell_bias_sign_convention_matches_mfrmr_and_converts_legacy_archives(tm
     leg_res["table"] = leg_tbl
     legacy["content_fingerprint"] = project.content_fingerprint(legacy)
     legacy_path = tmp_path / "legacy_bias.mfrm"
-    mfrmpy.save_project(legacy_path, legacy)
+    legacy.save(legacy_path)
 
     monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("Unexpected refit"))
     loaded_legacy = mfrmpy.load_project(legacy_path)
     orig_fp = loaded_legacy["content_fingerprint"]
-    loaded_bias = mfrmpy.tables(loaded_legacy, "bias")[0][1]
+    loaded_bias = loaded_legacy.tables("bias")[0][1]
     loaded_r0_t1 = loaded_bias.loc[
         loaded_bias["Level A"].eq("R0") & loaded_bias["Level B"].eq("T1")
     ].iloc[0]
     assert float(loaded_r0_t1["BiasSize"]) == pytest.approx(bias_size, abs=1e-12)
     pw_leg_rater = bias_analysis.calc_bias_pairwise(loaded_legacy["bias_analyses"][0]["result"]["table"], "Rater", "Task")
     np.testing.assert_allclose(pw_leg_rater["Contrast"].to_numpy(dtype=float), pw_rater["Contrast"].to_numpy(dtype=float), rtol=1e-12, atol=1e-12)
-    fig_leg = mfrmpy.plot(loaded_legacy, "bias")
+    fig_leg = loaded_legacy.plot("bias", view="heatmap")
     assert any(t.get_text() == f"{float(raw_cell['Bias Size']):.2f}" for t in fig_leg.axes[0].texts)
     assert loaded_legacy["content_fingerprint"] == orig_fp
 
@@ -261,17 +261,17 @@ def _reference_posterior_fit(res: dict) -> pd.DataFrame:
 def test_mml_posterior_integrated_fit_matches_quadrature_definition_and_public_tables(tmp_path, monkeypatch):
     df = _synthetic_rsm_probe(seed=20260402, r0_t1_strict_shift=0.5)
 
-    mml_fixed = mfrmpy.analyze(
-        df, person="Person", facets=["Rater", "Task"], score="Score",
+    mml_fixed = mfrmpy.fit(
+        df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score",
         rating_min=1, rating_max=4, model="RSM", method="MML", quad_points=31,
     )
-    mml_est_pcm = mfrmpy.analyze(
-        df, person="Person", facets=["Rater", "Task"], score="Score",
+    mml_est_pcm = mfrmpy.fit(
+        df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score",
         rating_min=1, rating_max=4, model="PCM", step_facet="Task",
         method="MML", population_sd="estimate",
     )
-    jmle = mfrmpy.analyze(
-        df, person="Person", facets=["Rater", "Task"], score="Score",
+    jmle = mfrmpy.fit(
+        df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score",
         rating_min=1, rating_max=4, model="RSM", method="JMLE",
     )
 
@@ -286,23 +286,23 @@ def test_mml_posterior_integrated_fit_matches_quadrature_definition_and_public_t
         expected_real_se = rater_rows["ModelSE"] * np.maximum(1.0, np.sqrt(rater_rows["Infit"]))
         np.testing.assert_allclose(rater_rows["RealSE"].to_numpy(dtype=float), expected_real_se.to_numpy(dtype=float), rtol=1e-12)
 
-        pub_mf = mfrmpy.tables(an, "measures")[0][1]
+        pub_mf = an.tables("measures")[0][1]
         assert {"InfitMnSq", "OutfitMnSq", "PostInfitMnSq", "PostOutfitMnSq", "PostInfitZSTD", "PostOutfitZSTD"}.issubset(pub_mf.columns)
         assert "Infit" not in pub_mf.columns and "Outfit" not in pub_mf.columns
         assert (pub_mf["PostInfitMnSq"] != "").all()
 
     # JMLE public table uses InfitMnSq / OutfitMnSq and omits Post* columns
-    jmle_mf = mfrmpy.tables(jmle, "measures")[0][1]
+    jmle_mf = jmle.tables("measures")[0][1]
     assert {"InfitMnSq", "OutfitMnSq", "InfitZSTD", "OutfitZSTD"}.issubset(jmle_mf.columns)
     assert "Infit" not in jmle_mf.columns and "Outfit" not in jmle_mf.columns
     assert not any(c.startswith("Post") for c in jmle_mf.columns)
 
     # Plotting with Post* statistics works on MML and raises ValueError on JMLE
     for stat in ("InfitMnSq", "OutfitMnSq", "PostInfitMnSq", "PostOutfitMnSq", "PostInfitZSTD", "PostOutfitZSTD"):
-        assert mfrmpy.plot(mml_fixed, "pathway", statistic=stat).axes
-        assert mfrmpy.plot(mml_fixed, "bubble", statistic=stat).axes
+        assert mml_fixed.plot("pathway", statistic=stat).axes
+        assert mml_fixed.plot("bubble", statistic=stat).axes
     with pytest.raises(ValueError, match="method='MML'"):
-        mfrmpy.plot(jmle, "pathway", statistic="PostInfitMnSq")
+        jmle.plot("pathway", statistic="PostInfitMnSq")
 
     # Legacy pre-dev5 MML archive without stored Post* columns loads with blank Post* cells and zero refitting
     legacy_mml = deepcopy(mml_fixed)
@@ -315,10 +315,10 @@ def test_mml_posterior_integrated_fit_matches_quadrature_definition_and_public_t
         )
     legacy_mml["content_fingerprint"] = project.content_fingerprint(legacy_mml)
     p = tmp_path / "legacy_mml.mfrm"
-    mfrmpy.save_project(p, legacy_mml)
+    legacy_mml.save(p)
     monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("Unexpected refit"))
     loaded_mml = mfrmpy.load_project(p)
-    _, loaded_mf, loaded_note = mfrmpy.tables(loaded_mml, "measures")[0]
+    _, loaded_mf, loaded_note = loaded_mml.tables("measures")[0]
     assert (loaded_mf["PostInfitMnSq"] == "").all()
     assert "older MML archive" in loaded_note and "without refitting" in loaded_note
 
@@ -342,7 +342,7 @@ def test_repeated_cells_warn_and_name_unused_facet_columns():
     assert len(rec_fit) == 1
 
     with pytest.warns(UserWarning, match=r"Occasion \(2 levels\)") as rec_an:
-        mfrmpy.analyze(repeated, person="Person", facets=["Rater", "Task"], score="Score", rating_min=1, rating_max=4)
+        mfrmpy.fit(repeated, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score", rating_min=1, rating_max=4)
     assert len(rec_an) == 1
 
     # Including Occasion resolves the repeated cells without warning
@@ -384,9 +384,9 @@ def test_public_fit_column_names_and_070_130_screening_band():
     assert "0.70–1.30" in details
 
     df = _synthetic_rsm_probe(seed=20260405, r0_t1_strict_shift=0.0)
-    an = mfrmpy.analyze(df, person="Person", facets=["Rater", "Task"], score="Score", rating_min=1, rating_max=4)
+    an = mfrmpy.fit(df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score", rating_min=1, rating_max=4)
     for kind in ("pathway", "bubble"):
-        fig = mfrmpy.plot(an, kind, statistic="InfitMnSq")
+        fig = an.plot(kind, statistic="InfitMnSq")
         vlines = [
             round(float(line.get_xdata()[0]), 2)
             for line in fig.axes[0].lines
@@ -397,7 +397,7 @@ def test_public_fit_column_names_and_070_130_screening_band():
 
 def test_gd_selected_plan_accepts_plural_and_n_prefix_aliases():
     df = _synthetic_rsm_probe(seed=20260406, r0_t1_strict_shift=0.0)
-    canon = mfrmpy.analyze(
+    canon = mfrmpy.fit(
         df,
         workflow="gd",
         gd_settings={"object_facet": "Person", "random_facets": ["Rater", "Task"], "selected_plan": {"Rater": 5, "Task": 4}},
@@ -407,7 +407,7 @@ def test_gd_selected_plan_accepts_plural_and_n_prefix_aliases():
         {"n_Rater": 5, "n_Task": 4},
         {"n_Raters": 5, "Tasks": 4},
     ):
-        aliased = mfrmpy.analyze(
+        aliased = mfrmpy.fit(
             df,
             workflow="gd",
             gd_settings={"object_facet": "Person", "random_facets": ["Rater", "Task"], "selected_plan": alias_plan},
@@ -418,7 +418,7 @@ def test_gd_selected_plan_accepts_plural_and_n_prefix_aliases():
 
     # Irregular plurals: Criterion -> Criteria, Category -> Categories
     crit_df = df.rename(columns={"Task": "Criterion"})
-    crit_an = mfrmpy.analyze(
+    crit_an = mfrmpy.fit(
         crit_df,
         workflow="gd",
         gd_settings={"object_facet": "Person", "random_facets": ["Rater", "Criterion"], "selected_plan": {"n_Rater": 4, "Criteria": 3}},
@@ -426,7 +426,7 @@ def test_gd_selected_plan_accepts_plural_and_n_prefix_aliases():
     assert crit_an["gd_analysis"]["settings"]["selected_plan"] == {"Rater": 4, "Criterion": 3}
 
     cat_df = df.rename(columns={"Task": "Category"})
-    cat_an = mfrmpy.analyze(
+    cat_an = mfrmpy.fit(
         cat_df,
         workflow="gd",
         gd_settings={"object_facet": "Person", "random_facets": ["Rater", "Category"], "selected_plan": {"Raters": 4, "Categories": 3}},
@@ -434,7 +434,7 @@ def test_gd_selected_plan_accepts_plural_and_n_prefix_aliases():
     assert cat_an["gd_analysis"]["settings"]["selected_plan"] == {"Rater": 4, "Category": 3}
 
     # Unbalanced MINQUE(0) and multivariate G/D also inherit normalized selected_plan
-    unbal = mfrmpy.analyze(
+    unbal = mfrmpy.fit(
         df.iloc[:-3],
         workflow="gd",
         gd_settings={
@@ -453,7 +453,7 @@ def test_gd_selected_plan_accepts_plural_and_n_prefix_aliases():
         {"Raters": 4, "Unknown": 3},
     ):
         with pytest.raises(ValueError, match="A selected D plan must specify positive integer counts"):
-            mfrmpy.analyze(
+            mfrmpy.fit(
                 df,
                 workflow="gd",
                 gd_settings={"object_facet": "Person", "random_facets": ["Rater", "Task"], "selected_plan": bad_plan},
@@ -476,7 +476,7 @@ def test_archive_records_package_version_and_actionable_schema_errors(tmp_path, 
     assert doc["package_version"] == mfrmpy.__version__
 
     out_path = tmp_path / "saved.mfrm"
-    mfrmpy.save_project(out_path, an)
+    an.save(out_path)
     monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("Unexpected refit"))
     restored = mfrmpy.load_project(out_path)
     assert restored["content_fingerprint"] == an["content_fingerprint"]

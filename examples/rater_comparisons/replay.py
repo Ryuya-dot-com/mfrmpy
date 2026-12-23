@@ -30,7 +30,9 @@ def shared_school_scores(ratings, overlap):
 def replay(case, directory):
     analysis = mfrmpy.load_project(HERE / "cases" / f"{case}.mfrm")
     family = CASES[case]
-    tables = {title: frame for title, frame, _ in mfrmpy.tables(analysis, kind=family)}
+    # The offline companion also runs with its bundled 0.3.x wheel.
+    records = analysis.tables(family) if hasattr(analysis, "tables") else mfrmpy.tables(analysis, family)
+    tables = {title: frame for title, frame, _ in records}
     ratings = analysis["input_data"]
     if family == "rater_dff":
         result = tables["Prespecified group DFF contrast"]
@@ -48,8 +50,13 @@ def replay(case, directory):
     directory.mkdir(parents=True, exist_ok=True)
     ratings.to_csv(directory / "ratings.csv", index=False)
     shared.to_csv(directory / "shared_ratings.csv", index=False)
-    mfrmpy.export_csv(analysis, directory / "tables", kind=family)
-    (directory / "report.html").write_text(mfrmpy.report_html(analysis), encoding="utf-8")
+    if hasattr(analysis, "export"):
+        analysis.export(directory / "tables", format="csv", kind=family)
+        html = analysis.report("html")
+    else:
+        mfrmpy.export_csv(analysis, directory / "tables", kind=family)
+        html = mfrmpy.report_html(analysis)
+    (directory / "report.html").write_text(html, encoding="utf-8")
 
 
 def main():

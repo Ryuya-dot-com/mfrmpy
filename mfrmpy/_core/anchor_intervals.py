@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 
 from . import engine, mml_joint, output_qualification, shared_calibration, structural_intervals
+from ._selection import rating_frame
 
 
 def calibration_settings(spec, fixed, means, rater, receiving):
@@ -56,7 +57,8 @@ def fit_with_anchor_origin(data, settings, audit):
         # an engine option.
         "mml_engine_defaulted", "quad_points_defaulted",
     }}
-    return engine.mfrm_estimate(data, **(options | dict(
+    frame = rating_frame(data, settings["score_col"], [settings["person_col"], *settings["facet_cols"]])
+    return engine.mfrm_estimate(frame, **(options | dict(
         noncenter_facet=audit["rater"], population_formula="~ 1", mml_engine="direct",
         anchor_df=pd.DataFrame(audit["anchors"]), anchor_policy="silent",
     )))
@@ -70,14 +72,9 @@ def anchored_information(result, audit, *, include_levels=False):
     q = cfg["quad_points"]
     facets = cfg["facet_names"]
     dimension = sum(len(cfg["facet_levels"][f]) - (f != rater) for f in facets) + cfg["n_cat"] - 2
-    cells = len(prep["data"][facets].drop_duplicates())
-    if (not 3 <= q <= 121 or not .05 <= sigma <= 10 or dimension < 1
-            or (2*q-1)*cells*cfg["n_cat"]*(dimension+1) > 8_000_000
-            or cfg["n_person"]*cells*cfg["n_cat"] > 2_000_000
-            or len(prep["data"])*cfg["n_cat"]*(dimension+1) > 8_000_000
-            or cfg["n_person"]*(2*q-1)*(dimension+1) > 8_000_000
-            or (dimension+1)**2 > 8_000_000):
+    if not 3 <= q <= mml_joint.MAX_REVIEW_ORDER or not .05 <= sigma <= 10 or dimension < 1:
         raise ValueError("Anchored information exceeds the fixed-SD numerical scope")
+    mml_joint.check_review_size(prep["data"], cfg, dimension+1)
     fitted_raters = cfg["facet_levels"][rater]
     # The intercept can be absorbed into every rater coefficient without changing
     # any contrast. Holding the fitted anchors fixes their relative locations.

@@ -60,8 +60,8 @@ def assess(rows, model):
                            noncenter_facet=rater, positive_facets=["WorkYear"])
     audit = mfrmpy.check_rater_contrast(rows, **settings)
     assert audit["status"] == "observed"
-    fit = mfrmpy.analyze(
-        rows, person="Recording", facets=facets, score="Score", model="RSM", method="MML",
+    fit = mfrmpy.fit(
+        rows, outputs="standard", person="Recording", facets=facets, score="Score", model="RSM", method="MML",
         noncenter_facet=rater, positive_facets=["WorkYear"], rating_min=1, rating_max=5,
         quad_points=len(NODES), reltol=1e-12, interval_requests=[dict(facet=rater, difference=difference)],
     )

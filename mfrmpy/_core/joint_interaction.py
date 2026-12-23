@@ -15,6 +15,7 @@ from scipy.stats import norm
 
 from . import engine, mml_fixed_sd_review as review, mml_joint, output_qualification, structural_intervals
 from .bias_analysis import adjust_p_values
+from .structural_intervals import _fingerprint
 
 
 VERSION = 'joint_interaction_fixed_normal_v1'
@@ -57,6 +58,13 @@ def _design(prepared, request):
     na, nb = len(levels_a), len(levels_b)
     if min(na, nb) < 2:
         raise ValueError('Each interaction facet requires at least two observed levels')
+    base_d = len(prepared['coordinates'])
+    dimension = base_d + (na-1)*(nb-1)
+    # The independent row likelihood and interaction expansion remain dense.
+    if max((na*nb+1)**2,
+           len(data)*cfg['n_cat']*(dimension+1)) > 8_000_000:
+        raise ValueError('Joint information calculation exceeds the synchronous memory scope')
+    mml_joint.check_review_size(data, cfg, dimension+1)
     A = np.vstack([np.eye(na-1), -np.ones(na-1)])
     B = np.vstack([np.eye(nb-1), -np.ones(nb-1)])
     # Column-major cells: A varies first, as in mfrmr's zero-margin coding.
@@ -69,13 +77,6 @@ def _design(prepared, request):
         count=len(data),
     )
     rows = expansion[cell_index]
-    base_d = len(prepared['coordinates'])
-    dimension = base_d + rows.shape[1]
-    if (max(121, 2*cfg['quad_points']-1)*len(data[cfg['facet_names']].drop_duplicates())*cfg['n_cat']*(dimension+1) > 8_000_000
-            or len(data)*cfg['n_cat']*(dimension+1) > 8_000_000
-            or cfg['n_person']*max(121, 2*cfg['quad_points']-1)*(dimension+1) > 8_000_000
-            or (dimension+1)**2 > 8_000_000):
-        raise ValueError('Joint information calculation exceeds the synchronous memory scope')
     # Reuse the existing grouped kernel without changing its default path or
     # invalidating unrelated saved structural-interval source fingerprints.
     problem = prepared['problem']
@@ -113,14 +114,16 @@ def _row_nll(point, prepared, design, q):
     cumulative = np.r_[0., np.cumsum(steps)] if cfg['model'] == 'RSM' else np.c_[np.zeros(len(eta)), np.cumsum(steps, axis=1)]
     nodes, weights = mml_joint.normal_rule(q)
     active = weights > 0
-    logits = (eta[:, None, None]+nodes[None, active, None])*np.arange(cfg['n_cat'])
-    logits -= cumulative[:, None, :] if cfg['model'] == 'PCM' else cumulative
-    log_p = logits-logsumexp(logits, axis=2, keepdims=True)
-    observed = np.take_along_axis(log_p, np.broadcast_to(idx['score_k'][:, None, None], (*log_p.shape[:2], 1)), axis=2)[..., 0]
+    nodes = nodes[active]
     person_red = engine._get_person_reduction(idx, len(idx['rows_by_person']))
-    person_ll = engine._sum_2d_by_group(observed, person_red)[person_red['nonempty']]
-    if person_ll.size == 0:
-        return 0.0
+    person_ll = np.empty((cfg['n_person'], len(nodes)))
+    width = max(1, mml_joint._BLOCK_ELEMENTS // (len(eta)*cfg['n_cat']))
+    for start in range(0, len(nodes), width):
+        sl = slice(start, start+width)
+        logits = (eta[:, None, None]+nodes[None, sl, None])*np.arange(cfg['n_cat'])
+        logits -= cumulative[:, None, :] if cfg['model'] == 'PCM' else cumulative
+        observed = logits[np.arange(len(eta)), :, idx['score_k']] - logsumexp(logits, axis=2)
+        person_ll[:, sl] = engine._sum_2d_by_group(observed, person_red)[person_red['nonempty']]
     return -float(np.sum(logsumexp(person_ll + np.log(weights[active])[None, :], axis=1)))
 
 
@@ -128,10 +131,6 @@ def _implementation(prepared):
     return dict(**prepared['implementation'], joint_source=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         interval_source=structural_intervals._source_hash(),
         probability_source=hashlib.sha256(Path(adjust_p_values.__code__.co_filename).read_bytes()).hexdigest())
-
-
-def _fingerprint(record):
-    return engine.stable_json_fingerprint({k: v for k, v in record.items() if k != 'record_hash'}, 64)
 
 
 def _tables(record):

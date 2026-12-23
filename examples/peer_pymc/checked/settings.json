@@ -1,0 +1,51 @@
+{
+  "mfrmpy": "0.4.1.dev23",
+  "python": "3.12.13",
+  "versions": {
+    "pymc": "6.5.0",
+    "arviz-stats": "1.3.3",
+    "numpy": "2.5.5",
+    "pytensor": "3.4.1",
+    "xarray": "2026.12.0",
+    "scipy": "1.18.1"
+  },
+  "ratings_sha256": "00e1516801d039de37a7c4103755d559847f6792bffe2a3f318910bd1a771dc8",
+  "target": "(R3 - R1) in B minus (R3 - R1) in A",
+  "severity_sd": {
+    "baseline": 1.0,
+    "narrow": 0.5,
+    "wide": 2.0
+  },
+  "unit_sd": 1.0,
+  "coefficient_sd": 2.0,
+  "prior_draws": 1000,
+  "sampler": {
+    "chains": 4,
+    "cores": 1,
+    "tune": 1000,
+    "target_accept": 0.92,
+    "nuts_sampler": "pymc"
+  },
+  "draws": {
+    "baseline": 1000,
+    "narrow": 1000,
+    "wide": 3000
+  },
+  "seeds": {
+    "baseline": [
+      20261223,
+      20261224,
+      20261225
+    ],
+    "narrow": [
+      20261233,
+      20261234,
+      20261235
+    ],
+    "wide": [
+      20261243,
+      20261244,
+      20261245
+    ]
+  }
+}

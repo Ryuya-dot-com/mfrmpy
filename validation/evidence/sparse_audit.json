@@ -1,0 +1,13 @@
+{
+  "python_original_wheel_sha256": "26f124d3a6c07fd1cbb409345c5600fa4347df5c7414407599f0126eab646cec",
+  "r_fixed_points": 121,
+  "r_package": "mfrmr 0.4.4 testlet-speed",
+  "r_source_sha256": "d2209cd80e353e2e563c6c6b02a0ba0ff7d733e743ac64c35f3f5ee965b9080c",
+  "r_version": "4.6.2",
+  "sha256": {
+    "sparse_matched.csv.gz": "aff74a7ebdb53edf2b6122f129a2b76cc8040ead2300851f53a4ae41cefe7d78",
+    "sparse_matched.json": "4630cfa4225f6accda0a3642de9db749adf03d3d1486b4192e63894dbe00c90e",
+    "sparse_mfrmr.csv.gz": "60d6b5cf553a2c52ea00aa4c1398ff6de7d2b387570fdcceaa6bc529a7c94db4"
+  },
+  "transfer_sha256": "ec88f426ecd5e89b32a8f00d9a178ceb3a23be26934a07e00a7b5ffdcfc15c05"
+}

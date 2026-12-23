@@ -37,12 +37,12 @@ def test_saved_fit_with_merged_ids_requires_refit(tmp_path, monkeypatch):
         patch.setattr(engine, "normalized_rating_ids", lambda ids: ids.astype(str).str.strip())
         a = mfrmpy.fit(data, person="Person", facets=["Rater"], score="Score", rating_min=1, rating_max=2)
         path = tmp_path / "merged.mfrm"
-        mfrmpy.save_project(path, a)
+        a.save(path)
     with pytest.warns(UserWarning, match="Ambiguous IDs"):
         restored = mfrmpy.load_project(path)
-    assert mfrmpy.summary(restored).set_index("Field").at["RunQualificationState", "Value"] == "refit_required"
+    assert restored.summary().set_index("Field").at["RunQualificationState", "Value"] == "refit_required"
     with pytest.raises(mfrmpy.ProjectError, match="Assign distinct IDs"):
-        mfrmpy.tables(restored)
+        restored.tables()
 
 
 @pytest.mark.parametrize("kept", [0, 4])
@@ -55,17 +55,48 @@ def test_preflight_counts_rows_and_categories_with_insufficient_scores(kept):
     assert result["unused_categories"] == ([1, 3, 4, 5] if kept else [1, 2, 3, 4, 5])
 
 
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("compress", [False, True])
+def test_nullable_float_keeps_nan_distinct_from_missing(tmp_path, dtype, compress):
+    data = pd.DataFrame({"Person": ["A", "A", "B", "B"], "Rater": ["X", "Y"] * 2, "Score": [0, 1, 1, 0]})
+    data["Aux"] = pd.arrays.FloatingArray(np.array([np.nan, 1., 2., 3.], dtype=dtype),
+                                          np.array([False, False, False, True]))
+    fit = mfrmpy.fit(data, person="Person", facets=["Rater"], score="Score", rating_min=0, rating_max=1)
+    path = tmp_path / "aux.mfrm"
+    fit.save(path, compress=compress)
+    restored = mfrmpy.load_project(path)
+    aux = restored["input_data"]["Aux"]
+    assert aux.dtype == data.Aux.dtype
+    assert np.isnan(aux.iloc[0]) and aux.iloc[3] is pd.NA
+    assert aux.isna().tolist() == [False, False, False, True]
+    assert restored["content_fingerprint"] == fit["content_fingerprint"]
+
+
+def test_project_rejects_unsupported_array_before_replacing_existing_file(tmp_path):
+    data = pd.DataFrame({"Person": ["A", "A", "B", "B"], "Rater": ["X", "Y"] * 2, "Score": [0, 1, 1, 0]})
+    options = dict(person="Person", facets=["Rater"], score="Score", rating_min=0, rating_max=1)
+    path = tmp_path / "original.mfrm"
+    mfrmpy.fit(data, **options).save(path)
+    original = path.read_bytes()
+    data.attrs["raw"] = np.zeros(2, dtype="V4")
+    with pytest.raises(mfrmpy.ProjectError, match="dtype"):
+        mfrmpy.fit(data, **options).save(path)
+    assert path.read_bytes() == original
+    mfrmpy.load_project(path)
+
+
 def test_project_roundtrip_with_array_attrs_and_regional_timestamps(tmp_path):
     data = pd.DataFrame({"Person": ["A", "A", "B", "B"], "Rater": ["X", "Y"]*2, "Score": [0, 1, 3, 5]})
     winter = pd.Timestamp("2024-01-31 10:00", tz="America/New_York").as_unit("ns")
-    data.attrs.update(weights=np.array([0.4, 0.6]), session=winter)
-    a = mfrmpy.analyze(data, workflow="gd", gd_settings=dict(object_facet="Person", random_facets=["Rater"]))
+    data.attrs.update(weights=np.array([0.4, 0.6]), spectrum=np.array([1+2j, -3j]), session=winter)
+    a = mfrmpy.fit(data, workflow="gd", gd_settings=dict(object_facet="Person", random_facets=["Rater"]))
     path = tmp_path / "session.mfrm"
-    mfrmpy.save_project(path, a)
+    a.save(path)
     loaded = mfrmpy.load_project(path)
     assert loaded["content_fingerprint"] == a["content_fingerprint"]
     attrs = loaded["input_data"].attrs
     np.testing.assert_array_equal(attrs["weights"], data.attrs["weights"])
+    np.testing.assert_array_equal(attrs["spectrum"], data.attrs["spectrum"])
     assert str(attrs["session"].tz) == "America/New_York" and attrs["session"].unit == winter.unit
     assert attrs["session"] + pd.DateOffset(months=6) == winter + pd.DateOffset(months=6)
 
@@ -80,9 +111,9 @@ def test_project_timestamp_attrs_preserve_instants_across_dst_fallback(tmp_path)
     assert early.hour == late.hour and early.utcoffset() != late.utcoffset()
     data = pd.DataFrame({"Person": ["A", "A", "B", "B"], "Rater": ["X", "Y"] * 2, "Score": [0, 1, 3, 5]})
     data.attrs.update(start=early, end=late, seconds_offset=early.tz_convert(timezone(timedelta(seconds=42))))
-    fit = mfrmpy.analyze(data, workflow="gd", gd_settings=dict(object_facet="Person", random_facets=["Rater"]))
+    fit = mfrmpy.fit(data, workflow="gd", gd_settings=dict(object_facet="Person", random_facets=["Rater"]))
     path = tmp_path / "session.mfrm"
-    mfrmpy.save_project(path, fit)
+    fit.save(path)
     restored = mfrmpy.load_project(path)
     attrs = restored["input_data"].attrs
     for key in ("start", "end", "seconds_offset"):
@@ -116,10 +147,10 @@ def test_unkeyed_timestamp_scalar_encoding_preserves_both_offsets():
 @pytest.mark.parametrize("facet", ["Table", "Note", "AnalysisID", "ContentFingerprint"])
 def test_csv_preserves_facet_counts_when_provenance_names_collide(facet, tmp_path):
     data = pd.DataFrame({"Person": ["A", "A", "B", "B"], facet: ["X", "Y"]*2, "Score": [0, 1, 3, 5]})
-    a = mfrmpy.analyze(data, workflow="gd", gd_settings=dict(object_facet="Person", random_facets=[facet],
+    a = mfrmpy.fit(data, workflow="gd", gd_settings=dict(object_facet="Person", random_facets=[facet],
                                                               n_max_per_facet=3))
-    title, table, note = mfrmpy.tables(a, "gd_d_study")[0]
-    manifest, exported = mfrmpy.export_csv(a, tmp_path, kind="gd_d_study")
+    title, table, note = a.tables("gd_d_study")[0]
+    manifest, exported = a.export(tmp_path, format="csv", kind="gd_d_study")
     pd.testing.assert_frame_equal(pd.read_csv(exported)[table.columns], table.reset_index(drop=True), check_dtype=False)
     record = pd.read_csv(manifest).iloc[0]
     assert (record.Title, record.Note) == (title, note)
@@ -130,9 +161,9 @@ def test_plot_and_tables_reject_the_same_modified_d_study():
     data = pd.DataFrame({"Person": ["A", "A", "B", "B"], "Rater": ["X", "Y"]*2, "Score": [0, 1, 3, 5]})
     a = mfrmpy.fit(data, workflow="gd", gd_settings=dict(object_facet="Person", random_facets=["Rater"]))
     a["gd_analysis"]["result"]["d_study"].loc[:, "G"] = 0.11
-    for read, kind in [(mfrmpy.plot, "gd"), (mfrmpy.tables, "gd_d_study")]:
+    for read, kind in [(a.plot, "gd"), (a.tables, "gd_d_study")]:
         with pytest.raises(mfrmpy.ProjectError, match="content changed"):
-            read(a, kind)
+            read(kind)
 
 
 def test_sparse_incidence_preserves_interaction_order_and_constraint_rows():
@@ -182,19 +213,19 @@ def test_small_gd_interval_is_not_formal_inference(tmp_path):
     data = pd.DataFrame(dict(Person=['A','A','B','B'], Rater=['X','Y','X','Y'], Score=[0,1,3,5]))
     a = mfrmpy.fit(data, workflow='gd', gd_settings=dict(object_facet='Person', random_facets=['Rater'],
                     coefficient_intervals=dict(method='normal_delta', assumption='normal')))
-    summary = mfrmpy.summary(a).set_index('Field').Value
+    summary = a.summary().set_index('Field').Value
     assert summary.SupportsFormalInference == summary.CoverageQualified == 'False'
     assert summary.CIEligible == 'True'
-    meta = mfrmpy.tables(a, 'gd_metadata')[0][1].set_index('Field').Value
+    meta = a.tables('gd_metadata')[0][1].set_index('Field').Value
     assert meta.interval_inference_allowed == 'False'
     assert meta.interval_numerically_available == 'True'
-    files = mfrmpy.export_csv(a, tmp_path/'nested'/'tables', kind='gd_observed')
+    files = a.export(tmp_path/'nested'/'tables', format="csv", kind='gd_observed')
     manifest = pd.read_csv(files[0])
     assert len(manifest) == 1 and not manifest.SupportsFormalInference.any()
     assert not manifest.CoverageQualified.any()
     path = tmp_path/'another'/'result.mfrm'
-    mfrmpy.save_project(path, a)
-    pd.testing.assert_frame_equal(mfrmpy.summary(mfrmpy.load_project(path)), mfrmpy.summary(a))
+    a.save(path)
+    pd.testing.assert_frame_equal(mfrmpy.load_project(path).summary(), a.summary())
 
 
 @pytest.fixture(scope='module')
@@ -214,19 +245,19 @@ def test_general_uncertainty_uses_retained_numerical_checks(example_fits, tmp_pa
     for source, expected in ((coarse, False), (fine, True)):
         fingerprint = source['content_fingerprint']
         steps = source['result']['steps'].copy(deep=True)
-        a = mfrmpy.diagnose(source, outputs=['measures'], interval_requests=[dict(facet='Rater')])
+        a = source.diagnose(outputs=['measures'], interval_requests=[dict(facet='Rater')])
         assert a['result']['numerical_review']['passed'] == expected
         assert project.content_fingerprint(source) == fingerprint
         pd.testing.assert_frame_equal(source['result']['steps'], steps)
-        table = mfrmpy.tables(a, 'measures')[0][1]
+        table = a.tables('measures')[0][1]
         assert table.SEUse.eq('screening_only').any() == expected
         assert pd.to_numeric(table.ModelSE, errors='coerce').notna().any() == expected
-        reliability = mfrmpy.tables(a, 'reliability')[0][1]
+        reliability = a.tables('reliability')[0][1]
         assert pd.to_numeric(reliability.Reliability, errors='coerce').notna().any() == expected
         path = tmp_path/f'{expected}.mfrm'
-        mfrmpy.save_project(path, a)
+        a.save(path)
         restored = mfrmpy.load_project(path)
-        pd.testing.assert_frame_equal(mfrmpy.tables(restored,'measures')[0][1], table)
+        pd.testing.assert_frame_equal(restored.tables('measures')[0][1], table)
         if expected:
             raw = a['interval_analyses'][0]['record']
             np.testing.assert_allclose(a['result']['numerical_review']['covariance'],
@@ -235,10 +266,10 @@ def test_general_uncertainty_uses_retained_numerical_checks(example_fits, tmp_pa
 
 def test_missing_numerical_evidence_holds_legacy_uncertainty(example_fits):
     source = example_fits[1]
-    a = mfrmpy.diagnose(source, outputs=['measures'])
-    a = dict(a, result={k:v for k,v in a['result'].items() if k != 'numerical_review'})
+    a = source.diagnose(outputs=['measures'])
+    a = mfrmpy.Analysis(a, result={k:v for k,v in a['result'].items() if k != 'numerical_review'})
     a['content_fingerprint'] = project.content_fingerprint(a)
-    table = mfrmpy.tables(a, 'measures')[0][1]
+    table = a.tables('measures')[0][1]
     assert pd.to_numeric(table.ModelSE, errors='coerce').isna().all() and table.Estimate.notna().any()
 
 
@@ -246,7 +277,7 @@ def test_diagnostic_failure_does_not_mutate_fit(example_fits, monkeypatch):
     source = example_fits[1]
     monkeypatch.setattr(engine, 'compute_mml_step_se_table', lambda *a, **k: (_ for _ in ()).throw(ValueError('step failure')))
     with pytest.raises(ValueError, match='step failure'):
-        mfrmpy.diagnose(source, outputs=['measures'])
+        source.diagnose(outputs=['measures'])
     assert project.content_fingerprint(source) == source['content_fingerprint']
 
 
@@ -275,13 +306,13 @@ def test_anchor_mean_and_calibration_metadata_select_same_model():
     assert anchored['fit_settings']['population_mean'] == 'estimate'
     assert anchored['fit_settings']['mml_engine'] == 'Direct'
     base = mfrmpy.fit(data,**cfg)
-    a = mfrmpy.with_anchor_sensitivity(base,rater='Rater',difference=('Y','X'),intervals=True,
+    a = base.with_anchor_sensitivity(rater='Rater',difference=('Y','X'),intervals=True,
             scenarios={'No metadata':dict(anchors=fixed),'Known':dict(anchors=fixed,calibration={'kind':'known'})})
-    table = mfrmpy.tables(a,'anchor_sensitivity')[0][1].set_index('Scenario')
+    table = a.tables('anchor_sensitivity')[0][1].set_index('Scenario')
     expected = anchored['result']['params']['facets']['Rater'][1] + .6
     assert table.loc['No metadata','Estimate'] == pytest.approx(expected)
     assert table.loc['Known','Estimate'] == pytest.approx(expected)
-    levels = mfrmpy.tables(a,'Anchor sensitivity levels')[0][1]
+    levels = a.tables('Anchor sensitivity levels')[0][1]
     assert levels.loc[levels.Scenario.eq('No metadata'),'Origin'].str.contains('estimated person mean').all()
     constrained = mfrmpy.fit(data,**cfg,anchors=[dict(Facet='Rater',Level='X',Anchor=-.6)],population_mean='fixed_zero')
     assert not constrained['result']['config'].get('population_formula')
@@ -308,12 +339,12 @@ def test_dff_extended_scale_and_early_method_validation(monkeypatch):
     args = dict(rater='Rater',group='Group',cell_facet='Cell',difference=('1','0'),group_difference=('B','A'))
     jmle = mfrmpy.fit(data,**opts)
     with pytest.raises(ValueError,match='MML'):
-        mfrmpy.with_rater_dff(jmle,**args)
+        jmle.with_rater_dff(**args)
     a = mfrmpy.fit(data,**opts,method='MML',population_prior_sd=1.2,noncenter_facet='Cell',reltol=1e-12)
     monkeypatch.setattr(engine,'mfrm_estimate',lambda *a,**k: pytest.fail('Unexpected refit'))
-    a = mfrmpy.diagnose(a,outputs=[],interval_requests=[dict(facet='Cell')])
-    a = mfrmpy.with_rater_dff(a,**args)
-    table = mfrmpy.tables(a,'rater_dff')[0][1]
+    a = a.diagnose(outputs=[],interval_requests=[dict(facet='Cell')])
+    a = a.with_rater_dff(**args)
+    table = a.tables('rater_dff')[0][1]
     assert not table.CoverageQualified.any() and not table.SupportsFormalInference.any()
 
 
@@ -321,8 +352,8 @@ def test_dff_extended_scale_and_early_method_validation(monkeypatch):
 def test_legacy_language_alias_emits_english(example_fits):
     import re
     from mfrmpy._core.desktop_outputs import figure_choices
-    a = mfrmpy.diagnose(example_fits[1],outputs=['measures'])
-    report = mfrmpy.report_html(a,language='ja')
+    a = example_fits[1].diagnose(outputs=['measures'])
+    report = a.report("html", language='ja')
     assert '<html lang="en">' in report
     assert not re.search('[一-龯ぁ-ゖァ-ヶ]',report)
     assert all(not re.search('[一-龯ぁ-ゖァ-ヶ]',title) for title,_ in figure_choices(a))

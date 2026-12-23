@@ -68,7 +68,7 @@ _CACHE = {}
 def gate_fit(cond_index, **overrides):
     key = (cond_index, repr(sorted(overrides.items(), key=repr)))
     if key not in _CACHE:
-        _CACHE[key] = mfrmpy.analyze(gate_dataset(cond_index),
+        _CACHE[key] = mfrmpy.fit(gate_dataset(cond_index), outputs="standard",
                                      **{**BASE, **overrides})
     return _CACHE[key]
 
@@ -188,7 +188,7 @@ def test_defaulted_fit_qualifies_at_sigma_1_0():
 def test_defaulted_settings_survive_save_load(tmp_path):
     analysis = gate_fit(2, population_sd="estimate")
     path = tmp_path / "defaulted.mfrm"
-    mfrmpy.save_project(path, analysis)
+    analysis.save(path)
     loaded = mfrmpy.load_project(path)
     settings = loaded["fit_settings"]
     assert settings["mml_engine_defaulted"] is True
@@ -204,7 +204,7 @@ def test_pre_defaulting_archive_shape_still_loads(tmp_path):
     analysis = gate_fit(2, population_sd="estimate",
                         mml_engine="Hybrid", quad_points=61)
     path = tmp_path / "explicit.mfrm"
-    mfrmpy.save_project(path, analysis)
+    analysis.save(path)
     loaded = mfrmpy.load_project(path)
     assert "mml_engine_defaulted" not in loaded["fit_settings"]
     assert "quad_points_defaulted" not in loaded["fit_settings"]

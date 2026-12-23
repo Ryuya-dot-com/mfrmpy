@@ -6,7 +6,8 @@ applications. It does not require R, FACETS, Streamlit or Tkinter for analysis.
 
 Version **0.4.0rc3** uses a single fitting function and an `Analysis` result.
 Read the [migration table](../CHANGELOG.md#migrating-from-03x) for every
-removed function and its replacement. The examples here use the private release candidate.
+removed function and its replacement. To run these examples, use the source for
+this trial or its matching wheel. PyPI provides the stable release.
 
 The package checks for score separation across panels, restores reviewed
 facet and step uncertainty when estimating the population SD, and handles fixed

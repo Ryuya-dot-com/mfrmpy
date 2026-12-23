@@ -2,7 +2,8 @@
 
 Many-facet Rasch models and observed-score generalizability and decision studies in Python.
 
-These examples use **0.4.0rc3**, a private release candidate. Use Python
+These examples use **0.4.0rc3**, a trial build with public source.
+It is not distributed on PyPI. Use Python
 3.12–3.14 for all features, or 3.11 for the core library and reports.
 
 With ratings in a pandas DataFrame, [check the design and fit once](#quick-start).

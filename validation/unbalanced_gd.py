@@ -135,5 +135,5 @@ def large_design_check():
     return dict(rows=len(data), persons=3000, raters=4, tasks=2, seed=98,
         omitted_cells='Every original row whose zero-based position is a multiple of 11',
         elapsed_seconds=elapsed, traced_peak_mib=peak/2**20, kernel_gram_shape=[7, 7],
-        dense_observation_matrix_elements=len(data)**2, module_path=mfrmpy.__file__,
+        dense_observation_matrix_elements=len(data)**2, module_path=Path(*Path(mfrmpy.__file__).parts[-2:]).as_posix(),
         selected_G=result['selected_plan']['G'], selected_Phi=result['selected_plan']['Phi'])

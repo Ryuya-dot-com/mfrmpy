@@ -71,9 +71,12 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| PyPI, once 0.4.1 is available | `python -m pip install "mfrmpy==0.4.1"` |
+| PyPI | `python -m pip install "mfrmpy==0.4.1"` |
 | A downloaded wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
 | The extracted 0.4.1 source directory | `python -m pip install .` |
+
+If you tried a preview labeled 0.4.1, create a new environment first.
+Pip may keep the preview when the version numbers match.
 
 Check the interpreter and installed version before you run the examples.
 If you are using a notebook, select the same environment for its kernel.

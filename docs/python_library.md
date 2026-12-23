@@ -4,7 +4,7 @@
 notebooks. It uses the same Python engine as the existing MFRM Web and desktop
 applications. It does not require R, FACETS, Streamlit or Tkinter for analysis.
 
-Version **0.4.1.dev25** uses a single fitting function and an `Analysis` result.
+Version **0.4.1.dev26** uses a single fitting function and an `Analysis` result.
 Read the [migration table](../CHANGELOG.md#migrating-from-03x) for every
 removed function and its replacement. The examples here use the development build.
 
@@ -57,7 +57,7 @@ results are separate questions. Check the status and reason for each estimate.
 | Investigate a feature or a change over time | [Prompt contrasts](#how-much-does-relative-severity-change), [calibrated drift](#track-rater-drift-on-calibrated-works) and [one-step forecasts](#predict-the-next-rating-occasion) | Paired prompt estimates are point estimates. Drift conditions on external calibration. Only a forecast based on earlier observations can evaluate a held-out occasion. |
 | Fit optional Bayesian models | [PyMC models](#compare-rater-severity-across-groups-with-pymc) | [Check priors, replicated ratings and sensitivity](#check-priors-replicated-ratings-and-sensitivity-in-two-schools) for one signed comparison. |
 | Compare MML intervals | [Align a severity contrast in TAM and ConQuest](#compare-the-same-severity-interval-in-tam-and-conquest) | Check the population, constraints and covariance on the same observed ratings. |
-| Reproduce published studies or explore additional models | [Research instructions](../validation/reproduction.md) in the full repository | The multi-skill DBN, joint Uto model and TAM comparisons are research scripts. They have separate data and software requirements. |
+| Analyze published ratings | [Fluency ratings from OSF](#analyze-published-fluency-ratings-from-osf) | Download the authors' CSV and compare two conditions with an ordinal model. The paper used linear mixed models. |
 
 Links into `validation/` and the saved rater comparisons refer to the full
 repository. The wheel contains the library and example writing data. The
@@ -87,20 +87,22 @@ The research scripts that use R, PyTorch or CmdStan have separate environments.
 On macOS or Linux, use
 `python3.12 -m venv .venv` and `source .venv/bin/activate`. On Windows
 PowerShell, use `py -3.12 -m venv .venv` and `./.venv/Scripts/Activate.ps1`.
-From the source directory run `python -m pip install ".[figures,word]"`.
+From the source directory run `python -m pip install .`.
 If using a locally built wheel, run the following commands beside it.
 
 ```bash
-python -m pip install "./mfrmpy-0.4.1.dev25-py3-none-any.whl[figures,word]"
+python -m pip install ./mfrmpy-0.4.1.dev26-py3-none-any.whl
 python -m pip check
-python -I -c "import mfrmpy as mf; assert mf.__version__ == '0.4.1.dev25'; print(mf.__file__)"
+python -I -c "import mfrmpy as mf; assert mf.__version__ == '0.4.1.dev26'; print(mf.__file__)"
 ```
 
-For core analysis, omit `[figures,word]`. For Bayesian models, use
+For figures and Word output, install with `python -m pip install ".[figures,word]"`
+from source or `python -m pip install "./mfrmpy-0.4.1.dev26-py3-none-any.whl[figures,word]"`
+beside the wheel. For Bayesian models, use
 `[figures,word,pymc]` and verify the same interpreter can load the extras.
 
 ```bash
-python -m pip install "./mfrmpy-0.4.1.dev25-py3-none-any.whl[figures,word,pymc]"
+python -m pip install "./mfrmpy-0.4.1.dev26-py3-none-any.whl[figures,word,pymc]"
 python -m pip check
 python -I -c "import sys, docx, matplotlib, pymc, pytensor, arviz_stats; print(sys.executable)"
 ```
@@ -109,12 +111,12 @@ Run the [writing example](../README.md#quick-start) outside the source directory
 To try migration, open a copy of an existing file with `load_project()` and
 save to a new path. Keep the original archive for use with the older version.
 Use a fresh environment if you previously installed a development build
-numbered `0.4.0`. To build from the candidate sources, run
-`python -m pip install ".[figures,word]"` from the extracted source directory.
+numbered `0.4.0`.
 
 ### Published package
 
-Install the published package from PyPI:
+The PyPI command installs the published release. To follow this guide's
+development examples, use the [source or wheel instructions above](#choose-dependencies-for-your-analysis).
 
 ```bash
 python -m pip install mfrmpy
@@ -1699,7 +1701,7 @@ a finite change then requires each rater to give the lower mark once
 in that group. The fitted high-group log odds must be zero, whatever
 their true value. Inspect the order counts in both groups of each prompt.
 Even ordinary finite fits can be affected by selection. See the
-[exact comparison of reporting rules](../validation/prompt_limit_results.md)
+[exact comparison of reporting rules](analysis_scope.md#when-a-finite-limit-can-be-misleading)
 for the two-prompt assumptions and examples.
 
 ### How much does relative severity change?
@@ -1980,9 +1982,10 @@ with the number of recorded disagreements for each pair in each feature
 group. A missing second mark and a tie both use an assignment. Neither
 reveals the ordering. If most comparisons go through a third rater,
 check whether direct comparisons can corroborate that route. The
-[three-rater study](../validation/prompt_addition_results.md) compares
-five allocation rules at fixed cost. Its intervals and scheduling
-examples are research code for a binary, two-group design.
+[three-rater simulation results](../validation/evidence/prompt_addition/summary.csv)
+compare five allocation rules at fixed cost for a binary, two-group design.
+Compare rows with the same `law` and `budget`. Read `returned` alongside
+`coverage_returned` to see how often an estimate was available.
 
 ### How does this relate to latent regression?
 
@@ -2938,9 +2941,9 @@ per year and reserve shared works for an independent check on stability.
 To omit a member of a group, specify a new scenario with the remaining
 members and recompute their reference mean. Keep the omitted rater's
 ratings. Even consistent results across all omissions can miss a shift
-shared by the entire group. The [group anchor study](../validation/prompt_anchors_results.md)
-shows how such a shift affects a rater's annual change, the population
-mean and expected scores on two forms. The conversion example is a
+shared by the entire group. The [group anchor example](analysis_scope.md#when-all-anchor-raters-change-together)
+shows how such a shift affects a rater's annual change and the population
+mean. The separate [two-form conversion example](../validation/evidence/prompt_anchors/conversion.csv) is a
 validation calculation. Group anchors alone do not establish that reported
 scores are interchangeable across forms.
 
@@ -3505,7 +3508,7 @@ Here the transition connects successive severities, and the rating-scale
 equation connects each severity to scores at that occasion. This is one
 fixed DBN structure. The workflow conditions on the supplied calibration,
 steps and innovation SD. It does not learn network edges, estimate a
-multi-skill transition system or fit the [Uto research model](../validation/uto_interfaces.md)
+multi-skill transition system or fit the [Uto research model](https://doi.org/10.3758/s13428-022-01997-z)
 that estimates work locations, rater-specific steps and innovation SDs jointly.
 
 ```python
@@ -4148,6 +4151,11 @@ lists its computed and pending outputs.
 
 ### Fair Average and DFF: what is available
 
+Fair Average predicts points under specified conditions. It cannot tell
+you whether a rater is fair. For the same work, a higher rater severity
+coefficient predicts **fewer** points. Compare predictions within the
+same reference column only if the rating design supports the comparison.
+
 Start with the [quick start](../README.md#quick-start) MFRM fit or a reopened
 project. The default fit leaves measures pending, so its Fair Average table
 is empty. Request measures once and use the returned analysis. If you already
@@ -4649,6 +4657,11 @@ rating scale model to the same ratings.
 3. Check the counts before reading the estimates. There are 6,912 ratings
    across both experiments. The `native` subset contains 3,456 ratings from
    48 listeners on 72 scripts. Each listener rates each script once.
+
+Read the first condition minus the second, fast minus slow. A **lower**
+condition coefficient predicts **higher** ratings for the same script and
+listener. `CIUse` describes each condition separately. It does not tell
+you the uncertainty of the difference.
 
 ```python
 import pandas as pd

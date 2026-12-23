@@ -47,7 +47,7 @@
 
 保存例は二重採点24人の第1反復。本番と校正で同じ60人を採点しても、別採点条件では再利用した評定は0件である。30人の本番評定を再利用した条件では、共通の受験者は30人、同じ評定は120件となる。後者の R3 − R1 は+1.201 logit、条件付きSEは0.256、共有校正SEは0.291、共有校正の95%区間は[0.631, 1.771]だった。校正元の作品IDやアンカー共分散しかない場合は、共有区間を保留する。開発版の区間はモデル近似として表示する。[保存プロジェクト](evidence/m3_shared_anchor_example.mfrm)
 
-保存例は `mfrmpy.load_project` で読み、`mfrmpy.tables(analysis, "Anchor sensitivity intervals")` で確認できる。再適合を禁止して表・CSV・HTMLの表示を確認した。全件の数値照合を再現するコマンドは以下のとおり。既定は最初の2反復で、`--end 500` が全件を対象にする。
+保存例は `mfrmpy.load_project` で読み、`analysis.tables("Anchor sensitivity intervals")` で確認できる。再適合を禁止して表・CSV・HTMLの表示を確認した。全件の数値照合を再現するコマンドは以下のとおり。既定は最初の2反復で、`--end 500` が全件を対象にする。
 
 ```sh
 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1 \

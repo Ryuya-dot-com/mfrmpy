@@ -8,7 +8,15 @@ restricted or removed from the core workflow. Consult
 using a result. Complete source changes remain in Git history; scientific
 methods and validation findings belong in their dedicated technical records.
 
-## mfrmpy 0.4.1.dev25 (local development)
+## mfrmpy 0.4.1.dev26 (local development)
+
+- Run the first analysis and the OSF example with the core install.
+  The guide explains how to read the sign of a difference and why
+  predicted scores alone cannot justify a comparison.
+- Link the examples to their supporting tables and describe the assumptions
+  behind selected simulations. Estimates and saved results are unchanged.
+
+## mfrmpy 0.4.1.dev25 (earlier development build)
 
 - Keep all CSV IDs as text in the first analysis. The
   [OSF fluency example](docs/python_library.md#analyze-published-fluency-ratings-from-osf)

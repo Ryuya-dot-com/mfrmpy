@@ -2,7 +2,7 @@
 
 Many-facet Rasch models and observed-score generalizability and decision studies in Python.
 
-These examples use **0.4.1.dev25**, a local development build. Use Python
+These examples use **0.4.1.dev26**, a local development build. Use Python
 3.12–3.14 for all features, or 3.11 for the core library and reports.
 
 [Start with 960 synthetic ratings](#quick-start) or
@@ -24,13 +24,14 @@ For figures and editable Word tables, install with `python -m pip install ".[fig
 If you already have the locally built wheel, run these commands beside it in a fresh environment.
 
 ```bash
-python -m pip install "./mfrmpy-0.4.1.dev25-py3-none-any.whl[figures,word]"
+python -m pip install ./mfrmpy-0.4.1.dev26-py3-none-any.whl
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-For core analysis alone, omit `[figures,word]`. To include Bayesian models
-use `[figures,word,pymc]`. Install the extras and the
-library together so pip can resolve compatible versions for your Python.
+This installs everything needed for the first analysis and the OSF example.
+For optional output formats, use
+`python -m pip install "./mfrmpy-0.4.1.dev26-py3-none-any.whl[figures,word]"`.
+Add `pymc` inside the brackets for Bayesian models.
 R, PyTorch, Stan and Microsoft Word are not required to run these examples.
 Check the [scope of the candidate](docs/python_library.md#release-candidate-scope)
 and [migration table for 0.3.x scripts](CHANGELOG.md#migrating-from-03x).
@@ -38,8 +39,10 @@ and [migration table for 0.3.x scripts](CHANGELOG.md#migrating-from-03x).
 ## Quick start
 
 How did R1 and R2 differ in scoring severity? The synthetic data contain
-960 ratings of 30 writers on a 0–5 scale. This example assumes the writers
-come from a common population and estimates its standard deviation.
+960 ratings of 30 writers on a 0–5 scale. The rating scale model (RSM)
+uses marginal maximum likelihood (MML) to estimate the standard deviation
+of a common writer population. Read the pair in order. **R1 minus R2**
+is positive when R1 is stricter and negative when R2 is stricter.
 
 ```python
 import mfrmpy as mf
@@ -69,9 +72,9 @@ Rater coefficient · R1 − R2 = -0.614 logits · 95% interval [-0.812, -0.416]
 Exploratory use only
 ```
 
-The difference is R1 minus R2. With the default coding, higher rater
-coefficients mean stricter scoring. Here R1 was less strict by an estimated
-0.614 logits. The interval is exploratory.
+Here R1 was less strict by an estimated 0.614 logits. With the default
+coding, a higher rater coefficient predicts a lower score for the same
+work. Use the interval for exploration only.
 
 For **JMLE with fixed person parameters**, omit the line starting with
 `method="MML"`. On these same ratings the JMLE difference is −0.633 logits
@@ -82,12 +85,13 @@ For a CSV, replace `mf.load_example()` with
 `pd.read_csv("ratings.csv", dtype=str, keep_default_na=False)` after
 `import pandas as pd`. Match the ID columns, `rater`, `pair` and `columns`
 to your file. Check `pd.crosstab(data[rater], data["Task"])` against your roster.
+Two raters can have identical counts and still have scored disjoint sets of work.
 Text input keeps task IDs `01` and `1` distinct and preserves literal `NA`.
 Correct unreadable scores or mark verified missing values explicitly.
 Use the full score range of the rubric, even if some scores
 never occur. [Check the design](docs/python_library.md#first-analysis) before
 interpreting a difference. To see whether the pair shares ratings directly
-or through another rater, [inspect the links](docs/python_library.md#which-ratings-support-a-rater-comparison).
+or through another rater, [inspect the links with `check_rater_contrast()`](docs/python_library.md#which-ratings-support-a-rater-comparison).
 If the interval is withheld,
 `analysis.tables("interval")` includes the reason.
 If the groups are disconnected, the estimated locations may depend on the
@@ -152,7 +156,9 @@ for title, frame, note in details.tables("measures"):
 
 To see what each rater would give under reference conditions, read
 [Fair Average](docs/python_library.md#fair-average-and-dff-what-is-available)
-from the same `details` result. Use the rater column name from your data.
+from the same `details` result. `FairM` holds the other facets at their
+fitted mean locations. `FairZ` holds them at zero. Both predict rating
+points. Neither measures fairness. Use the rater column name from your data.
 
 ```python
 for title, fair, note in details.tables("fair_average"):
@@ -160,7 +166,7 @@ for title, fair, note in details.tables("fair_average"):
     print(note)
 ```
 
-These are rating points. A higher expected rating means more generous
+Compare the same column across raters. A higher expected rating means more generous
 scoring under the same reference conditions. A higher default rater
 coefficient means stricter scoring. Keep a withheld difference withheld
 even when both raters have predicted scores. For a particular task,
@@ -214,6 +220,18 @@ For Bayesian ratings, [check prior predictions and sensitivity](docs/python_libr
 For cross-software checks, [compare a severity interval in TAM and ConQuest](docs/python_library.md#compare-the-same-severity-interval-in-tam-and-conquest).
 For planning or a custom model, [choose a starting point](docs/python_library.md#where-to-start).
 
+The full repository also includes an [offline writing assessment](examples/wright_groups/README.md).
+To generate it from this checkout, install the `figures` extra and run the
+following command from the repository root. Choose a new output directory.
+
+```sh
+python examples/wright_groups/demo.py writing-figures
+```
+
+Open `writing-figures/index.html` to explore the same 960 ratings. The
+separate wheel instructions in the example refer to the earlier standalone
+archive. The command above uses the package source in this checkout.
+
 ## Choosing a model
 
 The default is JMLE with fixed person parameters. With few ratings per
@@ -235,6 +253,11 @@ and [single-rater schedule checks and simulations](https://github.com/Ryuya-dot-
 
 This is the Python package repository. Report library problems in [mfrmpy issues](https://github.com/Ryuya-dot-com/mfrmpy/issues). The Web and Desktop repository maintains the applications and shares their calculation engine with this package.
 
+The repository retains older application code for reproducing results.
+Some templates label the documents they generate as private and prohibit
+recruitment. These notices apply to the generated study materials. The
+templates are outside the Python wheel and source distribution.
+
 - **PyPI releases:** [mfrmpy](https://pypi.org/project/mfrmpy/)
 - **Package documentation:** [docs/python_library.md](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/python_library.md)
 - **Statistical scope and interpretation boundaries:** [docs/analysis_scope.md](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/docs/analysis_scope.md)
@@ -249,4 +272,4 @@ The Japanese companion contains two school comparisons and two annual comparison
 
 ## License
 
-MIT License — see [LICENSE](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/LICENSE) and [LICENSE_NOTICE.md](https://github.com/Ryuya-dot-com/mfrmpy/blob/main/LICENSE_NOTICE.md).
+See the [MIT license](LICENSE) and [responsible use notice](LICENSE_NOTICE.md).

@@ -53,7 +53,9 @@ def compare_before_after(before, after):
         pd.testing.assert_frame_equal(old[1], new[1])
 
 
-def run(directory, read, exports):
+def run(directory, read, exports, *, recheck=False):
+    if recheck and not read:
+        raise ValueError("Rechecking intervals requires a saved analysis")
     ratings, missing = examples()
     planned = ratings[ROSTER]
     if not read:
@@ -74,6 +76,16 @@ def run(directory, read, exports):
         restored = mfrmpy.load_project(path)
         if not read:
             compare_before_after(analysis, restored)
+        if recheck and expected == "observed":
+            # Reuse the original level request without changing the fit or the archive.
+            (entry,) = restored["interval_analyses"]
+            request = entry["settings"]
+            assert request == dict(facet=DFF["cell_facet"], difference=None, level=.95)
+            before = restored.tables("rater_dff")[0][1].iloc[0]
+            print(name, "before recheck", before.Status, before.Reason)
+            checked = restored.diagnose(outputs=[], interval_requests=[request])
+            assert checked["analysis_id"] == restored["analysis_id"]
+            restored = checked
         original = restored["input_data"][list(raw.columns)]
         pd.testing.assert_frame_equal(raw, original)
         tables = {title: frame for title, frame, _ in restored.tables("rater_dff")}
@@ -83,10 +95,15 @@ def run(directory, read, exports):
         assert not result.CoverageQualified and not result.SupportsFormalInference
         if expected == "observed":
             reference = saved_row("m5a_school_variance_nonzero.csv.gz")
-            np.testing.assert_allclose(result[ESTIMATES].to_numpy(dtype=float),
-                                       reference[SAVED_ESTIMATES].to_numpy(dtype=float),
-                                       atol=3e-6, rtol=0)
-            assert result.Status == "model_approximation" and result.Lower < 0 < result.Upper
+            if read and not recheck and result.Status == "point_only":
+                assert result.Reason == "Structural interval policy or numerical source changed"
+                np.testing.assert_allclose(result.Estimate, reference.estimate, atol=3e-6, rtol=0)
+                assert result[ESTIMATES[1:]].isna().all()
+            else:
+                assert result.Status == "model_approximation" and result.Lower < 0 < result.Upper
+                np.testing.assert_allclose(result[ESTIMATES].to_numpy(dtype=float),
+                                           reference[SAVED_ESTIMATES].to_numpy(dtype=float),
+                                           atol=3e-6, rtol=0)
         else:
             assert result.Status == "withheld" and result.Reason and result[ESTIMATES].isna().all()
             assert tables["Group DFF assignment discrepancies"].RestoresContrastOnItsOwn.sum() == 40
@@ -113,7 +130,10 @@ def run(directory, read, exports):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project_dir", type=Path)
-    parser.add_argument("--read", action="store_true", help="Reopen saved projects without fitting")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--read", action="store_true", help="Inspect saved reports without recalculation")
+    mode.add_argument("--recheck", action="store_true",
+                      help="Recheck the supported saved contrast at its original estimates without fitting")
     parser.add_argument("--exports", type=Path, help="Write the figure, HTML and CSV files for each project")
     args = parser.parse_args()
-    run(args.project_dir, args.read, args.exports)
+    run(args.project_dir, args.read or args.recheck, args.exports, recheck=args.recheck)

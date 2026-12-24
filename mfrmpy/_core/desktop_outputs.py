@@ -9,7 +9,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from . import anchor_sensitivity, basic_analysis as basic, engine, interval_reporting, output_qualification, project, rater_dff
-from .desktop_analysis import current_tables as current_tables
+from .desktop_analysis import current_tables as current_tables, saved_pca_hold
 from . import interval_precision, visual_maps as maps
 from .measure_reporting import MeasureReport, fair_scores
 from . import contrast_intervals, joint_interaction as joint
@@ -1694,12 +1694,15 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
         # The qualified cell table carries the calibration hold and the pair identity.
         return _bias_figure(analysis, kind, index, view, top_n)
     result = analysis.get('result', {})
+    if (kind == "pca" or (kind == "pca_loadings" and facet is None)) and (hold := saved_pca_hold(analysis)):
+        fig = Figure(figsize=(9, 3), layout='constrained')
+        _empty(fig.subplots(), hold)
+        return maps.style_figure(fig)
     if (result.get('config', {}).get('method') == 'JMLE'
             and kind in CALIBRATION_PLOTS):
-        reason = output_qualification.calibration_screening_block_reason(result)
-        if reason in output_qualification.JMLE_SEPARATION_HOLDS:
+        if reason := output_qualification.jmle_location_hold(result):
             fig = Figure(figsize=(9, 3), layout='constrained')
-            _empty(fig.subplots(), output_qualification.boundary_and_support_hold_message(reason))
+            _empty(fig.subplots(), "Withheld: " + output_qualification.boundary_and_support_hold_message(reason))
             return maps.style_figure(fig)
         if (kind in {"wright", "facet", "rater_severity", "fair_average", "pathway", "bubble"}
                 and output_qualification.identifiability_audit_state(result) in

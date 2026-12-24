@@ -384,6 +384,8 @@ def measure_table(report: MeasureReport, *, fit_note: str, extended: bool) -> tu
         fit_guard_note += " Levels with ObservedCategories = 1 used only a single score category (zero raw score variance)."
 
     reason_set = set(qualified.get("StatusReason", pd.Series(dtype=str)).astype(str))
+    if separation := output_qualification.jmle_location_hold(result):
+        reason_set.add(separation)
     hold_detail = ""
     if output_qualification.OPTIMIZER_TERMINATION_HOLD_REASON in reason_set:
         hold_detail += " Hold cause: non-converged optimizer (stat.estimation.optimizer_termination_unverified)."

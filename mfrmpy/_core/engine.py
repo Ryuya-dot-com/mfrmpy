@@ -4326,7 +4326,7 @@ def qualify_measures_for_reporting(
     run_state = _output_qualification.run_qualification_state(result)
     block_reason = str(run_state["screening_block_reason"])
     ident_state = str(run_state["identifiability_state"])
-    if block_reason in _output_qualification.JMLE_SEPARATION_HOLDS:
+    if separation := _output_qualification.jmle_location_hold(result):
         # The joint check does not certify individual contrasts. Keep terminal
         # values in the saved evidence, never in a reportable location.
         out.loc[~fixed_mask, "Estimate"] = np.nan
@@ -4334,7 +4334,7 @@ def qualify_measures_for_reporting(
             if col in out:
                 out[col] = np.nan
         out["FitStatus"] = "unavailable_boundary"
-        out["FitReason"] = run_state["screening_block_message"]
+        out["FitReason"] = _output_qualification.boundary_and_support_hold_message(separation)
 
     # Recover underlying method basis even when an older 0.1.0 archive saved SE_Status="calibration_inference_withheld".
     se_method_str = out.get("SE_Method", pd.Series("", index=out.index)).fillna("").astype(str)
@@ -6475,7 +6475,7 @@ def mfrm_estimate(
     config["input_rating_min"] = rating_min
     config["input_rating_max"] = rating_max
     config["score_range_explicit"] = bool(prep.get("score_range_explicit", False))
-    config["positive_facets"] = list(positive_facets)
+    config["positive_facets"] = [f for f in prep["facet_names"] if f in positive_facets]
     config["facet_signs"] = facet_signs
     config["maxit"] = maxit
     config["reltol"] = reltol
@@ -7876,6 +7876,14 @@ def safe_cor(x, y, w=None):
 KRIPPENDORFF_ALPHA_METRICS: tuple[str, ...] = ("ordinal", "nominal", "interval")
 
 
+def agreement_hold(obs, facets):
+    """The unit of both observed and expected agreement is a single rating."""
+    if isinstance(obs, pd.DataFrame) and obs.duplicated(["Person", *facets]).any():
+        return ("Repeated ratings share a person and all selected facet levels. "
+                "Include the scoring occasion as a facet or select one rating per cell before comparing agreement.")
+    return ""
+
+
 def _agreement_score_wide(
     obs_df: pd.DataFrame,
     facet_cols: list[str],
@@ -8245,7 +8253,7 @@ def calc_interrater_agreement(
     if wide is None or wide.empty:
         return {"summary": pd.DataFrame(), "pairs": pd.DataFrame()}
 
-    rater_cols = [c for c in wide.columns if c != "_context"]
+    rater_cols = list(wide.columns)
     if len(rater_cols) < 2:
         return {"summary": pd.DataFrame(), "pairs": pd.DataFrame()}
 
@@ -10357,21 +10365,22 @@ def compute_pca_bundle(residual_matrix_wide):
     }
 
 
+def _residual_matrix(obs_df, facets):
+    # Group by the actual levels. Only flatten keys for display and storage.
+    keys = ["Person", *facets]
+    groups = [obs_df[key].astype(str) for key in keys]
+    matrix = obs_df["StdResidual"].groupby(groups).mean().unstack(list(range(1, len(keys))))
+    if len(facets) > 1:
+        labels = matrix.columns.map("_".join)
+        matrix.columns = labels if labels.is_unique else matrix.columns.map(repr)
+    matrix.columns.name = "item_combination"
+    return matrix.sort_index(axis=1)
+
+
 def compute_pca_overall(obs_df, facet_names):
     if obs_df is None or obs_df.empty or not facet_names:
         return None
-    df_aug = obs_df.copy()
-    df_aug["Person"] = df_aug["Person"].astype(str)
-    df_aug["item_combination"] = df_aug[facet_names].astype(str).agg("_".join, axis=1)
-    residual_matrix_prep = (
-        df_aug.groupby(["Person", "item_combination"])["StdResidual"]
-        .mean()
-        .reset_index()
-    )
-    residual_matrix_wide = residual_matrix_prep.pivot(
-        index="Person", columns="item_combination", values="StdResidual"
-    )
-    return compute_pca_bundle(residual_matrix_wide)
+    return compute_pca_bundle(_residual_matrix(obs_df, facet_names))
 
 
 def compute_pca_by_facet(obs_df, facet_names):
@@ -10379,18 +10388,9 @@ def compute_pca_by_facet(obs_df, facet_names):
     if obs_df is None or obs_df.empty:
         return out
     for facet in facet_names:
-        df = obs_df.copy()
-        df["Person"] = df["Person"].astype(str)
-        df["Level"] = df[facet].astype(str)
-        residual_matrix_prep = (
-            df.groupby(["Person", "Level"])["StdResidual"]
-            .mean()
-            .reset_index()
-        )
-        residual_matrix_wide = residual_matrix_prep.pivot(
-            index="Person", columns="Level", values="StdResidual"
-        )
-        out[facet] = compute_pca_bundle(residual_matrix_wide)
+        matrix = _residual_matrix(obs_df, [facet])
+        matrix.columns.name = "Level"
+        out[facet] = compute_pca_bundle(matrix)
     return out
 
 
@@ -10409,7 +10409,7 @@ def diagnose_pca_skip_reason(obs_df, facet_names, *, mode="overall", facet=None)
     facet_names : list[str] | None
         Facet names from ``res["config"]["facet_names"]``.
     mode : {"overall", "facet"}
-        "overall" concatenates all facets into ``item_combination``;
+        "overall" groups by the full tuple of facet levels;
         "facet" keys the residual matrix by a single facet level.
     facet : str | None
         Required when ``mode="facet"``.
@@ -10449,18 +10449,7 @@ def diagnose_pca_skip_reason(obs_df, facet_names, *, mode="overall", facet=None)
         return _make_reason("dimensionality.skip_reason_stdresidual_missing")
 
     try:
-        df_aug = obs_df.copy()
-        df_aug["Person"] = df_aug["Person"].astype(str)
-        if mode == "overall":
-            df_aug["_col_key"] = df_aug[facet_names].astype(str).agg("_".join, axis=1)
-        else:
-            df_aug["_col_key"] = df_aug[facet].astype(str)
-        residual_matrix_prep = (
-            df_aug.groupby(["Person", "_col_key"])["StdResidual"].mean().reset_index()
-        )
-        residual_matrix_wide = residual_matrix_prep.pivot(
-            index="Person", columns="_col_key", values="StdResidual"
-        )
+        residual_matrix_wide = _residual_matrix(obs_df, facet_names if mode == "overall" else [facet])
     except Exception as exc:  # pragma: no cover - defensive
         return _make_reason(
             "dimensionality.skip_reason_construction_error_template",
@@ -10641,7 +10630,9 @@ def mfrm_diagnostics(
     all_diag_facets = ["Person"] + list(res["config"]["facet_names"])
     krippendorff_alpha_tbl = pd.DataFrame()
     interrater_agreement_bundle = {}
-    if compute_agreement:
+    if compute_agreement and (reason := agreement_hold(obs_df, res["config"]["facet_names"])):
+        interrater_agreement_bundle = {"hold_reason": reason}
+    elif compute_agreement:
         krippendorff_alpha_tbl = calc_krippendorff_alpha_by_facet(
             obs_df,
             all_diag_facets,

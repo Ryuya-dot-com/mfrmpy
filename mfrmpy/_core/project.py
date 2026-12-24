@@ -492,6 +492,9 @@ def _validate_gd_entry(data, entry):
             raise ProjectError("Invalid G/D fixed-facet conditioning settings")
     if gd_analysis_identity(data, settings, result["calculation_version"]) != entry.get("analysis_id"):
         raise ProjectError("G/D results belong to different input data or settings")
+    scores = settings["score_cols"] if multivariate else [settings["score_col"]]
+    if result["available"] and any(c in data and temporal_score(data[c].dtype) for c in scores):
+        raise ProjectError("Saved G/D scores use dates or durations. Convert to explicit numeric units and rerun the study.")
     design = result.get("design", {})
     if design.get("score_basis") != "original_observed_scores":
         raise ProjectError("Desktop G/D requires original observed scores")

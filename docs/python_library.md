@@ -406,9 +406,12 @@ For a single facet use `facets=["Rater"]`. Names are case sensitive.
 | A score absent from all retained ratings | `preflight["unused_categories"]` lists unused scores on the declared scale. Check the rubric and score coding before changing the scale. |
 | A score absent for an individual rater in a PCM | Run `mfrmpy.check_design(data, **columns, step_facet="Rater")` and inspect `["step_owner_gaps"]`. The summary names the first affected level. The dictionary includes all levels with gaps. |
 
-If the highest and lowest rubric scores differ by 1,000 or more, reopen
-older projects to check `summary()` and the current measures table.
-Earlier versions could show uncertainty despite a recorded JMLE separation.
+Reopen older JMLE projects with unused scores and check `summary()` and
+the measures table, including on very wide rubrics. A missing category
+can occur together with score separation. The category warning remains
+visible. If the joint separation check finds no finite maximum or fails,
+free locations and fit statistics are blank and calibration plots are
+withheld. A fixed anchor still records the specified constraint.
 Check the original coding and rubric if most categories are absent.
 Changing the rubric or the scores requires a new fit.
 
@@ -3780,7 +3783,13 @@ cannot establish which model will forecast better in other sessions.
 
 By default these analyze observed scores in a complete, balanced design with one or two
 random facets, at least two levels of each factor and one observation per cell.
-The score need not be an integer for G/D analysis. The MINQUE(0)
+Scores can be fractional. Convert dates or durations to a numeric quantity
+with an explicit unit before analysis. For example, use
+`data["Duration"].dt.total_seconds()` to keep missing durations missing.
+This also applies to fixed-facet aggregation, multivariate scores and
+MINQUE(0). Older projects with computed G/D results based on temporal
+score columns are rejected. Rerun the study from the original data.
+The MINQUE(0)
 extension below handles supported unbalanced/nested designs. For example:
 
 ```python
@@ -4494,8 +4503,13 @@ fields:
   and only contexts with two or more distinct elements (`PairableUnits`).
   Model-expected agreement uses fitted probabilities conditional on the work
   measure under independent scoring and is subject to calibration holds.
-  Distinguish separate scoring occasions in the design if ratings would
-  otherwise be averaged within a context by element. For a five-category
+  Each person and combination of facet levels must identify a single
+  rating. Otherwise the agreement table gives a reason for withholding
+  observed and expected agreement and alpha, including in reopened projects.
+  For example, scores 0 and 2 from one rater and 1 and 1 from another
+  have equal means but no matching ratings. Include a recorded occasion
+  as a facet when appropriate, or select one rating per cell using a
+  prespecified rule. For a five-category
   example, including pairwise Cohen's kappa calculations and the effect of
   concentrated scores, see the [agreement validation](../validation/m5_rater_agreement.md).
   For partially double-rated data, report the rule used to select the
@@ -4585,6 +4599,10 @@ Reopening an rc2 project and exporting the figure again restores the
 warning without refitting.
 
 **Residual PCA.** With `compute_pca=True`, `plot("pca")` shows a scree plot.
+Each distinct combination of facet levels gets its own residual column.
+When joining labels with underscores would give the same name to two
+columns, the loadings show tuples of levels. If a saved matrix merged
+columns, rerun the analysis to obtain the corrected overall PCA.
 The percentages use all retained eigenvalues, including those beyond the
 15 displayed bars. `plot("pca_loadings", top_n=10)` draws a correlation
 circle inspired by [FactoMineR variable maps](https://rdrr.io/cran/FactoMineR/man/plot.PCA.html).
@@ -4754,7 +4772,12 @@ with the results. Numerical eligibility gives no assurance of finite-sample
 coverage. Extremely small or large levels that collapse a two-sided normal
 quantile to the midpoint or endpoint in floating point are rejected.
 
-Stored specified intervals and joint interactions verify their numerical source and runtime; a mismatch withholds the corresponding output. For an older unavailable G/D result with zero object variance, rerun the G/D study to obtain the corrected coefficients.
+Stored specified intervals and joint interactions verify their numerical source and runtime.
+A mismatch withholds the corresponding output. [Recheck a fixed-SD interval or explicitly refit a joint interaction](#recheck-a-saved-fixed-sd-interval) when needed.
+New fits record `positive_facets` in design order to keep the analysis ID
+stable across Python processes. Older projects keep their saved IDs, so a
+new fit can have a different ID even with identical estimates.
+For an older unavailable G/D result with zero object variance, rerun the G/D study to obtain the corrected coefficients.
 
 Cell density counts unique person-by-facet cells. Repeated ratings count toward the total number of ratings. A size-limited rank check reports unknown nullity. In designs with disjoint rater pools, fixing one rater anchors only estimable levels; a group mean supplies one constraint. Inspect the status of the requested level or contrast.
 

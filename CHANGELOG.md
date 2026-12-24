@@ -2,6 +2,22 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev2
+
+- Withhold free JMLE locations and calibration plots when a missing rubric
+  category coincides with separation or a failed separation check.
+- Withhold agreement and alpha for repeated cells until scoring occasions
+  are distinguished. Keep all rater labels in pairwise comparisons.
+- Keep distinct facet combinations separate in residual PCA. Refit older
+  analyses if their saved matrices combined columns.
+- Require explicit numeric units for temporal G/D scores. Older projects
+  with computed results based on time columns require a new analysis.
+- Store positive facets in design order for reproducible IDs on new fits.
+  Reopened projects keep their IDs. After a numerical source change,
+  [recheck fixed-SD intervals or refit joint interactions](docs/python_library.md#recheck-a-saved-fixed-sd-interval).
+
+### 0.5.0.dev1
+
 - **Check inputs before saving.** If a project contains extra columns,
   custom indexes or input metadata, `save()` raises `ProjectError` before
   writing. [Choose the input before fitting](docs/python_library.md#choose-what-goes-into-a-project).

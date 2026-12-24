@@ -80,6 +80,8 @@ def prepare(data, settings):
         if not (np.isfinite(weights).all() and (weights == 1).all()):
             return None, design, excluded, "unsupported_weights"
     for score in scores:
+        if gd.temporal_score(work[score].dtype):
+            return None, design, excluded, "invalid_scores"
         numeric = pd.to_numeric(work[score], errors="coerce")
         invalid = work[score].notna() & ~np.isfinite(numeric.to_numpy(dtype=float))
         if invalid.any():

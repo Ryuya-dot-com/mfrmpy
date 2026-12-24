@@ -308,6 +308,16 @@ def audit_boundary_and_support(result, *, missing_scores=None) -> dict[str, obje
     }
 
 
+def jmle_location_hold(result) -> str:
+    """Check finiteness independently of category, rank and optimizer messages."""
+    config = result.get("config") or {}
+    if config.get("method") != "JMLE":
+        return ""
+    if not result.get("prep"):
+        return config.get("jmle_separation_reason") or ""
+    return jmle_boundary.retained_separation_reason(result)
+
+
 def boundary_and_support_hold_reason(result, *, for_screening_block: bool = False) -> str:
     """Return a data-support, endpoint-boundary, or cohort-connectivity hold code when active."""
     b = audit_boundary_and_support(result)
@@ -327,7 +337,7 @@ def boundary_and_support_hold_reason(result, *, for_screening_block: bool = Fals
     if b["unobserved_global_boundary"]:
         return UNOBSERVED_BOUNDARY_CATEGORY_HOLD_REASON
     if method == "JMLE":
-        return jmle_boundary.retained_separation_reason(result)
+        return jmle_location_hold(result)
     if method == "MML":
         if int(b["hypergraph_components"]) > 1 and (not for_screening_block or b.get("disconnected_levels") is None):
             return MML_DISCONNECTED_HOLD_REASON

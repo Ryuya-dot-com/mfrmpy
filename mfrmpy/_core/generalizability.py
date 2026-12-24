@@ -15,6 +15,7 @@ import pandas as pd
 
 from mfrmpy._core.engine import dataframe_fingerprint, stable_json_fingerprint
 from mfrmpy._core import gd_intervals
+from mfrmpy._core._selection import temporal_score
 
 
 _GD_STUDY_DEFAULT_GRID = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
@@ -69,7 +70,7 @@ _GD_INPUT_REASONS = {
     "missing_data": "Fit does not carry a raw data frame for G-study.",
     "unsupported_facets": "One or two distinct non-object random facets are required for a G-study.",
     "invalid_columns": "Required columns are missing, duplicated, or use reserved component names.",
-    "invalid_scores": "Every retained score must be finite; no rows were silently removed.",
+    "invalid_scores": "Every retained score must be finite. Convert dates or durations to numeric scores in explicit units first.",
     "invalid_labels": "Facet labels must be nonmissing, nonblank and unambiguous after text conversion.",
     "insufficient_levels": "Each facet, including the object of measurement, needs at least two levels.",
     "duplicate_cells": "Repeated cells are unsupported; define the observation unit before analysis.",
@@ -157,6 +158,8 @@ def prepare_gd_input_data(data, settings):
             return data, "insufficient_levels", None
         return sliced, "", dict(facet=fixed_facet, mode="level", level=level, n_fixed_levels=1)
 
+    if temporal_score(data[score_col].dtype):
+        return data, "invalid_scores", None
     scores = pd.to_numeric(data[score_col], errors="coerce")
     if not np.isfinite(scores.to_numpy(dtype=float)).all():
         return data, "invalid_scores", None
@@ -201,6 +204,9 @@ def _prepare_g_d_data(data, object_facet, random_facets, score_col):
         return None, design, "invalid_columns"
     design["data_fingerprint"] = dataframe_fingerprint(data, length=64)
     work = data[facets + [score_col]].copy()
+    # Numeric conversion can turn NaT into a finite integer sentinel.
+    if temporal_score(work[score_col].dtype):
+        return None, design, "invalid_scores"
     work[score_col] = pd.to_numeric(work[score_col], errors="coerce")
     if not np.isfinite(work[score_col].to_numpy(dtype=float)).all():
         return None, design, "invalid_scores"

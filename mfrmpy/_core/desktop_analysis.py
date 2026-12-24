@@ -551,6 +551,13 @@ def _agreement_and_alpha_tables(analysis) -> list[tuple[str, pd.DataFrame, str]]
     if not isinstance(diagnostics, dict):
         return []
     ia_bundle = diagnostics.get("interrater_agreement")
+    if isinstance(ia_bundle, dict) and ia_bundle:
+        # Older archives may contain agreement computed from within-cell means.
+        hold = ia_bundle.get("hold_reason") or engine.agreement_hold(
+            diagnostics.get("obs"), result["config"]["facet_names"])
+        if hold:
+            return [("Inter-rater Agreement and Krippendorff's Alpha",
+                     pd.DataFrame([{"Status": "Withheld", "Reason": hold}]), hold)]
     ia_summary = ia_bundle.get("summary") if isinstance(ia_bundle, dict) else None
     ia_pairs = ia_bundle.get("pairs_by_facet", {}) if isinstance(ia_bundle, dict) else {}
     alpha_tbl = diagnostics.get("krippendorff_alpha")
@@ -918,6 +925,19 @@ def _step_thresholds_table(analysis) -> tuple[str, pd.DataFrame, str] | None:
     return ("Step Thresholds", out, note)
 
 
+def saved_pca_hold(analysis):
+    """Detect combined columns in a legacy residual matrix without refitting."""
+    diagnostics = analysis.get("diagnostics", {})
+    obs = diagnostics.get("obs")
+    matrix = (diagnostics.get("pca") or {}).get("residual_matrix")
+    if isinstance(matrix, pd.DataFrame) and isinstance(obs, pd.DataFrame):
+        facets = analysis["result"]["config"]["facet_names"]
+        if matrix.shape[1] != len(obs[facets].drop_duplicates()):
+            return ("Saved residual columns do not match the observed facet combinations. "
+                    "Run a new analysis with residual PCA.")
+    return ""
+
+
 def _pca_tables(analysis) -> list[tuple[str, pd.DataFrame, str]]:
     if "result" not in analysis:
         return []
@@ -925,6 +945,9 @@ def _pca_tables(analysis) -> list[tuple[str, pd.DataFrame, str]]:
     if not isinstance(diagnostics, dict) or not diagnostics.get("pca_enabled"):
         return []
     pca = diagnostics.get("pca")
+    if hold := saved_pca_hold(analysis):
+        return [("Residual PCA: Eigenvalues and Stability",
+                 pd.DataFrame([{"Status": "Withheld", "Reason": hold}]), hold)]
     if not isinstance(pca, dict) or len(pca.get("eigenvalues", [])) == 0:
         unavail = pd.DataFrame([{
             "Status": "Unavailable",

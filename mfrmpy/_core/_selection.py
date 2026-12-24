@@ -27,7 +27,39 @@ def warn_ignored_weight(data, person, facets, score):
 
 
 def temporal_score(dtype):
-    return dtype.kind in "Mm" or isinstance(dtype, pd.PeriodDtype)
+    if dtype.kind in "Mm" or isinstance(dtype, pd.PeriodDtype):
+        return True
+    if isinstance(dtype, pd.ArrowDtype):
+        import pyarrow as pa
+        return pa.types.is_temporal(dtype.pyarrow_dtype)
+    return False
+
+
+def fingerprint_dataframe(data, *, length=64):
+    """Fingerprint a DataFrame while handling PyArrow time32/time64 columns safely."""
+    from .engine import dataframe_fingerprint
+
+    if not isinstance(data, pd.DataFrame):
+        return dataframe_fingerprint(data, length=length)
+    time_cols = []
+    pa = None
+    for idx, dtype in enumerate(data.dtypes):
+        if isinstance(dtype, pd.ArrowDtype):
+            if pa is None:
+                import pyarrow as pa
+            if pa.types.is_time32(dtype.pyarrow_dtype) or pa.types.is_time64(dtype.pyarrow_dtype):
+                time_cols.append(idx)
+    if not time_cols:
+        return dataframe_fingerprint(data, length=length)
+    copy = data.copy(deep=False)
+    for idx in time_cols:
+        series = copy.iloc[:, idx]
+        dtype = series.dtype.pyarrow_dtype
+        int_type = pa.int32() if pa.types.is_time32(dtype) else pa.int64()
+        ints = series.array._pa_array.cast(int_type)
+        encoded = pd.Series(pd.array(ints, dtype=pd.ArrowDtype(int_type)), index=series.index)
+        copy.iloc[:, idx] = f"{dtype}:" + encoded.astype("string").fillna("<NA>")
+    return dataframe_fingerprint(copy, length=length)
 
 
 def outside_rubric(retained_scores, bounds):

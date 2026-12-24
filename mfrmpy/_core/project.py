@@ -28,7 +28,7 @@ import pyarrow as pa
 from scipy.optimize import OptimizeResult
 
 from mfrmpy._core import engine
-from mfrmpy._core._selection import names, report_field_conflicts, temporal_score, validate_rating_values, warn_ignored_weight
+from mfrmpy._core._selection import fingerprint_dataframe, names, report_field_conflicts, temporal_score, validate_rating_values, warn_ignored_weight
 
 FORMAT = "mfrm.basic-project"
 SCHEMA_VERSION = 3
@@ -460,13 +460,13 @@ def _encoded_chunks(value):
 
 def drift_identity(data, settings):
     return "drift_" + engine.stable_json_fingerprint(dict(
-        data=engine.dataframe_fingerprint(data, length=64), settings=settings,
+        data=fingerprint_dataframe(data, length=64), settings=settings,
         calculation_version="calibrated-rsm-walk-v1"), length=24)
 
 
 def gd_analysis_identity(data, settings, calculation_version):
     return "gd_" + engine.stable_json_fingerprint(dict(
-        data=engine.dataframe_fingerprint(data, length=64), settings=settings,
+        data=fingerprint_dataframe(data, length=64), settings=settings,
         calculation_version=calculation_version), length=24)
 
 
@@ -499,11 +499,11 @@ def _validate_gd_entry(data, entry):
     if design.get("score_basis") != "original_observed_scores":
         raise ProjectError("Desktop G/D requires original observed scores")
     if "fixed_condition" in settings:
-        if (design.get("raw_data_fingerprint") != engine.dataframe_fingerprint(data, length=64)
+        if (design.get("raw_data_fingerprint") != fingerprint_dataframe(data, length=64)
                 or design.get("fixed_condition") != settings["fixed_condition"]):
             raise ProjectError("G/D input fingerprint does not match")
     elif ("data_fingerprint" in design
-            and design["data_fingerprint"] != engine.dataframe_fingerprint(data, length=64)):
+            and design["data_fingerprint"] != fingerprint_dataframe(data, length=64)):
         raise ProjectError("G/D input fingerprint does not match")
     if result.get("bootstrap_ci", {}).get("inference_allowed") is not False:
         raise ProjectError("G/D interval qualification is missing or unsupported")
@@ -1006,6 +1006,22 @@ def serialize_project(analysis, *, compress=True, assign_fingerprint=False):
     return data
 
 
+def input_save_issues(frame, used_columns):
+    """Report conditions that stop a default save without mutating the input."""
+    used = set(used_columns)
+    reasons = []
+    extra = sum(column not in used for column in frame.columns)
+    if extra:
+        reasons.append(f"{extra} extra input column(s)")
+    if not frame.columns.is_unique:
+        reasons.append("repeated column labels")
+    if frame.index.name is not None or not frame.index.equals(pd.RangeIndex(len(frame))):
+        reasons.append("a custom row index")
+    if frame.attrs or frame.columns.name is not None:
+        reasons.append("input metadata")
+    return reasons
+
+
 def _check_project_input(analysis):
     """Do not include unrelated input in a project without explicit consent."""
     frame = analysis["input_data"]
@@ -1013,8 +1029,14 @@ def _check_project_input(analysis):
     if "fit_settings" in analysis:
         fit = analysis["fit_settings"]
         used.update([fit["person_col"], fit["score_col"], *fit["facet_cols"]])
-    if "occasion" in analysis.get("anchor_sensitivity", {}):
-        used.add(analysis["anchor_sensitivity"]["occasion"]["column"])
+    if "anchor_sensitivity" in analysis:
+        entry = analysis["anchor_sensitivity"]
+        if "occasion" in entry:
+            used.add(entry["occasion"]["column"])
+        for row in entry.get("scenarios", ()):
+            rating_id = ((row.get("calibration") or {}).get("source") or {}).get("rating_id")
+            if rating_id:
+                used.add(rating_id)
     if "rater_dff" in analysis:
         dff = analysis["rater_dff"]["settings"]
         used.update([dff["rater"], dff["group"]])
@@ -1027,16 +1049,7 @@ def _check_project_input(analysis):
     if "drift_analysis" in analysis:
         drift = analysis["drift_analysis"]["settings"]
         used.update(drift[key] for key in ("rater", "work", "occasion", "score"))
-    reasons = []
-    extra = sum(column not in used for column in frame.columns)
-    if extra:
-        reasons.append(f"{extra} extra input column(s)")
-    if not frame.columns.is_unique:
-        reasons.append("repeated column labels")
-    if frame.index.name is not None or not frame.index.equals(pd.RangeIndex(len(frame))):
-        reasons.append("a custom row index")
-    if frame.attrs or frame.columns.name is not None:
-        reasons.append("input metadata")
+    reasons = input_save_issues(frame, used)
     if reasons:
         raise ProjectError(
             "Project not saved. The input includes " + ", ".join(reasons) + ". "
@@ -1050,9 +1063,10 @@ def save_project(path, analysis, *, compress=True, include_extra_data=False):
     """Atomically save a validated snapshot; never damage an existing file on failure."""
     if type(include_extra_data) is not bool:
         raise TypeError("include_extra_data must be True or False")
-    data = serialize_project(analysis, compress=compress)
+    validate_analysis(analysis)
     if not include_extra_data:
         _check_project_input(analysis)
+    data = serialize_project(analysis, compress=compress)
     write_bytes_atomic(path, data)
 
 

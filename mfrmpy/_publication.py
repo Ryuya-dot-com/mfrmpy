@@ -14,6 +14,7 @@ import pandas as pd
 from ._core import bias_analysis, interval_reporting, rater_dff
 from ._core.basic_analysis import qualification_snapshot
 from ._core.figure_presentation import DEFAULT_PRESENTATION, mode
+from ._core.measure_reporting import PERSON_TITLE
 from ._reports import _plain
 
 
@@ -172,6 +173,49 @@ def _bias_panels(number, frame, entry, result):
                  section="Panel B. Shift Estimates and Exploratory Tests")
 
 
+def _person_scores_panel(number, frame, note):
+    """Display individual MML scores in one clean APA-style panel."""
+    rows = []
+    for r in frame.itertuples(index=False):
+        rows.append([
+            _plain(r.Person),
+            _cell(r.Ratings, "Ratings"),
+            _number(r.EAP),
+            _number(r.PosteriorSD),
+            _number(r.FairM),
+            _plain(r.Use),
+            _plain(r.HoldReason) if pd.notna(r.HoldReason) and str(r.HoldReason) else _DASH,
+        ])
+    notes = [_plain(note)] if note else []
+    if len(frame):
+        first = frame.iloc[0]
+        pop_mode = _plain(first.get("PopulationSD", ""))
+        sigma = first.get("Sigma", np.nan)
+        if pop_mode:
+            sigma_txt = f" (sigma = {_number(sigma)})" if pd.notna(sigma) and np.isfinite(sigma) else ""
+            notes.append(f"Population SD: {pop_mode}{sigma_txt}.")
+        if "ReviewPassed" in frame:
+            passed = "Yes" if bool(first.ReviewPassed) else "No"
+            notes.append(f"Numerical review passed: {passed}.")
+        if "ComparisonCaution" in frame:
+            cautions = [str(c) for c in frame["ComparisonCaution"].dropna().unique() if str(c)]
+            notes.extend(_plain(c) for c in cautions)
+        notes.append("Exploratory use only; no formal inference.")
+    else:
+        notes.append("No rows were retained.")
+    if any(_DASH in row for row in rows):
+        notes.append(_MISSING)
+    return _Panel(
+        number,
+        _plain(PERSON_TITLE),
+        ["Person", "Ratings", "EAP", "Posterior SD", "FairM", "Use", "Hold reason"],
+        rows,
+        [False, True, True, True, True, False, False],
+        [.11, .09, .10, .18, .10, .22, .20],
+        " ".join(notes),
+    )
+
+
 def _panels(tables, context, analysis=None) -> Iterator[_Panel]:
     analysis = analysis or {}
     pairs = defaultdict(deque)
@@ -183,6 +227,9 @@ def _panels(tables, context, analysis=None) -> Iterator[_Panel]:
     for number, (title, frame, note) in enumerate(tables, 1):
         if title == rater_dff.TITLE:
             yield _dff_panel(number, frame.iloc[0], analysis["rater_dff"]["audit"])
+            continue
+        if title == PERSON_TITLE and "Person" in frame:
+            yield _person_scores_panel(number, frame, note)
             continue
         if title in pairs:
             entry = pairs[title].popleft()
@@ -402,7 +449,9 @@ def _latex(panels, analysis_id, explained):
             cells = []
             for j, (value, width) in enumerate(zip(values, panel.widths, strict=True)):
                 wrap = max(4, int(width * 51))
-                if panel.centered and (panel.numeric[j] or (header and len(value) < 12)):
+                if not header and panel.numeric[j]:
+                    wrap = 0
+                elif panel.centered and (panel.numeric[j] or (header and len(value) < 12)):
                     wrap = 0
                 cell = _tex(value, wrap)
                 if not header and panel.centered and panel.numeric[j] and value == "< .001":

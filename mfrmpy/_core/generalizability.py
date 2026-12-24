@@ -13,9 +13,9 @@ import math
 import numpy as np
 import pandas as pd
 
-from mfrmpy._core.engine import dataframe_fingerprint, stable_json_fingerprint
+from mfrmpy._core.engine import stable_json_fingerprint
 from mfrmpy._core import gd_intervals
-from mfrmpy._core._selection import temporal_score
+from mfrmpy._core._selection import fingerprint_dataframe, temporal_score
 
 
 _GD_STUDY_DEFAULT_GRID = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
@@ -202,11 +202,11 @@ def _prepare_g_d_data(data, object_facet, random_facets, score_col):
                    for f in facets)
             or any(c not in data.columns for c in facets + [score_col])):
         return None, design, "invalid_columns"
-    design["data_fingerprint"] = dataframe_fingerprint(data, length=64)
     work = data[facets + [score_col]].copy()
     # Numeric conversion can turn NaT into a finite integer sentinel.
     if temporal_score(work[score_col].dtype):
         return None, design, "invalid_scores"
+    design["data_fingerprint"] = fingerprint_dataframe(data, length=64)
     work[score_col] = pd.to_numeric(work[score_col], errors="coerce")
     if not np.isfinite(work[score_col].to_numpy(dtype=float)).all():
         return None, design, "invalid_scores"
@@ -894,7 +894,7 @@ def _compute_generalizability_study(
     working_input = data
     if fixed_condition is not None:
         validated_fc = validate_fixed_condition(fixed_condition, object_facet, score_col, list(random_facets))
-        raw_fp = dataframe_fingerprint(data, length=64) if isinstance(data, pd.DataFrame) else ""
+        raw_fp = fingerprint_dataframe(data, length=64) if isinstance(data, pd.DataFrame) else ""
         working_input, prep_reason, fc_meta = prepare_gd_input_data(
             data,
             dict(

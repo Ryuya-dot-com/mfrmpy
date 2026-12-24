@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from mfrmpy._core import generalizability as gd
-from mfrmpy._core.engine import dataframe_fingerprint
+from mfrmpy._core._selection import fingerprint_dataframe
 
 
 VERSION = "balanced_multivariate_anova_v1"
@@ -60,7 +60,7 @@ def prepare(data, settings):
                   n_observations=0, target_population=settings.get("target_population", ""))
     if not isinstance(data, pd.DataFrame) or data.empty:
         if settings.get("fixed_condition") and isinstance(data, pd.DataFrame):
-            design.update(raw_data_fingerprint=dataframe_fingerprint(data, length=64),
+            design.update(raw_data_fingerprint=fingerprint_dataframe(data, length=64),
                           fixed_condition=settings["fixed_condition"])
         return None, design, "missing_data"
     for score in scores:
@@ -79,11 +79,11 @@ def prepare(data, settings):
     design.pop("score_column", None)
     design.pop("grand_mean", None)
     if settings.get("fixed_condition"):
-        design.update(raw_data_fingerprint=dataframe_fingerprint(data, length=64),
+        design.update(raw_data_fingerprint=fingerprint_dataframe(data, length=64),
                       fixed_condition=settings["fixed_condition"], fixed_condition_applied=fixed,
                       generalization_basis="fixed_facet_conditioned_observed_scores")
     else:
-        design["data_fingerprint"] = dataframe_fingerprint(data, length=64)
+        design["data_fingerprint"] = fingerprint_dataframe(data, length=64)
         design["generalization_basis"] = "all_non_object_facets_random"
     return None if reason else work.reset_index(), design, reason
 

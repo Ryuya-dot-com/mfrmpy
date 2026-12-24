@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 
 from mfrmpy._core import generalizability as gd, multivariate_gd as mv
-from mfrmpy._core.engine import dataframe_fingerprint
+from mfrmpy._core._selection import fingerprint_dataframe
 
 VERSION = "minque0_gd_v1"
 CI_REASON = "MINQUE(0) G/Phi intervals are not implemented or qualified."
@@ -70,18 +70,19 @@ def prepare(data, settings):
     excluded = pd.DataFrame(columns=["RowPosition", "InputIndex", "MissingColumns", "Action"])
     if not isinstance(data, pd.DataFrame) or data.empty:
         return None, design, excluded, "missing_data"
-    design["data_fingerprint"] = dataframe_fingerprint(data, length=64)
     columns = [obj, *facets, *scores]
     if not data.columns.is_unique or any(c not in data.columns for c in columns):
         return None, design, excluded, "invalid_columns"
     work = data[columns].copy()
+    for score in scores:
+        if gd.temporal_score(work[score].dtype):
+            return None, design, excluded, "invalid_scores"
     if "Weight" in data:
         weights = pd.to_numeric(data.Weight, errors="coerce").to_numpy(dtype=float)
         if not (np.isfinite(weights).all() and (weights == 1).all()):
             return None, design, excluded, "unsupported_weights"
+    design["data_fingerprint"] = fingerprint_dataframe(data, length=64)
     for score in scores:
-        if gd.temporal_score(work[score].dtype):
-            return None, design, excluded, "invalid_scores"
         numeric = pd.to_numeric(work[score], errors="coerce")
         invalid = work[score].notna() & ~np.isfinite(numeric.to_numpy(dtype=float))
         if invalid.any():

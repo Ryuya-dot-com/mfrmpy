@@ -252,14 +252,19 @@ def contrast_summary(analysis, *, common_gap=""):
                 bounds = brief_interval(row)
                 pct = interval_percent(row.IntervalLevel)
                 lines.append(f"{label} = {brief_number(row.Estimate)} logits · {pct}% interval {bounds}")
+                if getattr(row, "PersonOverlap", ""):
+                    lines.append(row.PersonOverlap)
                 if settings.get("difference"):
-                    if getattr(row, "PersonOverlap", ""):
-                        lines.append(row.PersonOverlap)
                     if not any(contrast_intervals.assignment_warnings(row)) and row.Estimate != 0:
                         sign = analysis["result"]["config"]["facet_signs"][settings["facet"]]
                         direction = "higher" if row.Estimate * sign > 0 else "lower"
                         lines.append(f"At otherwise equal settings, the point estimate predicts {direction} "
                                      "ratings for the first level.")
+                    elif any(contrast_intervals.assignment_warnings(row)):
+                        sign = analysis["result"]["config"]["facet_signs"][settings["facet"]]
+                        direction = "higher" if sign > 0 else "lower"
+                        lines.append(f"Sign convention: positive values mean {direction} predicted scores "
+                                     "for the first level.")
                 if row.Target in notices:
                     lines.append(interval_precision.warning(notices[row.Target]))
             elif row.Use == "Fixed":

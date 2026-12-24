@@ -1274,16 +1274,26 @@ def check_design(
                 audit, _, _, _ = unbalanced_gd.kernel_audit(work, design)
                 if not audit["identified"]:
                     reason = "unidentified_components"
+            used_gd = [cfg["object_facet"], *cfg["random_facets"], *design["score_columns"]]
+            if cfg.get("fixed_condition"):
+                used_gd.append(cfg["fixed_condition"]["facet"])
+            save_issues = project.input_save_issues(data, used_gd) if isinstance(data, pd.DataFrame) else []
             return dict(workflow="gd", ok=not reason, status="identified" if not reason else "withheld",
                         reason_code=reason, design=design, observed_n=design.get("observed_n", {}),
                         estimation=audit, excluded_rows=excluded, score_columns=design["score_columns"],
+                        save_input_issues=save_issues,
                         summary=unbalanced_gd.REASONS.get(reason, "MINQUE(0) covariance components are identifiable; intervals remain withheld."),
                         summary_ja="成分の識別監査を実施しました。観測配置と欠測処理、D配置の指定を確認してください。")
         if "score_cols" in cfg:
             _, design, reason = multivariate_gd.prepare(data, cfg)
+            used_gd = [cfg["object_facet"], *cfg["random_facets"], *cfg["score_cols"]]
+            if cfg.get("fixed_condition"):
+                used_gd.append(cfg["fixed_condition"]["facet"])
+            save_issues = project.input_save_issues(data, used_gd) if isinstance(data, pd.DataFrame) else []
             return dict(workflow="gd", ok=not reason, status="balanced" if not reason else "incomplete",
                         reason_code=reason, observed_n=design.get("observed_n", {}), extra_facets=[],
                         zero_variance_levels={}, score_columns=cfg["score_cols"],
+                        save_input_issues=save_issues,
                         summary_ja=("全ての得点が同じ完全均衡交差セルにそろっています。" if not reason
                                     else "多変量G/Dの入力を確認してください：" + reason),
                         summary=gd._GD_INPUT_REASONS.get(reason, "All scores share the same complete balanced crossed cells."))
@@ -1310,6 +1320,10 @@ def check_design(
         if zv_map:
             desc = "; ".join(f"{f}: {', '.join(lvs)}" for f, lvs in zv_map.items())
             summary_en += f" Note: zero-variance level(s) detected ({desc})."
+        used_gd = [obj_col, *rf_cols, sc_col]
+        if fc:
+            used_gd.append(fc["facet"])
+        save_issues = project.input_save_issues(data, used_gd) if isinstance(data, pd.DataFrame) else []
         return dict(
             workflow="gd",
             ok=bool(prev["ok"]),
@@ -1318,6 +1332,7 @@ def check_design(
             observed_n=dict(prev["observed_n"]),
             extra_facets=list(prev["extra_facets"]),
             zero_variance_levels=zv_map,
+            save_input_issues=save_issues,
             summary=summary_en,
             summary_ja=str(prev["summary_ja"]),
         )
@@ -1365,6 +1380,7 @@ def check_design(
     summary_en = str(prev["summary_en"])
     summary_ja = str(prev["summary_ja"])
 
+    original_data = data
     if can_check_categories:
         f_list = list(f_cols or [])
         data = rating_frame(data, s_col, [p_col, *f_list])
@@ -1423,6 +1439,8 @@ def check_design(
             status = "jmle_calibration_rank_deficient"
             summary_en += " " + jmle_boundary.CALIBRATION_MESSAGE
             summary_ja += "全評定が最低点または満点で能力に制約のない対象者を除くと、JMLEでは一部の効果を識別できません。"
+    used_mfrm = [c for c in (p_col, s_col, *f_cols_list) if c is not None]
+    save_issues = project.input_save_issues(original_data, used_mfrm) if isinstance(original_data, pd.DataFrame) else []
     return dict(
         workflow="mfrm",
         ok=bool(conn_ok and cat_ok and calibration_ok),
@@ -1445,6 +1463,7 @@ def check_design(
         single_category_levels=single_cat_levels,
         noncenter_facet=norm_nc,
         positive_facets=norm_pos,
+        save_input_issues=save_issues,
         summary=summary_en,
         summary_ja=summary_ja,
     )

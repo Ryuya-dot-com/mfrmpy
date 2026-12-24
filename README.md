@@ -2,12 +2,12 @@
 
 Fit many-facet Rasch models and run generalizability and decision studies in Python.
 Use the [960 synthetic ratings](#quick-start) to compare two raters, or
-[analyze published fluency ratings from OSF](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#analyze-published-fluency-ratings-from-osf).
+[analyze published fluency ratings from OSF](docs/python_library.md#analyze-published-fluency-ratings-from-osf).
 Both examples use the core library.
 
 ## Development preview on GitHub
 
-The development branch identifies itself as `0.5.0.dev2`. From a checkout of
+The development branch identifies itself as `0.5.0.dev3`. From a checkout of
 this branch in a fresh environment, use `python -m pip install .`. The next
 planned PyPI release is 1.0.0. The installation instructions below are for
 the stable GitHub release.
@@ -72,6 +72,7 @@ All facets are connected (960 valid ratings, 100.0% cell density).
 RSM · MML · 30 persons · 960 ratings
 Rater (4), Task (2), Criterion (4)
 Rater coefficient · R1 − R2 = -0.614 logits · 95% interval [-0.812, -0.416]
+At otherwise equal settings, the point estimate predicts higher ratings for the first level.
 Exploratory use only
 ```
 
@@ -96,16 +97,16 @@ Two raters can have identical counts and still have scored disjoint sets of work
 Text input keeps task IDs `01` and `1` distinct and preserves literal `NA`.
 Correct unreadable scores or mark verified missing values explicitly.
 Use the full score range of the rubric, even if some scores
-never occur. [Check the design](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#first-analysis) before
+never occur. [Check the design](docs/python_library.md#first-analysis) before
 interpreting a difference. To see whether the pair shares ratings directly
-or through another rater, [inspect the links with `check_rater_contrast()`](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#which-ratings-support-a-rater-comparison).
+or through another rater, [inspect the links with `check_rater_contrast()`](docs/python_library.md#which-ratings-support-a-rater-comparison).
 A link between raters can coexist with large differences in writer ability.
 If work was assigned by proficiency, [inspect the assignment and compare
-MML with JMLE](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#compare-assignments-and-estimators).
+MML with JMLE](docs/python_library.md#compare-assignments-and-estimators).
 If the interval is withheld,
 `analysis.tables("interval")` includes the reason.
 If the groups are disconnected, the estimated locations may depend on the
-assumed population distribution alone. Read the [figure warnings](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#reading-disconnected-rating-groups)
+assumed population distribution alone. Read the [figure warnings](docs/python_library.md#reading-disconnected-rating-groups)
 before comparing raters.
 
 ## Inspect or save the result
@@ -151,7 +152,7 @@ python -m pip install "mfrmpy[figures] @ https://github.com/Ryuya-dot-com/mfrmpy
 
 Add `word` inside the brackets for editable Word tables. Bayesian models
 use the `pymc` extra and Python 3.12–3.14.
-See [installation options](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#installation) for local wheels and source installs.
+See [installation options](docs/python_library.md#installation) for local wheels and source installs.
 
 With Matplotlib installed, run this in the same notebook.
 
@@ -178,7 +179,7 @@ for title, frame, note in details.tables("measures"):
 ```
 
 To see what each rater would give under reference conditions, read
-[Fair Average](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#fair-average-and-dff-what-is-available)
+[Fair Average](docs/python_library.md#fair-average-and-dff-what-is-available)
 from the same `details` result. `FairM` holds the other facets at their
 fitted mean locations. `FairZ` holds them at zero. Both predict rating
 points. Neither measures fairness. Use the rater column name from your data.
@@ -193,7 +194,7 @@ Compare the same column across raters. A higher expected rating means more gener
 scoring under the same reference conditions. A higher default rater
 coefficient means stricter scoring. Keep a withheld difference withheld
 even when both raters have predicted scores. For a particular task,
-[check conditional bias](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#check-a-rater-on-a-particular-task).
+[check conditional bias](docs/python_library.md#check-a-rater-on-a-particular-task).
 A positive `ObsExpAvg` means the observed score for that combination exceeded
 its model prediction. It cannot establish that the rater was lenient overall.
 
@@ -226,7 +227,7 @@ analysis.export("design.tex", format="latex", kind="design")
 ```
 
 With the optional figures and Word packages installed, the same result can
-be exported as a [vector figure or editable table](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#editable-tables-and-vector-figures).
+be exported as a [vector figure or editable table](docs/python_library.md#editable-tables-and-vector-figures).
 
 ```python
 analysis.export("comparison.pdf", format="pdf", kind="interval")
@@ -236,14 +237,14 @@ details.export("writing_results.zip", format="zip", plots=["rater_severity", "fa
 
 ## More examples
 
-To reuse the same rubric, [set your own defaults for one project](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#reuse-your-own-fit-settings).
-For expected ratings or a future score, [choose the quantity to report](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#which-score-do-you-need).
-[Read a Wright map with Fair Average bands or a large rater panel](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#read-fair-average-bands-and-inspect-a-large-rater-panel).
-For Bayesian ratings, [check prior predictions and sensitivity](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#check-priors-replicated-ratings-and-sensitivity-in-two-schools).
-For cross-software checks, [compare a severity interval in TAM and ConQuest](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#compare-the-same-severity-interval-in-tam-and-conquest).
-For planning or a custom model, [choose a starting point](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#where-to-start).
+To reuse the same rubric, [set your own defaults for one project](docs/python_library.md#reuse-your-own-fit-settings).
+For expected ratings or a future score, [choose the quantity to report](docs/python_library.md#which-score-do-you-need).
+[Read a Wright map with Fair Average bands or a large rater panel](docs/python_library.md#read-fair-average-bands-and-inspect-a-large-rater-panel).
+For Bayesian ratings, [check prior predictions and sensitivity](docs/python_library.md#check-priors-replicated-ratings-and-sensitivity-in-two-schools).
+For cross-software checks, [compare a severity interval in TAM and ConQuest](docs/python_library.md#compare-the-same-severity-interval-in-tam-and-conquest).
+For planning or a custom model, [choose a starting point](docs/python_library.md#where-to-start).
 
-The full repository also includes an [offline writing assessment](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/examples/wright_groups/README.md).
+The full repository also includes an [offline writing assessment](examples/wright_groups/README.md).
 To generate it from this checkout, install the `figures` extra and run the
 following command from the repository root. Choose a new output directory.
 
@@ -260,11 +261,11 @@ archive. The command above uses the package source in this checkout.
 The default is JMLE with fixed person parameters. With few ratings per
 person, JMLE can overstate differences. `method="FACETS"` adds a separate
 extreme-person table using the main Xtreme convention. It retains the JMLE
-stopping tolerance. See [choosing an estimator](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#choosing-an-estimator)
-and [estimation and standard errors](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/analysis_scope.md#estimation-and-standard-errors).
+stopping tolerance. See [choosing an estimator](docs/python_library.md#choosing-an-estimator)
+and [estimation and standard errors](docs/analysis_scope.md#estimation-and-standard-errors).
 
 For a difference between panel means, specify the
-[contrast weights](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#which-jmle-contrasts-can-be-reported).
+[contrast weights](docs/python_library.md#which-jmle-contrasts-can-be-reported).
 The summary flags MML comparisons when numerical precision affects whether
 the interval includes zero.
 
@@ -278,17 +279,17 @@ recruitment. These notices apply to the generated study materials. The
 templates are outside the Python wheel and source distribution.
 
 - **Download 0.4.1:** [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1)
-- **Package documentation:** [Python guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md)
-- **Statistical scope and interpretation boundaries:** [Analysis scope](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/analysis_scope.md)
-- [作文の採点で学ぶ Q・A 行列（日本語・実行例付き）](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/examples/qa_essay/README.md)
-- [Save a fit before computing diagnostics](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#save-the-fit-before-diagnostics)
-- **Changelog:** [Release notes](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/CHANGELOG.md)
+- **Package documentation:** [Python guide](docs/python_library.md)
+- **Statistical scope and interpretation boundaries:** [Analysis scope](docs/analysis_scope.md)
+- [作文の採点で学ぶ Q・A 行列（日本語・実行例付き）](examples/qa_essay/README.md)
+- [Save a fit before computing diagnostics](docs/python_library.md#save-the-fit-before-diagnostics)
+- **Changelog:** [Release notes](CHANGELOG.md)
 - **Web & Desktop applications:** [MFRM_Python_Application](https://github.com/Ryuya-dot-com/MFRM_Python_Application)
 
 ## Reopen four saved rater comparisons
 
-The Japanese companion contains two school comparisons and two annual comparisons, their synthetic ratings, and the verified 0.3.0.dev9 wheel. Open the included offline HTML immediately, or use the reader to reproduce the tables and trace the ratings behind each estimate or withheld result. [Download the examples (ZIP)](https://github.com/Ryuya-dot-com/mfrmpy/raw/refs/tags/v0.4.1/examples/rater-comparisons-0.3.0.dev9.zip) · [Japanese walkthrough](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/examples/rater_comparisons/README.md)
+The Japanese companion contains two school comparisons and two annual comparisons, their synthetic ratings, and the verified 0.3.0.dev9 wheel. Open the included offline HTML immediately, or use the reader to reproduce the tables and trace the ratings behind each estimate or withheld result. [Download the examples (ZIP)](https://github.com/Ryuya-dot-com/mfrmpy/raw/refs/tags/v0.4.1/examples/rater-comparisons-0.3.0.dev9.zip) · [Japanese walkthrough](examples/rater_comparisons/README.md)
 
 ## License
 
-See the [MIT license](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/LICENSE) and [responsible use notice](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/LICENSE_NOTICE.md).
+See the [MIT license](LICENSE) and [responsible use notice](LICENSE_NOTICE.md).

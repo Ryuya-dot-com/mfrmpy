@@ -351,6 +351,7 @@ def assignment_support(result, request, table):
     table["AssignmentSupport"] = ""
     people = {label: set(group.Person) for label, group in data.groupby(facet, observed=True)}
     differences = {}
+    overlaps = {}
     for index, name in targets.Target.items():
         terms = {pair[0]: 1., pair[1]: -1.} if pair else named[name]
         weights = np.array([terms.get(label, 0.) for label in levels[facet]])
@@ -360,8 +361,19 @@ def assignment_support(result, request, table):
         table.at[index, "AssignmentSupport"] = {
             True: "observed", False: "population_dependent", None: "unverified"
         }[supported]
-        compared = [people.get(label, set()) for label, weight in terms.items() if weight]
+        nonzero = [(label, weight) for label, weight in terms.items() if weight]
+        compared = [people.get(label, set()) for label, _ in nonzero]
         differences[index] = any(ids != compared[0] for ids in compared[1:])
+        if differences[index] and len(nonzero) == 2:
+            if pair:
+                overlap_pair = pair
+            else:
+                (la, wa), (lb, wb) = nonzero
+                overlap_pair = (lb, la) if wa < 0 < wb else (la, lb)
+            first, second = (people.get(label, set()) for label in overlap_pair)
+            shared = len(first & second)
+            noun = "person" if shared == 1 else "people"
+            overlaps[index] = f"{shared} shared {noun} ({len(first)} in the first level, {len(second)} in the second)."
     # Keep the original schema when no comparison needs the new caution.
     if any(differences.values()):
         table["DifferentPersons"] = [differences.get(index, "") for index in table.index]
@@ -369,11 +381,8 @@ def assignment_support(result, request, table):
             ASSIGNMENT_WARNINGS["different_persons"] if differences.get(index) else ""
             for index in table.index
         ]
-        if pair:
-            first, second = (people[label] for label in pair)
-            shared = len(first & second)
-            counts = f"{shared} shared people ({len(first)} in the first level, {len(second)} in the second)."
-            table["PersonOverlap"] = [counts if differences.get(index) else "" for index in table.index]
+        if overlaps:
+            table["PersonOverlap"] = [overlaps.get(index, "") for index in table.index]
     warnings = {key for row in table.itertuples() for key in assignment_warnings(row)}
     return "".join(" " + text for status, text in ASSIGNMENT_WARNINGS.items()
                    if status in warnings)

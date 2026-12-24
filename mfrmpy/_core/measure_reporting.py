@@ -129,9 +129,14 @@ PERSON_TITLE = "Person scores and reference ratings"
 
 def person_scores_available(analysis):
     cfg = analysis.get("result", {}).get("config", {})
-    return (cfg.get("method") == "MML" and not cfg.get("facet_interactions")
-            and not analysis.get("fit_settings", {}).get("anchors")
-            and not analysis.get("fit_settings", {}).get("group_anchors"))
+    fit = analysis.get("fit_settings", {})
+    pop = cfg.get("population_model") or {}
+    return (cfg.get("method") == "MML"
+            and not cfg.get("facet_interactions")
+            and not cfg.get("dummy_facets")
+            and not pop.get("enabled")
+            and not fit.get("anchors")
+            and not fit.get("group_anchors"))
 
 
 def person_score_table(report, scores):
@@ -176,13 +181,17 @@ def person_score_table(report, scores):
     data["HoldReason"] = np.select(
         [~point, ~precision, ~reference],
         ["Person estimate unavailable",
-         "Posterior SD unavailable" if passed else "Numerical review required",
+         link_hold or ("Posterior SD unavailable" if passed else "Numerical review required"),
          link_hold or "Reference rating unavailable"], default="",
     )
     if link_hold:
         data["ComparisonCaution"] = link_hold
     data["PopulationSD"] = "estimated" if cfg.get("estimate_population_sd") else "fixed"
-    data["Sigma"] = cfg["population_prior_sd"]
+    if cfg.get("estimate_population_sd"):
+        est_sd = cfg.get("estimated_population_sd")
+        data["Sigma"] = float(est_sd) if est_sd is not None else np.nan
+    else:
+        data["Sigma"] = cfg["population_prior_sd"]
     data["ReviewPassed"] = passed
     data["SupportsFormalInference"] = False
     data = data.drop(columns="FairMStatus")

@@ -82,15 +82,22 @@ def test_combination_keys_do_not_merge_after_relabeling(tmp_path):
     assert restored.tables("pca")[0][1].ResidualColumns.iloc[0] == 32
 
 
-@pytest.mark.parametrize("kind", ["datetime", "duration"])
+@pytest.mark.parametrize("kind", ["datetime", "duration", "arrow_time32", "arrow_time64"])
 @pytest.mark.parametrize("method", ["anova", "minque0"])
 def test_temporal_scores_do_not_turn_into_numeric_ticks(kind, method):
+    import datetime
+    import pyarrow as pa
+
     d = pd.DataFrame(dict(Person=list("aabbccdd"), Rater=list("XY")*4, Score=[1,2,3,4,5,4,4,5]))
     options = dict(workflow="gd", gd_settings=dict(object_facet="Person", random_facets=["Rater"], method=method))
     result = m.fit(d, **options)["gd_analysis"]["result"]
     assert result["observed_coefficients"]["G"] == pytest.approx(.875)
-    convert = pd.to_datetime if kind == "datetime" else pd.to_timedelta
-    d["Score"] = convert(d.Score, unit="s")
+    if kind in ("datetime", "duration"):
+        convert = pd.to_datetime if kind == "datetime" else pd.to_timedelta
+        d["Score"] = convert(d.Score, unit="s")
+    else:
+        arrow_type = pa.time32("s") if kind == "arrow_time32" else pa.time64("ns")
+        d["Score"] = pd.Series([datetime.time(0, 0, int(v)) for v in d.Score], dtype=pd.ArrowDtype(arrow_type))
     for data in (d, d.assign(Score=d.Score.mask(d.index == 0))):
         assert not m.check_design(data, **options)["ok"]
         result = m.fit(data, **options)["gd_analysis"]["result"]

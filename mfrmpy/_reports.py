@@ -29,7 +29,7 @@ def _report_sections(tables):
     sections = (
         ("Table 2   Data Summary", ("design",)),
         ("Table 7   Facet Measurement Report",
-         ("measures", "facets", "fair_average", "rescaled", "reliability", "agreement_summary", "pairwise_agreement")),
+         ("measures", "facets", "fair_average", "person_scores", "rescaled", "reliability", "agreement_summary", "pairwise_agreement")),
         ("Table 8.1   Rating Scale and Step Statistics", ("categories", "steps")),
         ("Table 13   Bias Report — Conditional Screening", ("bias",)),
     )

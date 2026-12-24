@@ -2,6 +2,28 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev3
+
+- Warn when `tables("person_scores")` is requested on unsupported models
+  instead of suggesting `diagnose(outputs="measures")`. Exclude dummy
+  facets and estimated population means from `person_scores`, report
+  unlinked-group holds directly in `HoldReason`, list `person_scores` and
+  `quadrature` in table ordering and hints, and place `person_scores` in
+  Table 7 of text reports.
+- Format `person_scores` as a single publication panel in Word and LaTeX
+  and disable mid-number `\allowbreak{}` wrapping for numeric columns in
+  LaTeX tables.
+- Fix singular wording (`"1 shared person"`), populate `PersonOverlap` for
+  two-level named `contrasts`, and retain a neutral sign-convention cue
+  when levels cover different people.
+- Add `save_input_issues` to `check_design()`, validate input before
+  serializing in `save()`, and treat `anchor_sensitivity` calibration
+  `rating_id` columns as used inputs.
+- Detect PyArrow `time32` and `time64` score columns in G/D checks and
+  fingerprint them safely before rejecting them as `invalid_scores`.
+- Update the README quick-start output, use relative doc links on the
+  development branch, and note the 0.5.0 preview in the guide header.
+
 ### 0.5.0.dev2
 
 - Withhold free JMLE locations and calibration plots when a missing rubric

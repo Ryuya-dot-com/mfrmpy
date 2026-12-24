@@ -280,7 +280,10 @@ class Analysis(dict):
                 ("PendingOutputs", ", ".join(sorted({"measures", "agreement", "scorefile", "pca"} - set(self["computed_outputs"])))),
             ])
             if "measures" not in self["computed_outputs"]:
-                rows.append(("MeasuresHint", "details = analysis.diagnose(outputs='measures')  # fair_average, reliability"))
+                hint_kinds = ("fair_average, person_scores, reliability"
+                              if measure_reporting.person_scores_available(self)
+                              else "fair_average, reliability")
+                rows.append(("MeasuresHint", f"details = analysis.diagnose(outputs='measures')  # {hint_kinds}"))
         rows.extend([
             ("OptimizerTerminated", str(bool(state["converged"]))),
             ("RunQualificationState", state["state"]),

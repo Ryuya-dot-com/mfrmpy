@@ -22,10 +22,13 @@ def quick_start(readme):
     return re.search(r"^```python\n(.*?)^```", section, re.M | re.S)[1]
 
 
-def test_quick_start(tmp_path, monkeypatch, quick_start):
+def test_quick_start(tmp_path, monkeypatch, capsys, readme, quick_start):
     monkeypatch.chdir(tmp_path)
     env = {}
     exec(quick_start, env)
+    section = readme.split("## Quick start\n", 1)[1]
+    expected_output = re.search(r"^```text\n(.*?)^```", section, re.M | re.S)[1]
+    assert capsys.readouterr().out == expected_output
     assert env["check"]["ok"] and len(env["data"]) == 960
     _, table, _ = env["analysis"].tables("interval")[0]
     pair = table.set_index("Target").loc["R1 − R2"]

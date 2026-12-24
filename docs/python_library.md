@@ -4,7 +4,7 @@
 notebooks. It uses the same Python engine as the existing MFRM Web and desktop
 applications. It does not require R, FACETS, Streamlit or Tkinter for analysis.
 
-Version **0.4.1** uses `fit()` and returns an `Analysis` object.
+This guide covers the **0.5.0** development preview (and stable **0.4.1**). Both use `fit()` and return an `Analysis` object.
 If you used `analyze()`, start with the
 [migration examples](../CHANGELOG.md#migrating-from-03x).
 For a first comparison, run the [writing example](../README.md#quick-start).
@@ -545,6 +545,8 @@ In the 0.5.0 development preview, `save()` stops before writing if the
 input has extra columns, repeated column labels, a custom row index,
 a column-axis name or DataFrame attributes. Version 0.4.1 saves those
 without asking. This check applies to reopening and resaving too.
+Check `check_design(...)["save_input_issues"]` before fitting if you plan
+to save without `include_extra_data=True`.
 It does not anonymize the data. Review identifiers, free text, category
 labels, settings and exported reports separately.
 

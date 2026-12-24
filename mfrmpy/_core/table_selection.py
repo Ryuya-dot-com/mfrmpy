@@ -106,8 +106,22 @@ def select_tables(analysis, kind):
     if unknown:
         raise ValueError(f"Unknown table kind {sorted(unknown)[0]!r}. See AvailableTables in analysis.summary().")
     if "computed_outputs" in analysis:
-        pending = [output for output, kinds in _DIAGNOSTIC_TABLES.items()
-                   if target_kinds & kinds and output not in analysis["computed_outputs"]]
+        unavailable = (
+            "person_scores" in target_kinds
+            and not person_scores_available(analysis)
+        )
+        if unavailable:
+            warnings.warn(
+                "person_scores is only available for unanchored additive MML fits without "
+                "dummy facets or an estimated population mean.",
+                UserWarning,
+                stacklevel=4,
+            )
+        pending = []
+        for output, kinds in _DIAGNOSTIC_TABLES.items():
+            check_kinds = kinds - {"person_scores"} if unavailable else kinds
+            if target_kinds & check_kinds and output not in analysis["computed_outputs"]:
+                pending.append(output)
         if pending:
             outputs = pending[0] if len(pending) == 1 else pending
             warnings.warn(f"Output not computed. Use details = analysis.diagnose(outputs={outputs!r}), "
@@ -156,7 +170,7 @@ def table_overview(analysis):
             available.append(kind)
             if kind == "intervals":
                 interval_frames.append(frame)
-    order = ("design", "measures", "fair_average", "categories", "steps", "connectivity", "reliability",
+    order = ("design", "measures", "fair_average", "person_scores", "categories", "steps", "quadrature", "connectivity", "reliability",
              "agreement", "rescaled", "bias", "intervals", "interactions", "joint", "rater_dff", "anchor_sensitivity", "gd", "pca")
     names = {_GROUP_BY_KIND.get(kind, kind) for kind in available}
     avail_tables = ", ".join([k for k in order if k in names] + sorted(names-set(order)))

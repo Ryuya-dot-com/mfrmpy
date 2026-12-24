@@ -72,7 +72,9 @@ def test_partial_overlap_travels_with_the_interval(tmp_path):
     assert row.PersonOverlap.startswith("29 shared people")
     assert "Do not use this interval as a test" in row.AssignmentAdvice
     assert row.PersonOverlap in str(fit) and row.AssignmentAdvice in str(fit)
+    assert "Sign convention: positive values mean lower predicted scores for the first level." in str(fit)
     assert "predicts higher" not in str(fit)
+    assert "predicts lower" not in str(fit)
     assert fit.summary().set_index("Field").Value.PersonOverlap == row.PersonOverlap
     path = fit.export(tmp_path / "csv", format="csv", kind="interval")[1]
     assert pd.read_csv(path).AssignmentAdvice.iloc[-1] == row.AssignmentAdvice
@@ -124,5 +126,106 @@ def test_unlinked_groups_have_no_common_person_reference():
     _, scores, _ = fit.tables("person_scores")[0]
     assert scores.EAP.notna().all() and scores.FairM.isna().all()
     assert scores.ComparisonCaution.str.contains("Do not compare").all()
+    assert scores.HoldReason.str.contains("Unlinked rating groups").all()
     _, fair, note = fit.tables("fair_average")[0]
     assert fair.FairM.notna().any() and "Unlinked groups" in note
+
+
+def test_person_scores_unavailable_models_warn_without_misleading_hint():
+    data = mf.load_example()
+    jmle = mf.fit(data, **COLUMNS)
+    assert "person_scores" not in jmle.summary().set_index("Field").Value.MeasuresHint
+    with pytest.warns(UserWarning, match="unanchored additive MML") as caught:
+        assert jmle.tables("person_scores") == []
+    assert all("diagnose(outputs=" not in str(w.message) for w in caught)
+
+    anchored = mf.fit(
+        data, **COLUMNS, method="MML", outputs="measures",
+        anchors=[dict(Facet="Rater", Level="R1", Anchor=0.0)],
+    )
+    assert "person_scores" not in anchored.summary().set_index("Field").Value.AvailableTables
+    with pytest.warns(UserWarning, match="unanchored additive MML"):
+        assert anchored.tables("person_scores") == []
+
+    dummy = mf.fit(data, **COLUMNS, method="MML", dummy_facets=["Task"], outputs="measures")
+    assert "person_scores" not in dummy.summary().set_index("Field").Value.AvailableTables
+    with pytest.warns(UserWarning, match="unanchored additive MML"):
+        assert dummy.tables("person_scores") == []
+
+
+def test_person_scores_ordering_hint_and_text_report():
+    fit = mf.fit(mf.load_example(), **COLUMNS, **MML)
+    hint = fit.summary().set_index("Field").Value.MeasuresHint
+    assert "person_scores" in hint
+    details = fit.diagnose(outputs="measures")
+    avail = details.summary().set_index("Field").Value.AvailableTables.split(", ")
+    assert avail.index("person_scores") == avail.index("fair_average") + 1
+    assert avail.index("quadrature") == avail.index("steps") + 1
+    text = details.report(format="text", kind="person_scores")
+    assert "Table 7   Facet Measurement Report" in text
+
+
+def test_person_scores_latex_panel_and_no_mid_number_breaks(tmp_path):
+    fit = mf.fit(mf.load_example(), **COLUMNS, **MML, outputs="measures")
+    tex = fit.export(tmp_path / "people.tex", format="latex", kind="person_scores",
+                     presentation="explained").read_text(encoding="utf-8")
+    assert "Panel " not in tex
+    assert "Posterior SD" in tex
+    assert r"\allowbreak{}" not in "\n".join(line for line in tex.splitlines() if "{E01}" in line)
+
+
+def test_person_overlap_singular_and_two_level_named_contrasts():
+    small = pd.DataFrame(dict(
+        Person=["P1", "P1", "P2", "P2", "P3", "P3", "P4", "P4", "P5", "P5"],
+        Rater=["R1", "R2", "R1", "R3", "R1", "R3", "R2", "R3", "R2", "R3"],
+        Score=[0, 2, 1, 3, 3, 2, 2, 0, 4, 1],
+    ))
+    fs = mf.fit(small, person="Person", facets=["Rater"], score="Score", rating_min=0, rating_max=4,
+                method="MML", interval_requests=[dict(facet="Rater", difference=("R1", "R2"))])
+    overlap = fs.tables("interval")[0][1]["PersonOverlap"].iloc[-1]
+    assert overlap == "1 shared person (3 in the first level, 3 in the second)."
+
+    partial = mf.load_example()
+    partial = partial.loc[~(partial.Person.eq("E01") & partial.Rater.eq("R1"))].reset_index(drop=True)
+    fn = mf.fit(partial, **COLUMNS, **MML,
+                interval_requests=[dict(facet="Rater", contrasts={"R1 vs R2": {"R1": 1, "R2": -1}})])
+    nt = fn.tables("interval")[0][1]
+    assert nt["PersonOverlap"].iloc[-1].startswith("29 shared people")
+    assert nt["PersonOverlap"].iloc[-1] in str(fn)
+
+
+def test_check_design_reports_save_input_issues_without_blocking():
+    data = mf.load_example().assign(ExtraNote="x")
+    data.index = pd.RangeIndex(1, len(data) + 1, name="row_id")
+    data.attrs["meta"] = "private"
+    chk = mf.check_design(data, **COLUMNS)
+    assert chk["ok"] is True
+    assert "1 extra input column(s)" in chk["save_input_issues"]
+    assert "a custom row index" in chk["save_input_issues"]
+    assert "input metadata" in chk["save_input_issues"]
+
+
+def test_save_allows_anchor_sensitivity_rating_id_without_extra_flag(tmp_path):
+    from pathlib import Path
+
+    raw = pd.read_csv(Path(__file__).with_name("annual_drift.csv"))
+    settings = dict(person="Recording", score="Score", rating_min=1, rating_max=5,
+                    method="MML", quad_points=61, reltol=1e-12)
+    base_data = raw[["Recording", "WorkYear", "RaterYear", "Score", "RatingYear", "Event"]].copy()
+    base = mf.fit(base_data, outputs="standard", **settings, facets=["WorkYear", "RaterYear"],
+                  noncenter_facet="RaterYear", positive_facets=["WorkYear"])
+    source = mf.fit(raw.loc[raw.RatingYear.eq("A")], outputs="standard", **settings,
+                    facets=["Rater"], noncenter_facet="Rater")
+    values = dict(zip(source["result"]["config"]["facet_levels"]["Rater"],
+                      source["result"]["params"]["facets"]["Rater"]))
+    fixed = [dict(Facet="RaterYear", Level=f"{year}-{rater}", Anchor=float(values[rater]), Source="Previous year")
+             for year in ("A", "B") for rater in ("R1", "R2")]
+    calibration = dict(kind="shared", analysis=source, facet="Rater", rating_id="Event",
+                       level_map={f"{year}-{rater}": rater for year in ("A", "B") for rater in ("R1", "R2", "R3")})
+    linked = base.with_anchor_sensitivity(
+        rater="RaterYear", difference=("B-R3", "A-R3"), intervals=True, occasion="RatingYear",
+        scenarios={"Previous values": dict(anchors=fixed, calibration=calibration)},
+    )
+    target = tmp_path / "linked.mfrm"
+    linked.save(target)
+    assert target.is_file()

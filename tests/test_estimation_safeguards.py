@@ -112,7 +112,12 @@ def test_constant_composite_with_psd_components_and_legacy_reader(tmp_path):
     result["multivariate"].pop("composite_checked")
     result["variance_components"].loc[0,"RawVariance"] = 1e-16
     result["observed_coefficients"]["G"] = 1.
+    restored["content_fingerprint"] = project.content_fingerprint(restored)
     assert "rounding error" in project.input_refit_reason(restored)
+    for action in (restored.tables, restored.report,
+                   lambda: restored.export(tmp_path/"csv", format="csv")):
+        with pytest.raises(project.ProjectError, match="rounding error"):
+            action()
 
 
 @pytest.mark.parametrize("origin", [0, 10000, 130_000_000_000_000])

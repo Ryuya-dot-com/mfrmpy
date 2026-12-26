@@ -1697,6 +1697,8 @@ def current_additional_tables(analysis, *, extended: bool = False, include=None,
             table, note = interval_reporting.interval_table(analysis, entry, extended=extended)
             tables.append((title, table, note))
     if (entry := analysis.get("gd_analysis")) and any(include("G/D: " + name) for name in gd.GD_SECTION_ORDER):
+        # Standalone G/D studies bypass the MFRM tables and their input checks.
+        project.require_reportable_input(analysis)
         frame = gd.g_d_study_export_frame(entry["result"])
         by_section = {
             section: table.drop(columns="_section").dropna(axis=1, how="all")

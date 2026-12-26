@@ -149,7 +149,7 @@ jobs:
           python -m pip install "${wheels[0]}[pymc]"
           python -m pip check
           cd "$RUNNER_TEMP/installed"
-          python -I -m pytest -q --installed --fail-on-skip tests/test_rater_model.py -k pymc
+          python -I -m pytest -q --installed --fail-on-skip tests/test_rater_model.py
       - name: Check design keywords in the installed wheel
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.12'
         run: |

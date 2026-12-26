@@ -104,7 +104,7 @@ jobs:
           python -m pip install dist/*.whl "pytest>=8"
           python -m pip check
           cd "$RUNNER_TEMP/installed"
-          python -I -m pytest tests -q -rs -m "not figures" --installed
+          python -I "$GITHUB_WORKSPACE/.github/scripts/check_core.py"
       - name: Reopen and resave the 0.3.0 archive without refitting
         if: matrix.python == '3.12'
         run: python -I .github/scripts/check_upgrade.py reopen "$RUNNER_TEMP/upgrade"
@@ -127,11 +127,7 @@ jobs:
           cd "$RUNNER_TEMP/installed"
           python -I -c "import docx, matplotlib"
           python -I -m pytest tests -q -m figures --installed --fail-on-skip
-          python -I -m pytest -q --installed --fail-on-skip tests/test_network_plots.py \
-            tests/test_adaptive.py::test_adaptive_likelihood_scores_and_information \
-            tests/test_quadrature.py::test_auto_refines_and_reopens_without_refitting \
-            tests/test_drift.py::test_drift_project_and_reports \
-            tests/test_python_library.py::test_group_dff_missing_assignment_outcomes
+          python -I "$GITHUB_WORKSPACE/.github/scripts/check_core.py" --retry
       - name: Compare linked and disconnected rating designs across exports
         run: python -I .github/scripts/audit_outputs.py
       - name: Verify the offline writing companion against the installed wheel

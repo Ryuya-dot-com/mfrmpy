@@ -384,3 +384,17 @@ def test_wright_map_never_counts_free_endpoint_proxies(tmp_path):
         ax = unfinished.plot(view=view).axes[0]
         assert not ax.collections and not ax.patches
         assert "Non-converged" in ax.texts[0].get_text()
+
+
+@pytest.mark.figures
+def test_paired_plot_retains_both_scales_without_caption():
+    a = [0]*26 + [1]*14
+    rows = pd.DataFrame(dict(p=list(range(40))*2, r=["A"]*40+["B"]*40,
+                             s=a+[1-v for v in a]))
+    x = mfrmpy.fit(rows, person="p", facets=["r"], score="s", rating_min=0, rating_max=1,
+                   method="JMLE", interval_requests=[dict(facet="r", difference=["A","B"])])
+    ax, values = x.plot("interval").axes
+    labels = [tick.get_text() for tick in ax.get_yticklabels()]
+    assert "Conditional" in labels[0] and "JMLE" in labels[1]
+    assert [item.get_text() for item in values.texts] == [
+        "0.619 [-0.067, 1.347]", "1.238 [0.319, 2.157]"]

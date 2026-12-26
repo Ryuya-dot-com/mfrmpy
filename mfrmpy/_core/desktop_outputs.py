@@ -436,6 +436,19 @@ def _contrast_figure(analysis, entry, view, presentation):
         frame = contrast_intervals.requested_rows(settings, frame)
     notices = {item["target"]: item for item in interval_precision.notices(
         analysis["result"], entry, frame)}
+    if "ConditionalStatus" in frame:
+        # Keep both estimates visible even in a figure without its caption.
+        paired = frame.copy()
+        finite = paired.ConditionalStatus.eq("finite")
+        paired["CIEligible"] = finite
+        paired["Use"] = np.where(finite, "Conditional", "Withheld")
+        paired["Reason"] = [interval_reporting.conditional_text(r) for r in frame.itertuples()]
+        for column in ("Estimate", "Lower", "Upper"):
+            paired[column] = paired.get("Conditional" + column, np.nan)
+        paired["Interval"] = [interval_reporting.interval_text(r.Lower, r.Upper) if r.CIEligible else ""
+                              for r in paired.itertuples()]
+        frame = pd.concat([paired.assign(Estimator="Conditional"), frame.assign(Estimator="JMLE")])
+        frame = frame.sort_index(kind="stable").reset_index(drop=True)
     labels = []
     for i, row in enumerate(frame.itertuples()):
         label = interval_reporting.contrast_label(analysis, settings, row.Target)
@@ -444,6 +457,8 @@ def _contrast_figure(analysis, entry, view, presentation):
         if row.Use == "Fixed":
             label += " (fixed)"
         label = textwrap.fill(label, 23, break_on_hyphens=False)
+        if hasattr(row, "Estimator"):
+            label += "\n" + ("Conditional · exact" if row.Estimator == "Conditional" else "JMLE · exploratory")
         support = getattr(row, "AssignmentSupport", "")
         if support == "population_dependent":
             label += "\n(common population\nrequired)"
@@ -455,9 +470,6 @@ def _contrast_figure(analysis, entry, view, presentation):
                    .66 if row.Use == "Withheld" or row.Target in notices else 0.)
                for label, row in zip(labels, frame.itertuples())]
     y = np.cumsum(heights) - np.asarray(heights)/2
-    if "ConditionalStatus" in frame:
-        for row in frame.itertuples():
-            note += f" {row.Target} · {interval_reporting.conditional_text(row)}."
     caption = textwrap.fill(note, 100, break_on_hyphens=False)
     height = 1.29 + sum(heights)  # Two header lines at manuscript width.
     if presentation == "explained":
@@ -492,7 +504,8 @@ def _contrast_figure(analysis, entry, view, presentation):
         ax.set_xlabel(f"{facet} {scale}", fontsize=9, parse_math=False)
     pct = interval_reporting.interval_percent(settings["level"])
     if frame.CIEligible.any():
-        values.set_title(f"Estimate\n[{pct}% exploratory interval]", fontsize=9)
+        scope = "" if "Estimator" in frame else "exploratory "
+        values.set_title(f"Estimate\n[{pct}% {scope}interval]", fontsize=9)
     else:
         values.set_title(f"Requested level\n{pct}%", fontsize=9)
     for i, (pos, row) in enumerate(zip(y, frame.itertuples())):
@@ -503,8 +516,9 @@ def _contrast_figure(analysis, entry, view, presentation):
             values.text(.5, pos, "Interval withheld", ha="center", va="center", fontsize=9)
             continue
         fixed = row.Use == "Fixed"
-        _forest_point(ax, row.Estimate, row.Lower, row.Upper, pos, "#344955" if fixed else maps.PRIMARY,
-                      "D" if fixed else "o", "forest")
+        color = "#12755C" if row.Use == "Conditional" else ("#344955" if fixed else maps.PRIMARY)
+        _forest_point(ax, row.Estimate, row.Lower, row.Upper, pos, color,
+                      "D" if fixed or row.Use == "Conditional" else "o", "forest")
         item = notices.get(row.Target) if not pair or i == len(frame)-1 else None
         text = interval_reporting.brief_number(row.Estimate)
         if row.CIEligible:

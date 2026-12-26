@@ -9,7 +9,10 @@
   model and can reverse differences in unbalanced designs. For that new default
   the relative tolerance is 1e-11. To reproduce dev5 pass
   `noncenter_facet="Person"` with the original numerical settings.
-  Existing projects retain their calibration. Check [location constraints](docs/python_library.md#location-and-scale-in-mml).
+  Existing projects retain their calibration. Recheck saved fixed-SD intervals
+  with `analysis.diagnose(outputs=[], interval_requests=...)` when the
+  recorded implementation differs. This evaluates the saved point without refitting.
+  Check [location constraints](docs/python_library.md#location-and-scale-in-mml).
 - Withhold aliased locations. Report conditional probabilities only where the
   profile is identified. Reject structurally saturated binary singletons
   before optimizing a free SD. Withhold SD and dependent estimates

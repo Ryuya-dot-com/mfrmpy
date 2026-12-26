@@ -3583,8 +3583,11 @@ Use `ConditionalEstimate`, `ConditionalLower`, `ConditionalUpper` and
 the conditional estimate is 0.619 and its 95% interval includes zero.
 JMLE estimates a person location from two ratings. Its 1.238 estimate and
 exploratory interval exclude zero. The original columns retain the JMLE result.
+Both estimates are drawn on the same scale in the interval plot when finite.
 Use `paired_rater_interval()` for sensitivity to unequal retention. These
 conditional results do not justify other comparisons or population claims.
+
+#### Automatic quadrature
 
 Use `quad_points="auto"` for ordinary unanchored RSM or PCM fits with a
 fixed zero population mean. This option defaults to `mml_engine="Direct"`

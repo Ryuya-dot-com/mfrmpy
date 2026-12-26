@@ -890,7 +890,7 @@ class TestIntervalSummary:
         summary = saved.summary().set_index("Field").Value
         assert summary.index.is_unique
         assert summary.OptimizerTerminated == str("maxit" not in options)
-        assert float(summary.RelativeTolerance) == options.get("reltol", 1e-6 if options.get("method") == "MML" else 1e-11)
+        assert float(summary.RelativeTolerance) == options.get("reltol", 1e-11)
         assert summary.RequestedIntervals == expected
         assert summary.IntervalTarget == "Rater · R1 − R2"
         row = saved.tables("intervals")[0][1].iloc[-1]

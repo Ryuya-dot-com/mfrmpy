@@ -8,8 +8,9 @@ This is a same-point sensitivity check, not an integration error bound or a
 coverage certificate. Displaying a saved result never runs it implicitly.
 """
 import numpy as np
+from scipy import sparse
 
-from . import engine, mml_estimated_sd_review as estimated_review, mml_fixed_sd_review as review, mml_joint, output_qualification, structural_intervals
+from . import engine, jmle_boundary, mml_estimated_sd_review as estimated_review, mml_fixed_sd_review as review, mml_joint, output_qualification, structural_intervals
 
 
 REASON = "stat.mml.general_numerical_review_unavailable"
@@ -75,12 +76,12 @@ def compute(result, *, retain_fixed=False):
         checks, covariance = structural_intervals._assess(dict(
             boundary=evaluated["structural_boundary"], calculations=rows,
             coordinates=prepared["coordinates"], optimizer_success=bool(result["opt"].success)))
-        rank = evaluated["structural_boundary"]["structural_design_rank"]
-        if 0 < rank < len(prepared["coordinates"]):
-            # A profile invariant to aliasing can still be checked on the
-            # identifiable subspace. Never use this to release the full SEs.
+        boundary = evaluated["structural_boundary"]
+        if boundary["no_finite_mle_certified"] or 0 < boundary["structural_design_rank"] < len(prepared["coordinates"]):
+            # Only for profiles independently verified by Locations.supports.
+            # Never substitute this evidence for full-model uncertainty.
             record["profile_checks"] = _projected_checks(
-                rows, evaluated["structural_boundary"], prepared["coordinates"], bool(result["opt"].success))
+                rows, boundary, prepared["coordinates"], bool(result["opt"].success), prepared["problem"])
         checks.extend(_posterior_checks(rows, record))
         passed = all(row["passed"] for row in checks)
         record.update(passed=passed, checks=checks,
@@ -101,16 +102,39 @@ def compute(result, *, retain_fixed=False):
     return record
 
 
-def _projected_checks(rows, boundary, coordinates, success):
+def _invariant_basis(problem):
+    """Span the targets orthogonal to all separation and alias directions in free coordinates."""
+    present = np.asarray(problem.counts.sum(axis=0)).reshape(-1, len(problem.k)) > 0
+    cell, observed = np.nonzero(present)
+    loss = problem.design[cell] - problem.design[cell, observed, None, :]
+    loss = np.unique(loss.reshape(-1, problem.linear_d), axis=0)
+    space = jmle_boundary._invariant_space(
+        sparse.csr_matrix(loss), sparse.csr_matrix((0, problem.linear_d)), 0)
+    if space is None or not space.available or not 0 < space.rank < problem.linear_d:
+        return None
+    basis = np.zeros((problem.linear_d, space.rank))
+    basis[space.active] = space.basis.T
+    return basis
+
+
+def _projected_checks(rows, boundary, coordinates, success, problem):
     rank = boundary["structural_design_rank"]
     info = np.asarray(rows[0]["information"])
     if info.ndim != 2 or not np.isfinite(info).all():
         return []
-    values, vectors = np.linalg.eigh(info)
-    tol = np.finfo(float).eps * max(abs(values)) * len(values) * 64
-    if values[-rank] <= tol or max(abs(values[:-rank])) > tol:
-        return []
-    basis = vectors[:, -rank:]
+    if boundary["no_finite_mle_certified"]:
+        # At the limit, both the score and curvature vanish off the face.
+        # Require negligible discarded components at BOTH quadrature orders.
+        basis = _invariant_basis(problem)
+        if basis is None or basis.shape[1] >= rank:
+            return []
+        tol = 1e-8
+    else:
+        values, vectors = np.linalg.eigh(info)
+        tol = np.finfo(float).eps * max(abs(values)) * len(values) * 64
+        if values[-rank] <= tol or max(abs(values[:-rank])) > tol:
+            return []
+        basis = vectors[:, -rank:]
     reduced = []
     for row in rows:
         h, g = np.asarray(row["information"]), np.asarray(row["gradient"])
@@ -134,7 +158,7 @@ def prediction_hold(result, joint=None):
     points = ([row["points"] for row in joint["calculations"]] if joint is not None
               else record.get("points", ()))
     checks = {row["check"]: row["passed"] for row in record.get("checks", ())}
-    if checks.get("structural_identification") is False:
+    if checks.get("structural_identification") is False or checks.get("structural_boundary") is False:
         checks.update({row["check"]: row["passed"] for row in record.get("profile_checks", ())})
     required = ["optimizer_termination", "quadrature_score_shift"]
     for q in points:

@@ -10,6 +10,8 @@
   and unmarked draws only support a conditional design audit.
 - Require stable MML calibration at both integration orders before returning
   conditional score probabilities, including after reopening a project.
+  For fixed-SD fits, check invariant combinations separately when score
+  separation makes the full information matrix unstable.
 - Center MML facet error covariance using the same denominator as the
   observed variance. Person EAP and conventional JMLE summaries are unchanged.
 - Condition expected JMLE agreement on each observed panel total. The old

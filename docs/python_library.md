@@ -3585,6 +3585,14 @@ case `category_design()` returns the combined `Logit` and probabilities while
 leaving the corresponding coefficient cells blank. Unsupported profiles have
 a nonempty `withheld_reason`. A size-limited audit cannot certify a profile.
 
+For fixed-SD MML with score separation, a combination can be stable even
+when the full information matrix becomes singular. The combination must
+remain constant along every separation direction. At both quadrature orders,
+the review checks that discarded score and curvature components are negligible
+and tests the remaining directions for numerical stability. This check only
+supports conditional probabilities. It cannot supply standard errors or
+intervals. Refit older projects to obtain missing numerical evidence.
+
 With a single binary observation per person and one free location per distinct
 profile, each fitted success probability can be matched at any population SD.
 More people with the same assignment do not resolve this. New fits stop

@@ -9,7 +9,7 @@ from scipy.special import expit
 from scipy.stats import norm
 
 import mfrmpy as mf
-from mfrmpy._core import engine, jmle_boundary
+from mfrmpy._core import engine, jmle_boundary, numerical_qualification
 
 
 def fit(d, facets, **kw):
@@ -57,6 +57,34 @@ def test_joint_separation_with_both_outcomes_per_level(algorithm, tmp_path, monk
     ay = b.category_design(levels=dict(r="A", i="Y"))
     np.testing.assert_allclose(ay["categories"].Probability, .5, atol=1e-5)
     assert ay["terms"].loc[ay["terms"].Kind.eq("facet"), "Estimate"].isna().all()
+
+
+def test_profile_review_on_a_face_with_two_independent_separation_directions():
+    d = pd.DataFrame([(p, r, y) for p in range(20)
+                      for r, y in zip("ABCD", [1, 1, p % 2, 1-p % 2])], columns=list("prs"))
+    result = fit(d, ["r"], method="MML")["result"]
+    prepared = numerical_qualification.review.prepare_fixed_sd_check(result)
+    cfg, sizes = prepared["config"], prepared["sizes"]
+    quad = engine.make_mml_quadrature(cfg, cfg["quad_points"])
+
+    def check_at(b, c):
+        # Saturate the separated coordinates exactly in floating point.
+        # This is independent of where a given optimizer happens to stop.
+        point = np.array([-800., b, c, 0.])
+        result["opt"].x = point
+        result["params"] = engine.expand_params(point, sizes, cfg)
+        result["opt"].fun = engine.mfrm_loglik_mml_value_grad(
+            point, prepared["idx"], cfg, sizes, quad)[0]
+        record = result["numerical_review"] = numerical_qualification.compute(result)
+        assert not record["passed"] and record["covariance"] is None
+        assert "positive_information" in record["reason"]
+        return numerical_qualification.prediction_hold(result)
+
+    assert not check_at(-800., 0.)
+    assert "scaled_gradient" in check_at(-800., 1.)  # C is off its optimum.
+    assert check_at(0., 0.)  # B is still moving.
+    result["opt"].success = False
+    assert "optimizer_termination" in check_at(-800., 0.)
 
 
 def test_interior_crossing_and_unverified_cone(monkeypatch):

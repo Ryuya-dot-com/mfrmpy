@@ -189,11 +189,13 @@ def person_score_table(report, scores):
     passed = review.get("passed") is True and bool(result["convergence"].Converged.item())
     point = np.isfinite(data.EAP)
     precision = point & passed & np.isfinite(data.PosteriorSD)
-    state = output_qualification.run_qualification_state(result)["state"]
-    link_hold = {
-        "disconnected_mml_cohorts": "Unlinked rating groups. Do not compare people across groups.",
-        "audit_size_limit_unverified": "Design support unverified.",
-    }.get(state, "")
+    qualification = output_qualification.run_qualification_state(result)
+    state = qualification["state"]
+    link_hold = ""
+    if qualification["formal_hold_reason"] == output_qualification.MML_DISCONNECTED_HOLD_REASON:
+        link_hold = "Unlinked rating groups. Do not compare people across groups."
+    elif state == "audit_size_limit_unverified":
+        link_hold = "Design support unverified."
     reference = (precision & data.FairMStatus.eq("point_only").fillna(False)
                  & np.isfinite(data.FairM) & (not link_hold))
     data["EAP"] = data.EAP.where(point)

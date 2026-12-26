@@ -1763,6 +1763,11 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
                     reason = "Non-converged. " + reason
                     if output_qualification.boundary_and_support_hold_reason(result) == output_qualification.MML_DISCONNECTED_HOLD_REASON:
                         reason += " Do not compare unlinked groups."
+                # Withholding the map (e.g. for repeated ratings) does not
+                # supersede the independent warning about the common scale.
+                if (output_qualification.calibration_inference_hold_reason(result)
+                        == output_qualification.MML_DISCONNECTED_HOLD_REASON):
+                    maps.diagnostic_note(fig, result, compare_locations=True)
                 _empty(fig.subplots(), "Wright map withheld. " + reason)
                 return maps.style_figure(fig)
             if view == "panels":

@@ -53,7 +53,7 @@ class Analysis(dict):
             lines.append("General uncertainty withheld · " + detail)
         elif state["state"] in {"disconnected_mml_cohorts", "audit_size_limit_unverified"}:
             lines.append(state["formal_hold_message"].split(". ")[0])
-        if state["state"] == "disconnected_mml_cohorts":
+        if state["formal_hold_reason"] == output_qualification.MML_DISCONNECTED_HOLD_REASON:
             lines.append("Do not compare unlinked groups using coefficients or Fair Average scores.")
         lines.append("Exploratory use only")
         if "rater_dff" in self:
@@ -232,7 +232,8 @@ class Analysis(dict):
                 ("Use", "Exploratory only. Formal tests are unsupported.")]
         if state["screening_block_reason"]:
             rows.append(("UncertaintyWithheld", state["screening_block_message"]))
-        elif state["state"] in {"disconnected_mml_cohorts", "audit_size_limit_unverified"}:
+        if (state["formal_hold_reason"] == output_qualification.MML_DISCONNECTED_HOLD_REASON
+                or state["state"] == "audit_size_limit_unverified"):
             rows.append(("Caution", state["formal_hold_message"]))
         rows.extend(interval_reporting.interval_overview(self, interval_frames))
         rows.extend([

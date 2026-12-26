@@ -14,7 +14,7 @@ from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
 from matplotlib.ticker import MultipleLocator
 
-from mfrmpy._core import visual_maps as maps
+from mfrmpy._core import output_qualification, visual_maps as maps
 from wright_groups import INK, MUTED, PALETTES, _palette
 
 FACETS = ("Person", "Rater", "Task", "Criterion")
@@ -36,8 +36,12 @@ def values(analysis):
     result = analysis["result"]
     if result["config"]["model"] != "RSM" or result["config"]["method"] != "MML":
         raise ValueError("The companion text describes the MML writing example only")
-    if analysis.summary().set_index("Field").loc["RunQualificationState", "Value"] == "disconnected_mml_cohorts":
+    # A single run label can describe a different simultaneous hold.
+    if (output_qualification.calibration_inference_hold_reason(result)
+            == output_qualification.MML_DISCONNECTED_HOLD_REASON):
         raise ValueError("The companion requires connected rating groups")
+    if output_qualification.repeated_cells(result):
+        raise ValueError(output_qualification.REPEATED_MESSAGE)
     # Take the plotted grid from the public API, including its hold decisions.
     plot = analysis.plot("category", presentation="explained")
     lines = plot.axes[0].lines

@@ -224,12 +224,11 @@ def wright_map(analysis, roster=None, *, color=None, split=None, person="Person"
     if (output_qualification.calibration_inference_hold_reason(result)
             == output_qualification.MML_DISCONNECTED_HOLD_REASON):
         return original
-    persons = result["facets"]["person"]
-    estimates, others = visual_maps.wright_map_values(persons, result["facets"]["others"])
-    if not len(estimates):
+    # A finite optimizer value may still be ineligible for display.
+    people, others, omitted = visual_maps.wright_rows(result)
+    if people.empty:
         return original
-    people = persons.loc[estimates.index]
-    values = estimates.to_numpy(dtype=float)
+    values = people.Estimate.to_numpy(dtype=float)
     rows = None if roster is None else _join(people, roster, person, color, split)
     groups, colors = ([], []) if rows is None else (_labels(rows.split), _labels(rows.color))
     if len(groups) > 4 or len([k for k in colors if k != MISSING]) > len(STYLES):
@@ -281,8 +280,8 @@ def wright_map(analysis, roster=None, *, color=None, split=None, person="Person"
     width = left_width + sum(widths)
     # Keep active cautions, including approximations for extreme score patterns.
     notes = [original._mfrm_display_note]
-    if len(values) < len(persons):
-        notes.append(f"{len(persons)-len(values)} persons without finite locations omitted.")
+    if omitted:
+        notes.append(f"{omitted} person locations withheld.")
     lines = textwrap.wrap(" ".join(notes).strip(), width=int(width/5))
     foot = 49 + 12*len(lines)
     hist_width = (161 if groups else 184) if hist else 0
@@ -371,7 +370,7 @@ def wright_map(analysis, roster=None, *, color=None, split=None, person="Person"
     if groups:
         details.append("Groups describe existing locations on one scale. They do not test group effects.")
     if hist:
-        details.append("The histogram includes all finite person estimates.")
+        details.append("The histogram includes all reportable person estimates.")
         if spec[2] is not None:
             details.append("The curve smooths the point estimates. It does not estimate latent population variance.")
             if scale == "count":

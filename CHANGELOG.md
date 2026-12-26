@@ -14,6 +14,9 @@
   Existing archives are read without re-estimation.
 - Withhold general uncertainty and requested intervals for unresolved
   repeated rating cells. Check scoring occasions before interpreting a fit.
+- Retain disconnected-group warnings even when repeated ratings also block
+  a Wright map. The grouped writing example uses the same reportable
+  locations as the standard map and rejects unresolved repeats in its HTML data.
 - Flag unused categorical labels before saving. Review or remove unused
   identifiers before fitting, or explicitly retain all input data.
 - These changes affect reporting and saving. To reproduce the old display,

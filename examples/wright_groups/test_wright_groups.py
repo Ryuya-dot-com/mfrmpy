@@ -99,7 +99,8 @@ def test_separation_cannot_be_bypassed():
     assert not fig.axes[0].collections
 
 
-def test_disconnected_raters_keep_the_standard_warning(writing):
+@pytest.mark.parametrize("rule", [31, "adaptive"])
+def test_disconnected_raters_keep_the_standard_warning(writing, rule, tmp_path):
     from companion import values
     data = mf.load_example()
     split = data[data.Person.isin(data.Person.unique()[:15]) == data.Rater.isin(["R1", "R3"])]
@@ -107,10 +108,50 @@ def test_disconnected_raters_keep_the_standard_warning(writing):
     with pytest.warns(UserWarning, match="Repeated person-facet cells"):
         fit = mf.fit(pd.concat([split, split], ignore_index=True), person="Person",
                      facets=["Rater", "Task", "Criterion"], score="Score", rating_min=0,
-                     rating_max=5, method="MML", outputs="measures")
-    fig = wright_map(fit, writing[1], color="School")
-    assert "disconnected" in fig._supxlabel.get_text()
-    with pytest.raises(ValueError, match="connected rating groups"):
+                     rating_max=5, method="MML", outputs="measures", quad_points=rule)
+    fit.save(tmp_path / "split.mfrm")
+    with patch.object(engine, "mfrm_estimate", side_effect=AssertionError("unexpected refit")):
+        fit = mf.load_project(tmp_path / "split.mfrm")
+        fig = wright_map(fit, writing[1], color="School")
+        assert "disconnected" in fig._supxlabel.get_text()
+        for view in (fig, fit.plot("wright")):
+            assert "Repeated ratings" in view.axes[0].texts[0].get_text()
+            assert "disconnected" in view._supxlabel.get_text().lower()
+            assert not view.axes[0].collections
+        assert "Do not compare unlinked groups" in str(fit)
+        summary = fit.summary().set_index("Field").Value
+        assert "Repeated ratings" in summary.UncertaintyWithheld
+        assert "disconnected" in summary.Caution
+        scores = fit.tables("person_scores")[0][1]
+        assert scores.ComparisonCaution.str.contains("Do not compare").all()
+        assert scores.PosteriorSD.isna().all()
+        with pytest.raises(ValueError, match="connected rating groups"):
+            values(fit)
+
+
+def test_grouped_map_uses_only_reportable_person_locations():
+    patterns = ["1111", "0000", "1010", "0101", "1000", "0111"]
+    ratings = pd.DataFrame([(f"p{i}", r, int(y)) for i, row in enumerate(patterns)
+                            for r, y in zip("ABCD", row)], columns=["Person", "Rater", "Score"])
+    roster = pd.DataFrame(dict(Person=[f"p{i}" for i in range(6)], Group=["A", "B"] * 3))
+    fit = mf.fit(ratings, person="Person", facets=["Rater"], score="Score",
+                 rating_min=0, rating_max=1, method="MML", outputs="measures", quad_points=3)
+    scores = fit.tables("person_scores")[0][1].set_index("Person").EAP.dropna()
+    assert set(scores.index) == {"p2", "p3"}
+    fig = wright_map(fit, roster, color="Group")
+    assert "4 person locations withheld" in fig._supxlabel.get_text()
+    points = [c.get_offsets()[0, 1] for c in fig.axes[0].collections]
+    np.testing.assert_allclose(sorted(points), sorted(scores))
+
+
+def test_companion_rejects_repeats_even_in_connected_groups():
+    from companion import values
+    data = mf.load_example()
+    with pytest.warns(UserWarning, match="Repeated person-facet cells"):
+        fit = mf.fit(pd.concat([data, data], ignore_index=True), person="Person",
+                     facets=["Rater", "Task", "Criterion"], score="Score", rating_min=0,
+                     rating_max=5, method="MML", outputs="measures", quad_points="adaptive")
+    with pytest.raises(ValueError, match="Repeated ratings"):
         values(fit)
 
 

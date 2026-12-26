@@ -145,6 +145,23 @@ def reuse_calibration_rank(function):
     return wrapped
 
 
+def retained_point_check(result):
+    """Recheck legacy successful fits using saved parameters, never reoptimize."""
+    config = result.get("config") or {}
+    if "jmle_point_check" in config:
+        return config["jmle_point_check"]
+    if (config.get("method") != "JMLE" or not result.get("params") or not result.get("prep")
+            or not getattr(result.get("opt"), "success", False)):
+        return "not_applicable"
+    from .contrast_intervals import point_check
+    cache = _rank_cache.get()
+    if cache is None:
+        return point_check(result["prep"], config, result["params"])
+    if cache.get("point_result") is not result:
+        cache.update(point_result=result, point=point_check(result["prep"], config, result["params"]))
+    return cache["point"]
+
+
 def retained_calibration_rank(result):
     """Recheck older fits with their original rating bounds, without refitting."""
     audit = result.get("identifiability") or {}

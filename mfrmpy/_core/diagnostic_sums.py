@@ -6,6 +6,9 @@ from scipy.stats import chi2, t
 
 def groups(data, facets):
     for facet in facets:
+        if facet is None:  # overall scope, same eligibility and denominators
+            yield None, [None], lambda values: np.array([np.nansum(values)])
+            continue
         labels = pd.Categorical(data[facet])
         codes, valid = labels.codes, labels.codes >= 0
         count = len(labels.categories)
@@ -70,10 +73,11 @@ def facet_fit_rows(data, facets, *, whexact=False, zstd_transform=None):
     w = weights(data)
     var, sq, fourth = (values(k) for k in ('Var','StdSq','FourthCentralMoment'))
     boundary = data.FitBoundaryProxy.fillna(False).to_numpy(dtype=bool) if 'FitBoundaryProxy' in data else np.zeros(n,dtype=bool)
-    observed, expected = values('Observed'), values('Expected')
-    zero = boundary & ~np.isfinite(var) & np.isfinite(observed) & np.isfinite(expected) & (np.abs(observed-expected) < 1e-4) & (w > 0)
-    available = (np.isfinite(sq) & (sq >= 0) & np.isfinite(var) & (var > 0) & (w > 0)) | zero
-    var_eff, sq_eff = np.where(zero,0.,var), np.where(zero,0.,sq)
+    # A free endpoint intercept has no finite residual distribution. Its
+    # limiting residual must never contribute a unit of Outfit exposure.
+    w = np.where(boundary, 0., w)
+    available = np.isfinite(sq) & (sq >= 0) & np.isfinite(var) & (var > 0) & (w > 0)
+    var_eff, sq_eff = np.where(boundary,0.,var), np.where(boundary,0.,sq)
     valid_df = np.isfinite(var) & (var > 1e-12) & np.isfinite(fourth) & (w > 0)
     with np.errstate(divide='ignore', invalid='ignore'):
         di = np.where(valid_df, w*(fourth-var**2), 0.)
@@ -85,7 +89,7 @@ def facet_fit_rows(data, facets, *, whexact=False, zstd_transform=None):
         den_i, den_o = total(di), total(do)
         for i, label in enumerate(labels):
             infit = outfit = dfi = dfo = fi = fo = np.nan
-            if counts[i] > 0 and good[i] == counts[i]:
+            if good[i] > 0 and good[i] + edges[i] == counts[i]:
                 dfi, dfo = variance[i], mass[i]
                 if dfi > 1e-10:
                     infit = weighted_sq[i]/dfi
@@ -96,5 +100,5 @@ def facet_fit_rows(data, facets, *, whexact=False, zstd_transform=None):
                 OutfitZSTD=zstd_from_mnsq(outfit,dfo,whexact=whexact,zstd_transform=zstd_transform),
                 DF_Infit=dfi, DF_Outfit=dfo, DF_Infit_FACETS=fi, DF_Outfit_FACETS=fo,
                 FitResponseRows=int(counts[i]), FitAvailableRows=int(good[i]),
-                FitUnavailableRows=int(counts[i]-good[i]), FitBoundaryRows=int(edges[i])))
+                FitUnavailableRows=int(counts[i]-good[i]-edges[i]), FitBoundaryRows=int(edges[i])))
     return rows

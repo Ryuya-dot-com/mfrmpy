@@ -296,6 +296,10 @@ def measure_table(report: MeasureReport, *, fit_note: str, extended: bool) -> tu
         out = pd.DataFrame(cols_dict)
         if "ObservedCategories" in qualified.columns and qualified["ObservedCategories"].notna().any():
             out["ObservedCategories"] = qualified["ObservedCategories"].astype("Int64")
+        if "FitBoundaryRows" in qualified and qualified["FitBoundaryRows"].gt(0).any():
+            for name in ("FitResponseRows", "FitAvailableRows", "FitBoundaryRows"):
+                if name in qualified:
+                    out[name] = qualified[name].astype("Int64")
         # JMLE terminal proxies stay in the technical record. Do not restore
         # them beside a blank public location in the exported table.
         if is_mml and "SavedEstimate" in qualified.columns and unbounded_facet.any():
@@ -373,7 +377,7 @@ def measure_table(report: MeasureReport, *, fit_note: str, extended: bool) -> tu
     fit_statuses = set(qualified.get("FitStatus", pd.Series(dtype=str)).astype(str))
     fit_guard_note = ""
     if "zstd_unavailable_boundary_proxy" in fit_statuses:
-        fit_guard_note += " ZSTD is blank where scope includes JMLE extreme-score boundary proxies."
+        fit_guard_note += " JMLE extreme-score boundary proxies are excluded from mean squares. ZSTD is blank in affected scopes."
     if "zstd_unavailable_low_df" in fit_statuses:
         fit_guard_note += " ZSTD is blank where degrees of freedom are below 1."
     if "unavailable_zero_df" in fit_statuses:

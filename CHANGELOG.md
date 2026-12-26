@@ -2,6 +2,25 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev5
+
+- Check finite, identified, unpenalized JMLE point estimates against the
+  score and joint information. Use the remaining iteration budget to refine
+  an early stop. Review `JMLEPointCheck` in the summary.
+- Compute multivariate G/D components directly from the weighted score
+  and check them against the covariance projection. A constant composite
+  has undefined G and Phi, including in future designs.
+- Center prompt features before scaling. Withhold changes when shared work
+  cannot separate the between-prompt and within-prompt slopes.
+- Reject nonfinite numeric IDs before constructing rating links or
+  exporting event and TAM inputs. Text labels keep their original meaning.
+- Remove free endpoint-only JMLE persons from both mean-square numerators
+  and denominators. Report the affected row counts. Fixed benchmarks stay.
+- Keep the original data and project. Reproduce previous estimates and
+  displays with 0.5.0.dev4 and the original settings. The current reader
+  checks retained results without optimizing and can require a new fit.
+  Save new results under a different filename.
+
 ### 0.5.0.dev4
 
 - Check JMLE positions against the fitted constraints and informative

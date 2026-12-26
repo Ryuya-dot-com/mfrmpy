@@ -7,7 +7,7 @@ Both examples use the core library.
 
 ## Development preview on GitHub
 
-This development candidate identifies itself as `0.5.0.dev4`. From a checkout
+This development candidate identifies itself as `0.5.0.dev5`. From a checkout
 of this version in a fresh environment, use `python -m pip install .`. The next
 planned PyPI release is 1.0.0. The installation instructions below are for
 the stable GitHub release.

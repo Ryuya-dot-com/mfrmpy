@@ -230,6 +230,10 @@ class Analysis(dict):
         rows = [("Workflow", "mfrm"),
                 ("FitStatus", "Fit completed" if state["converged"] else "Convergence unverified"),
                 ("Use", "Exploratory only. Formal tests are unsupported.")]
+        if "jmle_point_check" in cfg:
+            rows.append(("JMLEPointCheck", cfg["jmle_point_check"]))
+            if "jmle_refined_after_iterations" in cfg:
+                rows.append(("JMLERefinedAfterIterations", str(cfg["jmle_refined_after_iterations"])))
         if state["screening_block_reason"]:
             rows.append(("UncertaintyWithheld", state["screening_block_message"]))
         if (state["formal_hold_reason"] == output_qualification.MML_DISCONNECTED_HOLD_REASON

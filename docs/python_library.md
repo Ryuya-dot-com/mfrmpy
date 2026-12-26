@@ -1447,6 +1447,19 @@ the estimated steps, and is for screening only. Check `Reason` on held rows.
 When you request a JMLE interval in `fit()`, the default `reltol` is
 `1e-11`. Fitting without that request retains `1e-6`. Adding a request in
 `diagnose()` uses the existing fit without changing its precision.
+For an identified, unpenalized RSM or PCM with a finite JMLE calibration,
+`JMLEPointCheck` in `summary()` records a separate check on the point fit.
+After a successful optimizer stop the score and joint information must imply
+a squared Newton decrement at most 0.0001 and a maximum absolute correction
+at most 0.001 on the expanded location and cumulative-step scales.
+These numerical safeguards are implementation choices. They do not establish
+coverage or remove incidental-parameter bias. If needed, the fit retries
+within `maxit` using a tolerance at most 1e-13. The summary records the
+initial iteration count as `JMLERefinedAfterIterations`. An unresolved
+check prevents reporting. Older successful fits are checked on their retained
+parameters without refitting. The separate interval check still uses a
+squared decrement limit of 0.000001.
+
 For `stationarity_unverified`, check `RelativeTolerance` in `summary()`.
 If it exceeds `1e-11`, try a separate fit on the original data with
 `reltol=1e-11`. If the check still fails, withhold the comparison.
@@ -1698,7 +1711,11 @@ whether A becomes stricter relative to B as the **prompt mean** increases
 or as a **work departs from its prompt mean**. Each question may depend
 on different shared ratings. A shared prompt means that the raters covered
 the same prompt, potentially on different works. A direct link requires
-the same work.
+the same work. A common offset in the feature must leave the two slope
+questions unchanged. The check subtracts the origin before scaling and
+uses that same scale to convert the fitted slopes back to feature units.
+If the two columns are proportional on the shared works, both separate
+changes are withheld. Choose units that retain differences at input precision.
 
 ```python
 import pandas as pd
@@ -2164,6 +2181,9 @@ information about rating levels and specifying the scale and population.
 ## Specify Q and A before fitting
 
 `RatingDesign` accepts a named compensatory Q matrix and a category design A.
+Use finite numeric IDs or explicit text labels for retained ratings. A numeric
+infinity or a NaN with a valid nullable mask cannot establish a link between
+raters. The checks run before label conversion, TAM export and event indexing.
 The [Japanese essay tutorial with editable CSVs](../examples/qa_essay/README.md)
 compares two rating assignments and fits the crossed ratings with TAM.
 
@@ -4002,6 +4022,15 @@ CSV, HTML, plots and `.mfrm` retain the targets, weights and component diagnosti
 An updated reader is required for these new multivariate records; earlier
 univariate archives remain readable without recomputation.
 
+The balanced and MINQUE(0) calculations decompose the centered weighted
+score directly and compare it with the covariance projection on the same
+cells. An exactly constant composite returns undefined G and Phi
+(`undefined_zero_denominator`) while the individual score results remain
+available. A signal below numerical resolution or incompatible component
+calculations can invalidate the study. Review the original units and weights.
+The reader may require refitting an older study when the saved composite
+variance is indistinguishable from projection roundoff.
+
 The weight convention follows the distinction between score units and nominal
 weights in [Brennan's CASMA report on composite weights](https://education.uiowa.edu/sites/education.uiowa.edu/files/2026-04/casma-research-report-50-archived.pdf).
 
@@ -4552,7 +4581,12 @@ fields:
 - **Fit and boundary safeguards (`FitStatus` / `FitReason` / `ObservedCategories`):**
   Following `mfrmr` 0.3.0, ZSTD is withheld (`""`) when degrees of freedom are
   below 1 (where the Wilson–Hilferty approximation is unstable) or when a scope includes
-  JMLE extreme-score boundary proxies; single-observation free JMLE levels
+  JMLE extreme-score boundary proxies. Infit and Outfit exclude these free
+  endpoint-only responses from the sums and the denominators. Fixed benchmarks
+  remain eligible. In affected detailed tables compare `FitResponseRows`,
+  `FitBoundaryRows` and `FitAvailableRows`. Missing residuals among the remaining
+  rows still prevent reporting. Saved observations allow the reader to
+  recalculate mean squares without changing the fit. Single-observation free JMLE levels
   withhold zero-d.f. mean squares (`unavailable_zero_df`); unbounded endpoint
   facet levels and zero-count internal/boundary score categories (`stat.category.*`)
   can restrict estimates, SEs, specified intervals, joint interactions and bias.

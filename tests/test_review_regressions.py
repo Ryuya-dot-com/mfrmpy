@@ -195,6 +195,21 @@ def test_vectorized_diagnostics_preserve_saved_reference(number):
                     agreement=engine.calc_interrater_agreement(data,['Person','Rater'],'Rater')['pairs'])
     for name, result in computed.items():
         expected = pd.DataFrame(**fixture['expected'][name])
+        if name == "fit" and expected.FitBoundaryRows.gt(0).any():
+            # The original fixture included free endpoints as zero residuals.
+            # Check just those scopes against the actual finite observations.
+            affected = expected.FitBoundaryRows.gt(0)
+            for row in result[affected].itertuples():
+                group = data.loc[data[row.Facet].eq(row.Level) & ~data.FitBoundaryProxy]
+                reference = engine.calc_overall_fit(group).iloc[0]
+                assert row.FitAvailableRows == len(group) == row.FitResponseRows - row.FitBoundaryRows
+                assert row.FitBoundaryRows == 1 and row.FitUnavailableRows == 0
+                assert row.N == len(group)
+                assert row.FitStatus == "zstd_unavailable_boundary_proxy"
+                assert np.isnan(row.InfitZSTD) and np.isnan(row.OutfitZSTD)
+                for col in ("Infit", "Outfit", "DF_Infit", "DF_Outfit", "DF_Infit_ENGINE", "DF_Outfit_ENGINE"):
+                    assert getattr(row, col) == pytest.approx(reference[col])
+            result, expected = result[~affected], expected[~affected]
         for column in result.select_dtypes(include='number'):
             expected[column] = pd.to_numeric(expected[column], errors='coerce')
         pd.testing.assert_frame_equal(result, expected, check_dtype=False, check_categorical=False, rtol=1e-11, atol=1e-11)

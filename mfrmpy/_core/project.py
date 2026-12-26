@@ -514,7 +514,10 @@ def _validate_gd_entry(data, entry):
         raise ProjectError(str(exc)) from exc
     minque = settings.get("method") == "minque0"
     if minque:
-        if (result.get("calculation_version") != unbalanced_gd.VERSION or design.get("method") != "minque0"
+        versions = {unbalanced_gd.VERSION}
+        if multivariate:
+            versions.add(unbalanced_gd.COMPOSITE_VERSION)
+        if (result.get("calculation_version") not in versions or design.get("method") != "minque0"
                 or design.get("nesting") != (settings.get("nesting") or {})
                 or design.get("missing") != settings.get("missing", "error")
                 or not isinstance(result.get("excluded_rows"), pd.DataFrame)):
@@ -1129,7 +1132,16 @@ def _unpack_project_bytes(data):
 
 def input_refit_reason(analysis):
     """Detect legacy preparation errors from retained rows without refitting."""
-    prep = analysis.get("result", {}).get("prep", {})
+    from . import jmle_boundary, multivariate_gd
+    gd = analysis.get("gd_analysis", {}).get("result", {})
+    if multivariate_gd.unresolved_projection(gd):
+        return "Saved composite variance is within rounding error. Refit the G/D study from the original scores."
+    result = analysis.get("result", {})
+    status = jmle_boundary.retained_point_check(result)
+    if status in {"stationarity_unverified", "covariance_unavailable", "audit_size_limit"}:
+        return (f"JMLE point estimates failed the score and information check ({status}). "
+                "Review the design and refit with sufficient iterations and reltol=1e-11.")
+    prep = result.get("prep", {})
     settings = analysis.get("fit_settings", {})
     raw, fitted = analysis.get("input_data"), prep.get("data")
     bounds = (prep.get("rating_min"), prep.get("rating_max"))

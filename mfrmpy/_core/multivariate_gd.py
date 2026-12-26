@@ -10,12 +10,12 @@ from mfrmpy._core import generalizability as gd
 from mfrmpy._core._selection import fingerprint_dataframe
 
 
-VERSION = "balanced_multivariate_anova_v1"
+VERSION = "balanced_multivariate_anova_v2"
 CI_REASON = "Multivariate G/Phi intervals are not implemented or qualified."
 CAUTION = (
     "Complete balanced crossed observed scores on the same cells. Raw covariance components "
     "are retained, including negative entries and non-PSD matrices; inspect component diagnostics. "
-    "For each score/composite, project each component as w' Sigma w, then clip negative scalar "
+    "Check the weighted total against w' Sigma w before clipping negative scalar "
     "variances at zero for G/Phi. This is not an entrywise or PSD matrix correction. "
     "Highest-order interaction is confounded with residual error. "
     "Weights are used as supplied, without normalization or score standardization. "
@@ -138,8 +138,46 @@ def covariance_components(work, design):
     return matrices, pd.DataFrame(diagnostics), dfs
 
 
-def scalar_components(matrices, dfs, weights):
+def unresolved_projection(result):
+    """Detect old coefficients whose entire signal is at projection roundoff."""
+    multi = result.get("multivariate")
+    if not multi or multi.get("composite_checked") or not result.get("available"):
+        return False
+    weights = np.array([multi["weights"][s] for s in multi["score_columns"]])
+    with np.errstate(over="ignore", invalid="ignore"):
+        magnitude = sum(weights @ np.abs(m.to_numpy()) @ weights
+                        for m in multi["covariance_components"].values())
+    raw = result["variance_components"]["RawVariance"].abs().max()
+    return raw <= 64 * np.finfo(float).eps * magnitude and (
+        raw > 0 or any(np.isfinite(result["observed_coefficients"].get(k, np.nan)) for k in ("G", "Phi")))
+
+
+def composite_input(work, design):
+    """Center before summing. Offsets carry no information about covariance."""
+    scores = design["score_columns"]
+    values = work[scores].to_numpy(dtype=float)
+    weights = np.array([design["composite_weights"][s] for s in scores])
+    with np.errstate(over="ignore", invalid="ignore"):
+        scale = weights.max()
+        terms = (values - values[0]) * (weights / scale)
+    if not np.isfinite(terms).all():
+        raise ValueError("Nonfinite composite. Rescale the scores or weights.")
+    try:
+        total = np.array([math.fsum(row) for row in terms])
+    except OverflowError as exc:
+        raise ValueError("Composite exceeds numeric range. Rescale the scores or weights.") from exc
+    # Exact cancellation has zero variance. A signal smaller than the
+    # rounding uncertainty of the products cannot establish a positive one.
+    uncertainty = 8 * np.finfo(float).eps * np.abs(terms).sum(axis=1).max()
+    if 0 < np.ptp(total) <= uncertainty:
+        raise ValueError("Composite variation is below numerical resolution. Check the original score units.")
+    return work.assign(**{scores[0]: total * scale}), dict(design, score_columns=scores[:1])
+
+
+def scalar_components(matrices, dfs, weights, direct=None):
     rows = []
+    if direct is not None:
+        total_scale = max(abs(float(m.iat[0, 0])) for m in direct.values())
     for (source, matrix), df in zip(matrices.items(), dfs):
         with np.errstate(over="ignore", invalid="ignore"):
             raw = float(weights @ matrix.to_numpy() @ weights)
@@ -153,6 +191,14 @@ def scalar_components(matrices, dfs, weights):
             if (np.isfinite(unit_raw) and unit_raw != 0 and math.log(abs(unit_raw)) + 2*math.log(weight_scale)
                     < math.log(np.nextafter(0., 1.))):
                 raise ValueError("Composite variance underflows numeric range; rescale weights or scores")
+        if direct is not None:
+            # w' Sigma w and decomposition of the weighted total are the
+            # same estimand. The latter avoids cancellation in the projection.
+            exact = float(direct[source].iat[0, 0])
+            magnitude = float(weights @ np.abs(matrix.to_numpy()) @ weights)
+            if abs(raw - exact) > np.sqrt(np.finfo(float).eps) * max(magnitude, abs(exact), total_scale):
+                raise ValueError("Composite covariance and score decompositions disagree. Check score precision.")
+            raw = exact
         rows.append(dict(Source=source, Term="residual" if source == "Residual" else
                          ("two-way" if ":" in source else "main"), df=int(df) if np.isfinite(df) else np.nan,
                          RawVariance=raw, Variance=max(0., raw)))
@@ -179,13 +225,14 @@ def study(data, settings):
     with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
         try:
             matrices, diagnostics, dfs = covariance_components(work, design)
+            direct, _, _ = covariance_components(*composite_input(work, design))
         except (ValueError, np.linalg.LinAlgError) as exc:
             result.update(reason_code="invalid_components", reason=str(exc))
             return result
-    return project_components(result, settings, matrices, diagnostics, dfs)
+    return project_components(result, settings, matrices, diagnostics, dfs, direct=direct)
 
 
-def project_components(result, settings, matrices, diagnostics, dfs, coefficient_fn=None):
+def project_components(result, settings, matrices, diagnostics, dfs, *, direct, coefficient_fn=None):
     """Retain score/composite projections with explicit observed and future counts."""
     design = result["design"]
     scores = design["score_columns"]
@@ -209,7 +256,7 @@ def project_components(result, settings, matrices, diagnostics, dfs, coefficient
     coefficient_rows, component_rows, observed_rows = [], [], []
     for kind, target, weights in vectors:
         try:
-            components = scalar_components(matrices, dfs, weights)
+            components = scalar_components(matrices, dfs, weights, direct if kind == "composite" else None)
         except ValueError as exc:
             result.update(reason_code="invalid_components", reason=str(exc))
             return result
@@ -243,6 +290,8 @@ def project_components(result, settings, matrices, diagnostics, dfs, coefficient
     all_plans = pd.DataFrame(coefficient_rows) if coefficient_rows else pd.DataFrame(columns=columns)
     primary = all_plans.loc[all_plans.TargetType.eq("composite" if multivariate else "score")].reset_index(drop=True)
     chosen = primary.loc[primary.IsSelectedPlan.eq(True)]
+    if multivariate:
+        result["multivariate"]["composite_checked"] = True
     result.update(available=True, reason="", reason_code="", d_study=primary,
                   selected_plan=chosen.iloc[0].to_dict() if not chosen.empty else {})
     result[record_key].update(covariance_components=matrices, component_diagnostics=diagnostics,

@@ -105,7 +105,7 @@ def entries(analysis):
     return items
 
 
-def _information(cfg, params, data, loss, expansion, rank):
+def _information(cfg, params, data, loss, expansion, rank, *, point=False):
     """Return an inverse square root restricted to the identified directions."""
     theta = cfg["theta_spec"]
     n = theta["n_params"] if not theta["centered"] and not any(theta["groups"]) else 0
@@ -114,7 +114,8 @@ def _information(cfg, params, data, loss, expansion, rank):
     k = cfg["n_cat"] - 1
     steps = params["steps_mat"] if cfg["model"] == "PCM" else params["steps"]
     cumulative = np.cumsum(np.atleast_2d(steps), axis=1)[:, :-1].ravel()
-    beta = np.concatenate([params["theta"], *(params["facets"][f] for f in cfg["facet_names"]), cumulative])
+    cells = [np.ravel(params["interactions"][key]) for key in cfg.get("interaction_specs") or {}]
+    beta = np.concatenate([params["theta"], *(params["facets"][f] for f in cfg["facet_names"]), *cells, cumulative])
     # The observed logit is the reference zero. Retain each alternative's
     # probability, including dependence between all steps and locations.
     logits = (loss @ beta).reshape(len(data), k)
@@ -154,23 +155,54 @@ def _information(cfg, params, data, loss, expansion, rank):
         return None, "covariance_unavailable"
     root = vectors[:, keep] / np.sqrt(eigen[keep])
     decrement += np.sum((g @ root)**2)
-    if not np.isfinite(decrement) or decrement > 1e-6:
+    if point:
+        # A small total likelihood change can hide a large correction along
+        # a weak link. Check both joint information units and expanded logits.
+        step = root @ (g @ root)
+        movement = np.max(np.abs(expansion[:, n:] @ step), initial=0.)
+        if n:
+            person = (score[active] - cross @ step) / variance
+            movement = np.maximum(movement, np.max(np.abs(person), initial=0.))
+        if not (np.isfinite(decrement) and decrement <= 1e-4 and movement <= .001):
+            return None, "stationarity_unverified"
+    elif not np.isfinite(decrement) or decrement > 1e-6:
         return None, "stationarity_unverified"
     return (n, root), "provided"
 
 
-def _jmle_rows(result, request):
-    prep = result["prep"]
-    cfg_fitted = result["config"]
+def _jmle_design(prep, cfg_fitted):
     data, cfg = boundary.relative_calibration(prep, cfg_fitted)
-    facet, level = request["facet"], request["level"]
     loss, equal = boundary.category_directions(data, prep, cfg)
     specs = [cfg["theta_spec"], *(cfg["facet_specs"][f] for f in cfg["facet_names"])]
     blocks = [design_rank.constraint_expansion(s, engine._constraint_free_labels_for_identifiability(s))
               for s in specs]
+    for spec in (cfg.get("interaction_specs") or {}).values():
+        def margin(k):
+            return sparse.vstack([sparse.eye(k-1), -np.ones((1, k-1))])
+        blocks.append(sparse.kron(margin(spec["n_levels_a"]), margin(spec["n_levels_b"]), format="csr"))
     step_count = loss.shape[1] - sum(b.shape[0] for b in blocks)
     expansion = sparse.block_diag([*blocks, sparse.eye(step_count)], format="csr")
     space = design_rank.RowSpace(sparse.vstack([loss, equal]), len(specs[0]["levels"]))
+    return data, cfg, loss, equal, blocks, expansion, space
+
+
+def point_check(prep, config, params):
+    """Audit a finite, identified JMLE before any point output is released."""
+    if (config.get("method") != "JMLE" or config.get("model") not in {"RSM", "PCM"}
+            or config.get("facet_regularization_enabled") or config.get("jmle_separation_reason")
+            or config.get("jmle_facet_boundary_review") or not config.get("theta_spec")
+            or config.get("identifiability_status") != "eta_identified"):
+        return "not_applicable"
+    data, cfg, loss, equal, _, expansion, space = _jmle_design(prep, config)
+    if data.empty or not space.available:
+        return "audit_size_limit" if not space.available else "not_applicable"
+    return _information(cfg, params, data, loss, expansion, space.rank - equal.shape[0], point=True)[1]
+
+
+def _jmle_rows(result, request):
+    cfg_fitted = result["config"]
+    data, cfg, loss, equal, blocks, expansion, space = _jmle_design(result["prep"], cfg_fitted)
+    facet, level = request["facet"], request["level"]
     start = sum(b.shape[0] for b in blocks[:1 + cfg["facet_names"].index(facet)])
     labels = cfg["facet_levels"][facet]
     locations = result["params"]["facets"][facet]

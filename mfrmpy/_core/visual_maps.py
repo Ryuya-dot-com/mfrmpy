@@ -453,7 +453,7 @@ def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_r
             q_fit = q_fit.loc[q_fit["Facet"].eq(facet)]
         f_statuses = set(q_fit.get("FitStatus", pd.Series(dtype=str)).astype(str))
         if is_zstd and "zstd_unavailable_boundary_proxy" in f_statuses:
-            guard_detail += " ZSTD omitted where JMLE extreme-score boundary proxies are included."
+            guard_detail += " JMLE extreme-score boundary proxies excluded from mean squares. ZSTD omitted in affected scopes."
         if is_zstd and "zstd_unavailable_low_df" in f_statuses:
             guard_detail += " ZSTD omitted where degrees of freedom < 1."
         if "unavailable" in f_statuses:

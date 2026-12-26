@@ -8,6 +8,7 @@ from scipy import sparse
 from scipy.special import softmax
 
 from ._core.design_rank import RowSpace
+from ._core._selection import validate_rating_values
 from ._core.engine import normalized_rating_ids
 from ._assignment_plans import PlannedAllocation, audit_plans
 from ._rater_model import RaterModel, _observed_score_codes, _pair
@@ -136,6 +137,7 @@ class RatingDesign:
         if (not isinstance(data, pd.DataFrame) or not data.columns.is_unique
                 or len(set(required)) != len(required) or not set(required) <= set(data.columns)):
             raise ValueError(f"Supply distinct rating columns {required}")
+        validate_rating_values(data, [person, *facets], included=None if score is None else data[score].notna().to_numpy())
         rows = data if score is None else data.loc[data[score].notna()]
         if rows.empty or rows[required].isna().any().any():
             raise ValueError("Supply at least one retained row and complete person and profile IDs")
@@ -207,6 +209,8 @@ class RatingDesign:
         for group in groups:
             if score in group or not set(group) <= set(data.columns):
                 raise ValueError(f"Invalid event ID columns: {group}")
+            # Keep source column names, row positions and nullable validity bits.
+            validate_rating_values(data, group, included=None if score is None else data[score].notna().to_numpy())
             raw = pd.concat([events[col].astype(object) for col in group], ignore_index=True)
             if raw.isna().any():
                 raise ValueError(f"Missing event IDs in {group}")

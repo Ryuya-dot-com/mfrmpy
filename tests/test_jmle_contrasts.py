@@ -182,10 +182,14 @@ def test_bad_requests_and_unverified_results_are_not_released(monkeypatch):
         request(a, level=1.)
     with pytest.raises(ValueError, match="difference"):
         a.diagnose(outputs=[], interval_requests=[dict(facet="Rater", difference=["A", "B"], contrasts=PAIRS)])
-    for options, expected in [({"maxit": 1}, "optimizer_unverified"), ({"reltol": .3}, "stationarity_unverified")]:
-        unfinished = fit("aabbcc", "AB"*3, [1,0,1,0,0,1], **options)
-        held = table(request(unfinished, {"B-A": {"B":1, "A":-1}}))
-        assert held.Status.item() == expected and held[NUMERIC].isna().all().all()
+    pair = {"B-A": {"B":1, "A":-1}}
+    unfinished = fit("aabbcc", "AB"*3, [1,0,1,0,0,1], maxit=1)
+    held = table(request(unfinished, pair))
+    assert held.Status.item() == "optimizer_unverified" and held[NUMERIC].isna().all().all()
+    # A loose optimizer stop must now be refined before reporting the fit.
+    refined = fit("aabbcc", "AB"*3, [1,0,1,0,0,1], reltol=.3)
+    assert refined["result"]["config"]["jmle_point_check"] == "provided"
+    assert abs(table(request(refined, pair)).Estimate.item()) == pytest.approx(2*np.log(2), abs=1e-5)
     monkeypatch.setattr(jmle_boundary, "maximum_gain", lambda *args: None)
     held = table(request(a))
     assert held.Status.eq("boundary_check_unavailable").all() and held[NUMERIC].isna().all().all()

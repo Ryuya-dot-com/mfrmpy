@@ -2562,6 +2562,10 @@ def validate_rating_id_mapping(series, normalized):
 
 
 def normalized_rating_ids(series):
+    # Validate before conversion: valid IEEE NaNs in nullable columns are not nulls.
+    from ._selection import validate_rating_values
+    frame = series.to_frame()
+    validate_rating_values(frame, frame.columns)
     normalized = series.astype(str).str.strip()
     validate_rating_id_mapping(series, normalized)
     return normalized
@@ -4053,18 +4057,13 @@ def qualify_fit_table(frame: pd.DataFrame | None, result: dict | None = None, ob
         w_ok = np.isfinite(raw_w) & (raw_w > 0)
         std_sq = pd.to_numeric(obs_df.get("StdSq", pd.Series(np.nan, index=obs_df.index)), errors="coerce").to_numpy(dtype=float)
         var_arr = pd.to_numeric(obs_df.get("Var", pd.Series(np.nan, index=obs_df.index)), errors="coerce").to_numpy(dtype=float)
-        obs_vals = pd.to_numeric(obs_df.get("Observed", pd.Series(np.nan, index=obs_df.index)), errors="coerce").to_numpy(dtype=float)
-        exp_vals = pd.to_numeric(obs_df.get("Expected", pd.Series(np.nan, index=obs_df.index)), errors="coerce").to_numpy(dtype=float)
-        if "FitBoundaryProxy" in obs_df.columns:
-            b_proxy = obs_df["FitBoundaryProxy"].fillna(False).to_numpy(dtype=bool)
-        elif "Person" in obs_df.columns and boundary_persons:
+        if "Person" in obs_df.columns and boundary_persons:
             b_proxy = obs_df["Person"].astype(str).isin(boundary_persons).to_numpy(dtype=bool)
+        elif "FitBoundaryProxy" in obs_df.columns:
+            b_proxy = obs_df["FitBoundaryProxy"].fillna(False).to_numpy(dtype=bool)
         else:
             b_proxy = np.zeros(n_obs, dtype=bool)
-        # Extreme JMLE boundary persons can reach |eta| > 23 where Var <= 1e-10 becomes NaN
-        # even though (Observed - Expected)^2 / Var -> 0 analytically at the endpoint.
-        b_limit_zero = b_proxy & ~np.isfinite(var_arr) & np.isfinite(obs_vals) & np.isfinite(exp_vals) & (np.abs(obs_vals - exp_vals) < 1e-4) & w_ok
-        avail = ((np.isfinite(std_sq) & (std_sq >= 0) & np.isfinite(var_arr) & (var_arr > 0) & w_ok) | b_limit_zero)
+        avail = np.isfinite(std_sq) & (std_sq >= 0) & np.isfinite(var_arr) & (var_arr > 0) & w_ok & ~b_proxy
         if unbounded_levels:
             unbounded_obs = np.zeros(n_obs, dtype=bool)
             for f_col, lv_val in unbounded_levels:
@@ -4072,7 +4071,7 @@ def qualify_fit_table(frame: pd.DataFrame | None, result: dict | None = None, ob
                     unbounded_obs |= obs_df[f_col].astype(str).eq(lv_val).to_numpy(dtype=bool)
             avail = avail & ~(unbounded_obs & (~np.isfinite(var_arr) | (var_arr <= 1e-6)))
         counts_rows: dict[tuple[str, str], tuple[int, int, int, int]] = {}
-        tmp_obs = pd.DataFrame({"_avail": avail, "_unavail": ~avail, "_bproxy": b_proxy}, index=obs_df.index)
+        tmp_obs = pd.DataFrame({"_avail": avail, "_unavail": ~avail & ~b_proxy, "_bproxy": b_proxy}, index=obs_df.index)
         for facet_col in sorted(set(out["Facet"].dropna().astype(str))):
             if facet_col in obs_df.columns:
                 grouped = tmp_obs.groupby(obs_df[facet_col].astype(str), observed=False).agg(
@@ -4085,6 +4084,20 @@ def qualify_fit_table(frame: pd.DataFrame | None, result: dict | None = None, ob
                     counts_rows[(facet_col, str(lv))] = (int(r["rows"]), int(r["avail"]), int(r["unavail"]), int(r["bproxy"]))
         if counts_rows:
             keys = list(zip(out["Facet"].astype(str), out["Level"].astype(str)))
+            # Older archives counted free endpoints as zero residuals. Derive
+            # replacement means and dfs from retained observations on a copy.
+            if b_proxy.any() and cfg_method == "JMLE" and "jmle_point_check" not in result["config"]:
+                facets = [f for f in out["Facet"].dropna().unique() if f in obs_df]
+                refreshed = calc_facet_fit(obs_df.assign(FitBoundaryProxy=b_proxy), facets,
+                    fit_df_method=result["config"].get("fit_df_method", DEFAULT_FIT_DF_METHOD))
+                refreshed["Level"] = refreshed.Level.astype(str)
+                refreshed = refreshed.set_index(["Facet", "Level"]).reindex(keys)
+                affected = refreshed.FitBoundaryRows.fillna(0).gt(0).to_numpy()
+                for field in refreshed:
+                    if field.startswith(("DF_", "Fit", "Infit", "Outfit")) and field in out:
+                        out.loc[affected, field] = refreshed[field].to_numpy()[affected]
+                if "N_Fit" in out:
+                    out.loc[affected, "N_Fit"] = refreshed.N.to_numpy()[affected]
             if "FitResponseRows" not in out.columns:
                 out["FitResponseRows"] = [counts_rows.get(k, (0, 0, 0, 0))[0] for k in keys]
             if "FitAvailableRows" not in out.columns:
@@ -4114,8 +4127,9 @@ def qualify_fit_table(frame: pd.DataFrame | None, result: dict | None = None, ob
     has_mnsq_cols = "Infit" in out.columns and "Outfit" in out.columns
     has_df_cols = "DF_Infit" in out.columns and "DF_Outfit" in out.columns
     complete = (
-        (resp_rows > 0)
+        (resp_rows > boundary_rows)
         & (unavail_rows == 0)
+        & (out.get("FitAvailableRows", resp_rows - boundary_rows) + boundary_rows == resp_rows)
         & ((np.isfinite(infit_num) & np.isfinite(outfit_num)) if has_mnsq_cols else True)
         & ((np.isfinite(df_infit) & (df_infit > 0) & np.isfinite(df_outfit) & (df_outfit > 0))
            if has_df_cols else True)
@@ -4174,7 +4188,7 @@ def qualify_fit_table(frame: pd.DataFrame | None, result: dict | None = None, ob
             and cfg_method == "JMLE"
             and key not in fixed_pairs
             and (
-                (has_resp_col and float(resp_rows.iloc[pos]) == 1.0)
+                (has_resp_col and float(resp_rows.iloc[pos] - boundary_rows.iloc[pos]) == 1.0)
                 or (pd.notna(n_col_vals.iloc[pos]) and float(n_col_vals.iloc[pos]) == 1.0)
             )
         )
@@ -4206,7 +4220,7 @@ def qualify_fit_table(frame: pd.DataFrame | None, result: dict | None = None, ob
             reasons.append(
                 base_reason
                 + " ZSTD is unavailable: this scope includes JMLE optimizer terminal proxies for extreme-score Person estimates; "
-                "no rows were excluded."
+                "these rows were excluded from both mean squares and their denominators."
             )
             continue
         low_notes: list[str] = []
@@ -6717,25 +6731,42 @@ def mfrm_estimate(
             "Check the fixed levels, population settings and score range."
         )
 
+    facet_boundary = _jmle_boundary.facet_score_boundary_audit(prep, config)
+    facet_boundary_hold = bool(facet_boundary["RequiresReview"].any())
+    config["jmle_facet_boundary_review"] = facet_boundary_hold
+    if method == "JMLE":
+        config["jmle_separation_reason"] = _jmle_boundary.separation_reason(prep, config)
+        facet_boundary_hold |= bool(config["jmle_separation_reason"])
+
     fit_start_time = time.perf_counter()
     if method == "JMLE":
-        optimizer_method, optimizer_options = optimizer_method_and_options(
-            sizes,
-            config,
-            maxiter=maxit,
-            gtol=reltol,
-            ftol=reltol,
-        )
-        opt = minimize(
-            mfrm_loglik_jmle_value_grad,
-            start,
-            args=(idx, config, sizes),
-            jac=True,
-            method=optimizer_method,
-            bounds=build_optimizer_bounds(sizes, config),
-            constraints=build_optimizer_constraints(sizes, config),
-            options=optimizer_options,
-        )
+        from .contrast_intervals import point_check
+
+        def optimize(initial, budget, tolerance):
+            method_name, options = optimizer_method_and_options(
+                sizes, config, maxiter=budget, gtol=tolerance, ftol=tolerance)
+            return minimize(
+                mfrm_loglik_jmle_value_grad, initial, args=(idx, config, sizes), jac=True,
+                method=method_name, bounds=build_optimizer_bounds(sizes, config),
+                constraints=build_optimizer_constraints(sizes, config), options=options)
+
+        opt = optimize(start, maxit, reltol)
+        check = "optimizer_unverified"
+        if opt.success:
+            check = point_check(prep, config, expand_params(opt.x, sizes, config))
+            remaining = maxit - opt.nit
+            if check == "stationarity_unverified" and remaining > 0:
+                first = opt
+                opt = optimize(first.x, remaining, min(reltol, 1e-13))
+                config["jmle_refined_after_iterations"] = int(first.nit)
+                for counter in ("nit", "nfev", "njev"):
+                    if counter in opt and counter in first:
+                        opt[counter] += first[counter]
+                check = point_check(prep, config, expand_params(opt.x, sizes, config))
+            if check not in ("provided", "not_applicable"):
+                opt.success = False
+                opt.message = f"JMLE point check: {check}. {opt.message}"
+        config["jmle_point_check"] = check
     else:
         quad = make_mml_quadrature(config, quad_points)
         if mml_engine_resolved == "joint":
@@ -6834,13 +6865,6 @@ def mfrm_estimate(
             "scores": pd.DataFrame(),
             "plausible_values": pd.DataFrame(),
         }
-
-    facet_boundary = _jmle_boundary.facet_score_boundary_audit(prep, config)
-    facet_boundary_hold = bool(facet_boundary["RequiresReview"].any())
-    config["jmle_facet_boundary_review"] = facet_boundary_hold
-    if method == "JMLE":
-        config["jmle_separation_reason"] = _jmle_boundary.separation_reason(prep, config)
-        facet_boundary_hold |= bool(config["jmle_separation_reason"])
 
     fit_inference_ready_for_person = bool(getattr(opt, "success", False)) and not facet_boundary_hold and (
         bool(identifiability_bundle.get("inference_ready", False))
@@ -7273,60 +7297,11 @@ def _summarize_fit_scope_row(
     whexact: bool = False,
     zstd_transform=None,
 ) -> dict[str, object]:
-    n_rows = int(len(df))
-    raw_w = (
-        pd.to_numeric(df["Weight"], errors="coerce").to_numpy(dtype=float)
-        if "Weight" in df.columns
-        else np.ones(n_rows, dtype=float)
-    )
-    w_ok = np.isfinite(raw_w) & (raw_w > 0)
-    w = np.where(w_ok, raw_w, 0.0)
-    std_sq = pd.to_numeric(df["StdSq"], errors="coerce").to_numpy(dtype=float) if "StdSq" in df.columns else np.full(n_rows, np.nan)
-    var = pd.to_numeric(df["Var"], errors="coerce").to_numpy(dtype=float) if "Var" in df.columns else np.full(n_rows, np.nan)
-    obs_vals = pd.to_numeric(df["Observed"], errors="coerce").to_numpy(dtype=float) if "Observed" in df.columns else np.full(n_rows, np.nan)
-    exp_vals = pd.to_numeric(df["Expected"], errors="coerce").to_numpy(dtype=float) if "Expected" in df.columns else np.full(n_rows, np.nan)
-    fourth = (
-        pd.to_numeric(df["FourthCentralMoment"], errors="coerce").to_numpy(dtype=float)
-        if "FourthCentralMoment" in df.columns
-        else np.full(n_rows, np.nan)
-    )
-    b_proxy = (
-        df["FitBoundaryProxy"].fillna(False).to_numpy(dtype=bool)
-        if "FitBoundaryProxy" in df.columns
-        else np.zeros(n_rows, dtype=bool)
-    )
-    b_limit_zero = b_proxy & ~np.isfinite(var) & np.isfinite(obs_vals) & np.isfinite(exp_vals) & (np.abs(obs_vals - exp_vals) < 1e-4) & w_ok
-    avail = (np.isfinite(std_sq) & (std_sq >= 0) & np.isfinite(var) & (var > 0) & w_ok) | b_limit_zero
-    n_avail = int(avail.sum())
-    n_unavail = int(n_rows - n_avail)
-    n_boundary = int(b_proxy.sum())
-    n_weighted = float(np.sum(w)) if w_ok.all() and n_rows > 0 else float(np.nansum(w))
-    if n_rows > 0 and n_unavail == 0:
-        var_eff = np.where(b_limit_zero, 0.0, var)
-        std_sq_eff = np.where(b_limit_zero, 0.0, std_sq)
-        df_infit = float(np.sum(var_eff * w))
-        df_outfit = float(np.sum(w))
-        infit = float(np.sum(std_sq_eff * var_eff * w) / df_infit) if df_infit > 1e-10 else np.nan
-        outfit = float(np.sum(std_sq_eff * w) / df_outfit) if df_outfit > 0 and df_infit > 1e-10 else np.nan
-        denom_infit, denom_outfit = _facets_fit_df_terms(var, fourth, w)
-        df_infit_facets, df_outfit_facets = _facets_fit_df(df_infit, df_outfit, denom_infit, denom_outfit)
-    else:
-        infit = outfit = df_infit = df_outfit = df_infit_facets = df_outfit_facets = np.nan
-    return {
-        "N": n_weighted,
-        "Infit": infit,
-        "Outfit": outfit,
-        "InfitZSTD": zstd_from_mnsq(infit, df_infit, whexact=whexact, zstd_transform=zstd_transform),
-        "OutfitZSTD": zstd_from_mnsq(outfit, df_outfit, whexact=whexact, zstd_transform=zstd_transform),
-        "DF_Infit": df_infit,
-        "DF_Outfit": df_outfit,
-        "DF_Infit_FACETS": df_infit_facets,
-        "DF_Outfit_FACETS": df_outfit_facets,
-        "FitResponseRows": n_rows,
-        "FitAvailableRows": n_avail,
-        "FitUnavailableRows": n_unavail,
-        "FitBoundaryRows": n_boundary,
-    }
+    from .diagnostic_sums import facet_fit_rows
+    row, = facet_fit_rows(df, [None], whexact=whexact, zstd_transform=zstd_transform)
+    row.pop("Facet")
+    row.pop("Level")
+    return row
 
 
 def _finalize_fit_safeguards(tbl: pd.DataFrame, fit_df_method: str) -> pd.DataFrame:

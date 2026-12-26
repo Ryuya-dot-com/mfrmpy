@@ -10,6 +10,7 @@ from mfrmpy._core import generalizability as gd, multivariate_gd as mv
 from mfrmpy._core._selection import fingerprint_dataframe
 
 VERSION = "minque0_gd_v1"
+COMPOSITE_VERSION = "minque0_gd_v2"
 CI_REASON = "MINQUE(0) G/Phi intervals are not implemented or qualified."
 PLAN_REASON = "The observed design is unbalanced; specify selected_plan for a future balanced mean. Pooled level counts are not replications."
 CAUTION = (
@@ -222,7 +223,8 @@ def coefficients(components, counts, design):
 def study(data, settings):
     work, design, excluded, reason = prepare(data, settings)
     key = "multivariate" if "score_cols" in settings else "design_study"
-    result = dict(available=False, reason=REASONS.get(reason, ""), reason_code=reason, calculation_version=VERSION,
+    result = dict(available=False, reason=REASONS.get(reason, ""), reason_code=reason,
+                  calculation_version=COMPOSITE_VERSION if "score_cols" in settings else VERSION,
                   design=design, caveat=CAUTION, reference="MINQUE(0); numerical reference: mfrmr 0.3.2",
                   variance_components=pd.DataFrame(), observed_coefficients=dict(G=np.nan, Phi=np.nan),
                   d_study=pd.DataFrame(), selected_plan={}, excluded_rows=excluded,
@@ -238,11 +240,14 @@ def study(data, settings):
     with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
         try:
             matrices, diagnostics = covariance_components(work, design, groups, normalized, scale)
+            direct = None
+            if "score_cols" in settings:
+                direct, _ = covariance_components(*mv.composite_input(work, design), groups, normalized, scale)
         except (ValueError, np.linalg.LinAlgError) as exc:
             result.update(reason_code="invalid_components", reason=str(exc))
             return result
     return mv.project_components(result, settings, matrices, diagnostics, np.full(len(matrices), np.nan),
-                                 coefficient_fn=lambda components, counts: coefficients(components, counts, design))
+                                 direct=direct, coefficient_fn=lambda components, counts: coefficients(components, counts, design))
 
 
 def export_frame(bundle):

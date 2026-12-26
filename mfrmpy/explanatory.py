@@ -91,9 +91,15 @@ def _prepare(data, work, prompt, rater, feature, prompt_mean, score, *,
             # Mean offsets keep a constant prompt exactly constant (even for 0.1).
             first = works.groupby("prompt")["x"].transform("first")
             offset = works.x - first
-            works["mean"] = first + offset.groupby(works.prompt).transform("mean")
-        works["within"] = works.x - works["mean"]
-    if not np.isfinite(works[["mean", "within"]].to_numpy()).all():
+            delta = offset.groupby(works.prompt).transform("mean")
+            works["mean"] = first + delta
+            works["within"] = offset - delta
+            # Preserve fractional means before adding a potentially large origin.
+            works["_between"] = (first - first.iloc[0]) + delta
+        else:
+            works["within"] = works.x - works["mean"]
+            works["_between"] = works["mean"]
+    if not np.isfinite(works[["mean", "within", "_between"]].to_numpy()).all():
         raise ValueError("Nonfinite feature components. Rescale the feature and prompt means.")
     return rows, works
 
@@ -129,17 +135,20 @@ def _panels(rows, observed):
         yield index, names[group], marks
 
 
-def _components(works, indices):
+def _components(works, indices, *, with_scale=False):
     # An affine change of either feature preserves the two slope questions.
-    x = works[["mean", "within"]].to_numpy(dtype=float)[indices]
+    x = works[["_between", "within"]].to_numpy(dtype=float)[indices]
+    span = np.zeros(2)
     if len(x):
-        scale = np.abs(x).max()
-        x /= scale if scale else 1.
-        x -= x[0]
+        # Subtract before dividing: rounding a large common offset can create
+        # an extra singular direction even for exactly proportional columns.
+        with np.errstate(over="ignore", invalid="ignore"):
+            x -= x[0]
+        if not np.isfinite(x).all():
+            raise ValueError("Nonfinite feature range. Rescale the feature and prompt means.")
         span = np.max(np.abs(x), axis=0)
-        # Do not magnify roundoff in an effectively constant column into a new direction.
-        x = np.divide(x, span, out=np.zeros_like(x), where=span > 8 * np.finfo(float).eps)
-    return x
+        x = np.divide(x, span, out=np.zeros_like(x), where=span > 8 * np.finfo(float).eps * span.max())
+    return (x, span) if with_scale else x
 
 
 def _pair_matrix(x, left, right, size):
@@ -432,7 +441,7 @@ def _paired_analysis(rows, works, pair, source, *, steps="common", rating_min=No
     raters = {name: i for i, name in enumerate(sorted(rows.rater.unique()))}
     left = linked.rater_1.map(raters).to_numpy(dtype=int)
     right = linked.rater_2.map(raters).to_numpy(dtype=int)
-    x = _components(works, np.flatnonzero(use))
+    x, scale = _components(works, np.flatnonzero(use), with_scale=True)
     design = _pair_matrix(x, left, right, len(raters))
     spans = np.ptp(x, axis=0) if len(x) else np.zeros(2)
     targets = _targets(pair, raters)
@@ -467,11 +476,11 @@ def _paired_analysis(rows, works, pair, source, *, steps="common", rating_min=No
         check["rating_min"], check["rating_max"] = bounds
     # Keep the normalization with the fit. Only an ordinary finite target
     # may be converted back to feature units by the public estimator.
-    full_changes = {}
-    for row, target, span in zip(result.targets, targets, spans):
+    scaled_slopes = {}
+    for row, target, unit in zip(result.targets, targets, scale):
         if row["status"] == "finite":
-            full_changes[row["target"]] = (target @ result.fit.beta) * span
-    return check, full_changes
+            scaled_slopes[row["target"]] = (target @ result.fit.beta, unit)
+    return check, scaled_slopes
 
 
 class PromptContrastEstimate(TypedDict):
@@ -566,9 +575,9 @@ def estimate_prompt_contrast(
         scope = "supplied_unverified"
 
     def estimate(rows, works, pair, source):
-        check, full_changes = _paired_analysis(rows, works, pair, source, steps=steps,
+        check, scaled_slopes = _paired_analysis(rows, works, pair, source, steps=steps,
                                                 rating_min=rating_min, rating_max=rating_max)
-        support, changes = _changes(check, full_changes, requests)
+        support, changes = _changes(check, scaled_slopes, requests)
         return PromptContrastEstimate(feature=feature, mean_scope=scope, held_out_works=held,
                                       diagnostic=check, support=support, changes=changes)
 
@@ -576,7 +585,7 @@ def estimate_prompt_contrast(
                 estimate, holdout=holdout, positions=positions)
 
 
-def _changes(check, full_changes, requests):
+def _changes(check, scaled_slopes, requests):
     works = check["works"]
     linked = works[works.gap.notna() & works.gap.ne(0)]
     support = _support(linked, check["difference"])
@@ -591,10 +600,10 @@ def _changes(check, full_changes, requests):
             if not inside:
                 status = "outside_range"
             else:
-                values = linked["mean" if key == "between" else "within"].to_numpy()
+                coefficient, unit = scaled_slopes[key]
                 try:
                     with np.errstate(over="raise", invalid="raise", divide="raise", under="raise"):
-                        slope = full_changes[key] / np.ptp(values)
+                        slope = coefficient / unit
                         change = slope * np.subtract(end, start)
                 except FloatingPointError:
                     status = "numerical_failure"

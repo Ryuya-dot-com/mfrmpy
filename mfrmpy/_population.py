@@ -69,11 +69,18 @@ def fit_groups(tables, level, common=None):
         extra["common"] = link
         if link["status"] != "supported":
             return dict(status=link["status"], **extra)
-    for y in tables:
-        if np.any(y.sum(0)+y.sum(1) == 0):
-            return dict(status="missing_category", **extra)
-        if y.trace() == y.sum():
-            return dict(status="no_disagreement", **extra)
+    missing = [np.flatnonzero(y.sum(0)+y.sum(1) == 0).tolist() for y in tables]
+    if any(missing):
+        if common is None:
+            return dict(status="missing_category")
+        extra["missing_categories"] = missing
+        # Before taking a finite optimum seriously, rule out a joint escape
+        # direction in the two locations, steps and calibration contrast.
+        status = _common.joint_support(missing, common)
+        if status != "supported":
+            return dict(status=status, **extra)
+    if any(y.trace() == y.sum() for y in tables):
+        return dict(status="no_disagreement", **extra)
     start = np.concatenate([_initial(y) for y in tables])
     counts = np.array(tables).reshape(2, 9)
     totals = counts.sum(1)
@@ -120,6 +127,23 @@ def fit_groups(tables, level, common=None):
                 se_floor=1/math.sqrt(info[6, 6]),
                 se_double_populations=forecast(2*info-shared),
                 se_double_common=forecast(info+shared))
+            if any(missing):
+                result["missing_categories"] = missing
+                # Expected information can remain positive when sample
+                # curvature is nearly zero. Check the fitted likelihood too.
+                h = np.cbrt(np.finfo(float).eps)*np.maximum(1., np.abs(center))
+                grad = likelihood(center)[1]
+                columns = []
+                for j, step in enumerate(np.diag(h)):
+                    right = likelihood(center+step)[1]
+                    if center[j]-h[j] < bounds[0][j]:
+                        columns.append((right-grad)/h[j])
+                    else:
+                        columns.append((right-likelihood(center-step)[1])/(2*h[j]))
+                observed = np.array(columns)
+                curvature = (observed+observed.T)/2
+                if np.linalg.eigvalsh(curvature)[0] <= 0 or np.linalg.cond(curvature) > 1e12:
+                    raise ArithmeticError("weak_information")
         details = []
         for i, n in enumerate(totals):
             fits = []
@@ -131,7 +155,7 @@ def fit_groups(tables, level, common=None):
                 fits.append(dict(location=float(theta[0]), sd=math.sqrt(theta[1]),
                                  step=float(theta[2])))
             y = tables[i]
-            details.append(dict(n=int(n), status="estimated", **fits[0],
+            details.append(dict(n=int(n), status="estimated", missing_categories=missing[i], **fits[0],
                                 middle_pairs=int(y[1, 1]), opposite_pairs=int(y[0, 2]+y[2, 0]),
                                 variance_boundary=any(f["sd"] < 1e-4 for f in fits),
                                 at_lower=fits[1], at_upper=fits[2]))

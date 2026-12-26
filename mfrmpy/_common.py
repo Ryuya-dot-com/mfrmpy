@@ -44,3 +44,34 @@ def conditional(theta, table):
     gradient[_INDEX] = (expected-counts) @ _DESIGN
     info[np.ix_(_INDEX, _INDEX)] = (centered.T*expected) @ centered
     return -counts @ np.log(probs), gradient, info
+
+
+def joint_support(missing, table):
+    """Detect rays that improve any observed logit without hurting another.
+
+    Coordinates are local location and step for each population, then
+    severity difference. At fixed variance a location shift changes every
+    latent node by the same amount. Ties between observed categories must
+    persist, in both the population and the conditional calibration rows.
+    """
+    from scipy.optimize import linprog
+
+    rows = []
+    for g, absent in enumerate(missing):
+        scores = np.zeros((3, 5))
+        scores[:, 2*g:2*g+2] = [[0, 0], [1, 1], [2, 0]]
+        for k in range(3):
+            if k not in absent:
+                rows.extend(scores-scores[k])
+    design = np.zeros((len(_I), 5))
+    design[:, [1, 3, 4]] = _DESIGN
+    for k in np.flatnonzero(table[_I, _J]):
+        rows.extend(design[_STRATUM == _STRATUM[k]]-design[k])
+    matrix = np.unique(rows, axis=0)
+    if np.linalg.matrix_rank(matrix) < 5:
+        return "joint_rank_deficient"
+    lp = linprog(matrix.sum(0), A_ub=matrix, b_ub=np.zeros(len(matrix)),
+                 bounds=(-1, 1), method="highs")
+    if not lp.success:
+        return "support_unresolved"
+    return "joint_separation" if lp.fun < -1e-7 else "supported"

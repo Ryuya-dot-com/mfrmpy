@@ -254,9 +254,15 @@ def test_conditional_rating_scale_and_bridges():
     direct = [[0, 1]]*9+[[1, 0]]*2
     assert fit(direct, 1, ())["estimate"] == pytest.approx(np.log(9/2), abs=1e-5)
     assert fit([[0, 1]]*5, 1, ())["status"] == "separation"
-    assert fit(direct, 2, ())["status"] == "rank_deficient"
+    partial = fit(direct, 2, ())
+    assert partial["category_offsets"] == [0., None, 0.]
+    assert partial["estimate"] == pytest.approx(np.log(9/2), abs=1e-5)
     bridge = [[0, None, 1]]*8+[[1, None, 0]]*4+[[None, 0, 1]]*3+[[None, 1, 0]]*9
-    assert fit(bridge, 1)["estimate"] == pytest.approx(np.log(6), abs=1e-5)
+    legacy = mf.conditional_rater_contrast(
+        pd.DataFrame(bridge, columns=list("ABC")).reset_index(), work="index",
+        difference=("A", "B"), rating_max=1, additional_raters=("C",), method="profile")
+    assert legacy["estimate"] == pytest.approx(np.log(6), abs=1e-5)
+    assert fit(bridge, 1)["method"] == "rater_totals"
     assert fit(bridge[:12], 1)["status"] == "disconnected"
     rows = list(product(range(3), repeat=3))*4
     q = fit(rows)
@@ -277,12 +283,14 @@ def test_plan_costs_power_and_equivalence():
     a, b = q["variance_per_person"]
     assert q["se"]**2 == pytest.approx(min(a/n+b/m for n in range(1, 60) for m in range(1, 26)
                                             if 3*n+7*m <= 177))
-    assert q["power"] == pytest.approx(norm.cdf(.3/q["se"]-norm.ppf(.975)))
+    assert q["normal_power"] == pytest.approx(norm.cdf(.3/q["se"]-norm.ppf(.975)))
+    assert q["power"] == pytest.approx(q["normal_power"]*q["eligibility"])
     for d in (.4, 0., -.3):
         req = plan(177, d)["required"]
         assert req["power"] >= .8 and plan(req["spent"]-1, d)["power"] < .8
     assert plan(177, .1)["required"] is None
-    assert plan(177, 0.)["reject_zero"] == pytest.approx(.05)
+    assert plan(177, 0.)["normal_reject_zero"] == pytest.approx(.05)
+    assert plan(177, 0.)["reject_zero"] <= .05+1e-12
     with pytest.raises(ValueError):
         plan(9)
 
@@ -411,3 +419,221 @@ def test_precision_forecast_distinguishes_two_sampling_budgets():
     # With both steps fixed the severity information in a symmetric
     # independent pair is E[(B-A)^2]/4.
     assert link["se_floor"] == pytest.approx(1/np.sqrt(200*p[0]), abs=1e-6)
+
+
+def panel_gap(rows, maximum=1, pair=("A", "B"), **kwargs):
+    labels = list("ABCD")[:len(rows[0])]
+    data = pd.DataFrame(rows, columns=labels).reset_index()
+    return mf.conditional_rater_contrast(data, work="index", difference=pair,
+                                         additional_raters=tuple(x for x in labels if x not in pair),
+                                         rating_max=maximum, **kwargs)
+
+
+def test_auxiliary_conditioning_matches_full_enumeration_and_direction():
+    from scipy.optimize import brentq
+    from scipy.stats import chi2
+    # C sees 4 A and 3 B, D sees 2 A and 3 B. Enumerate all assignments.
+    rows = ([[0,None,1,None]]*3 + [[1,None,0,None], [None,0,1,None]] +
+            [[None,1,0,None]]*2 + [[0,None,None,1], [1,None,None,0]] +
+            [[None,1,None,0]]*2 + [[None,0,None,1], [0,1,None,None], [1,0,None,None]])
+    totals = np.nansum(np.array(rows, float), axis=0)
+    indices = [np.flatnonzero(~np.isnan(row)) for row in np.array(rows, float)]
+    possible = []
+    for choices in product(*indices):
+        sums = np.bincount(choices, minlength=4)
+        if np.array_equal(totals[2:], sums[2:]):
+            possible.append(sums[1])
+    delta = np.array(possible)-totals[1]
+    point = brentq(lambda d: delta @ softmax(d*delta), -15, 15)
+    r = panel_gap(rows)
+    assert r["estimate"] == pytest.approx(point, abs=1e-9)
+    for z in (r["lower"], r["upper"]):
+        assert 2*np.log(np.exp(delta*z).sum()/np.exp(delta*point).sum()) == pytest.approx(chi2.ppf(.95,1))
+    reverse = panel_gap(rows, pair=("B","A"))
+    assert reverse["lower"] == pytest.approx(-r["upper"])
+    assert reverse["estimate"] == pytest.approx(-point)
+    assert r["informative_blocks"] == 2
+
+
+def test_binary_blocks_conditioning_with_many_sparse_raters():
+    # Independent two-edge bridges, one of them on its boundary.
+    rows = []
+    for i in range(100):
+        for side, successes in enumerate((4, 1) if i else (0, 0)):
+            for j in range(5):
+                row = np.full(102, np.nan)
+                row[[side, i+2]] = [int(j >= successes), int(j < successes)]
+                rows.append(row)
+    df = pd.DataFrame(rows, columns=["A","B",*[f"C{i}" for i in range(100)]]).reset_index()
+    fit = mf.conditional_rater_contrast(df, work="index", rating_max=1,
+        difference=("A","B"), additional_raters=tuple(df.columns[3:]))
+    assert fit["informative_blocks"] == 99 and fit["contributing_works"] == 990
+    mass = np.array([comb(5,k)**2 for k in range(6)])*np.exp(np.arange(6)*fit["estimate"])
+    assert np.arange(6) @ mass/mass.sum() == pytest.approx(4.)
+    raw = df.melt(id_vars="index", var_name="r", value_name="s").dropna()
+    screen = mf.check_design(raw, person="index", facets=["r"], score="s",
+                             rating_min=0, rating_max=1)["jmle_sparsity"]
+    assert screen["unequal_works_by_rater"]["C1"] == 10
+    assert screen["conditional_method"] == "rater_totals"
+    assert screen["recommendation"] == "review_rater_information"
+
+
+def test_irregular_paths_and_unordered_ordinal_sets():
+    rows = [[0,None,1,None],[None,None,0,1],[None,1,None,0]]*3 + [
+            [1,None,0,None],[None,None,1,0],[None,0,None,1]]
+    for maximum in (1,2):
+        pairs = [[maximum*v if v is not None else None for v in row] for row in rows]
+        d = pd.DataFrame(pairs, columns=list("ABCD")).reset_index()
+        exact = mf.paired_rater_interval(d, work="index", difference=("A","B"),
+                                          additional_raters=("C","D"))
+        fit = panel_gap(pairs, maximum, method="rater_totals")
+        assert fit["estimate"] == pytest.approx(exact.estimate)
+    mixed = [[0,2],[1,0],[0,1],[2,0],[0,2],[1,1]]
+    x = panel_gap(mixed, 2, method="rater_totals")
+    assert x["direct_pairs"] == 5
+    assert x["estimate"] == pytest.approx(mf.paired_rater_interval(
+        pd.DataFrame(mixed, columns=["A","B"]).reset_index(), work="index",
+        difference=("A","B")).estimate)
+    with pytest.raises(ValueError):
+        panel_gap(mixed, 2, method="rater_totals", step_groups=dict(A="X", B="Y"))
+
+
+def test_target_survives_nuisance_separation_but_true_separation_holds():
+    ab = [[0,1,None]]*120+[[1,0,None]]*40
+    before = panel_gap(ab)
+    for method in ("auto", "profile"):
+        fit = panel_gap(ab+[[0,None,1]], method=method)
+        for key in ("estimate","lower","upper"):
+            assert fit[key] == pytest.approx(before[key], abs=1e-5)
+        if method == "profile":
+            assert fit["removed_patterns"] == 1 and fit["severities"]["C"] is None
+        assert panel_gap(ab[:10]+[[0,None,1]], method=method)["status"] == "separation"
+        assert panel_gap([[0,None,1],[None,1,None]], method=method)["status"] == "disconnected"
+    q = panel_gap([[0,1],[1,2]]*60 + [[1,0],[2,1]]*20, 2)
+    assert q["rank"] == 1 and q["parameters"] == 2
+    assert q["estimate"] == pytest.approx(np.log(3), abs=1e-5)
+    assert q["category_offsets"] == [0.,None,0.]
+
+
+def test_shared_thresholds_separate_origins_and_neutral_bridge():
+    ab = [[0,2,None,None]]*20+[[1,1,None,None]]*70+[[2,0,None,None]]*10
+    cd = [[None,None,0,2],[None,None,2,0]]*120+[[None,None,1,1]]*760
+    edges = [[0,None,1,None],[1,None,0,None]]
+    both = panel_gap(ab+cd, 2)
+    assert both["linked_works"] == 100 and both["used_works"] == 1100
+    assert set(both["reference_raters"]) == {"B","C"}
+    assert both["origin_by_rater"] == dict(A="B", B="B", C="C", D="C")
+    assert both["lower"] == pytest.approx(.011639026, abs=1e-6)
+    for m in (1, 50):
+        linked = panel_gap(ab+cd+edges*m, 2)
+        for k in ("estimate","lower","upper"):
+            assert linked[k] == pytest.approx(both[k], abs=1e-5)
+    groups = dict(A="X",B="X",C="Y",D="Y")
+    separate = panel_gap(ab+cd, 2, step_groups=groups)
+    assert separate["excluded_works"] == 1000
+    assert separate["lower"] < 0 and separate["estimate"] == pytest.approx(np.log(2)/2, abs=1e-5)
+    linked = panel_gap(ab+cd+edges, 2, step_groups=groups)
+    assert set(linked["offsets_by_group"]) == {"X","Y"}
+    assert linked["category_offsets"] is None
+    assert linked["estimate"] == pytest.approx(separate["estimate"], abs=1e-5)
+    assert panel_gap(ab+cd,2,pair=("A","D"))["status"] == "disconnected"
+    for bad in ({"A":"X"}, {**groups,"D":""}):
+        with pytest.raises(ValueError):
+            panel_gap(ab+cd, 2, step_groups=bad)
+
+
+def test_joint_support_when_population_misses_middle():
+    def frame(y):
+        return pd.DataFrame(np.repeat(list(product(range(3), repeat=2)), y, axis=0),
+                            columns=["u","v"])
+    a = frame([43,47,57,60,124,136,35,158,340])
+    b = frame([20,0,8,0,0,0,6,0,16])
+    data = pd.concat([a.assign(g="A"), b.assign(g="B")], ignore_index=True).reset_index(names="id")
+    common = frame([2242,110,1130,1542,117,1990,668,67,2134]).rename(columns={"u":"A","v":"B"})
+    common["id"] = common.index+len(data)
+    assert group_difference(data)["status"] == "missing_category"
+    r = group_difference(data, common, groups=("A","B"))
+    assert r["decision"] == "first_higher" and r["details"]["B"]["missing_categories"] == [1]
+    # Independent R integration and direct profile inversion in log-SD coordinates.
+    assert r["estimate"] == pytest.approx(1.352703884, abs=1e-5)
+    assert r["lower"] == pytest.approx(.841445442, abs=1e-6)
+    assert r["upper"] == pytest.approx(1.932863399, abs=1e-6)
+    rev = group_difference(data, common)
+    assert rev["lower"] == pytest.approx(-r["upper"])
+    assert rev["details"]["B"]["missing_categories"] == [1]
+    # Opposing extremes inform the link, but the step can escape to -infinity.
+    only_extremes = common[common.A.ne(1) & common.B.ne(1)]
+    bad = group_difference(data, only_extremes)
+    assert bad["status"] == "joint_separation" and bad["decision"] == "withheld"
+    assert bad["lower"] is None
+
+
+def test_count_gate_matches_enumeration_of_pairs():
+    from mfrmpy._planning import _eligibility
+    p = synthetic(.4, 1., -1.2).ravel()
+    eligible = _eligibility(p)
+    for n in range(1, 5):
+        total = 0.
+        for outcomes in product(range(9), repeat=n):
+            if (len({v for o in outcomes for v in divmod(o,3)}) == 3 and
+                    any(o//3 != o%3 for o in outcomes)):
+                total += np.prod(p[list(outcomes)])
+        assert eligible(n) == pytest.approx(total, abs=1e-11)
+
+
+def test_rare_categories_limit_power_and_simulation_includes_holds():
+    def plan(budget, **kw):
+        return mf.plan_group_contrast(locations=(.4,-.4), sds=(1.,1.), steps=(-5.,-5.),
+                                      margin=.1, budget=budget, **kw)
+    q = plan(296, replicates=12, seed=7)
+    assert q["sizes"] == (74,74) and q["normal_power"] > .8
+    assert q["power"] <= q["eligibility"] == pytest.approx(.0902080381)
+    r = q["required"]
+    assert r["sizes"] == (466,466) and r["eligibility"] >= r["power"] >= .8
+    assert plan(r["spent"]-1)["power"] < .8
+    for item in (q, r):
+        draw = item["simulation"]
+        assert sum(draw["statuses"].values()) == 12
+        assert draw["successes"] <= draw["returned"]
+        assert draw["power"] == draw["successes"]/12
+        assert draw["power_interval_95"][0] <= draw["power"] <= draw["power_interval_95"][1]
+    assert q["simulation"]["returned"] < 12
+    assert plan(296, replicates=12, seed=7) == q
+    with pytest.raises(ValueError):
+        plan(30, replicates=-1)
+
+
+def test_asymmetric_planning_cost_against_all_allocations():
+    from scipy.special import ndtr, ndtri
+    from mfrmpy._planning import _eligibility
+    prob = [_eligibility(synthetic(mu,1.,t).ravel()) for mu,t in [(.8,-3),(-.8,.4)]]
+    q = mf.plan_group_contrast(locations=(.8,-.8), sds=(1.,1.), steps=(-3.,.4), costs=(2,3),
+                               margin=.1, budget=240, target_power=.6)
+    a, b = q["variance_per_person"]
+    def power(n,m):
+        return prob[0](n)*prob[1](m)*ndtr(1.5/np.sqrt(a/n+b/m)-ndtri(.975))
+    cost = min(2*n+3*m for n in range(1,121) for m in range(1,81) if power(n,m) >= .6)
+    assert cost == q["required"]["spent"]
+    assert q["power"] >= .6
+
+
+def test_limits_are_explicit_and_do_not_switch_estimators():
+    # Every C score is fixed, so no conditional variation survives.
+    r = panel_gap([[0,None,1],[None,0,1]])
+    assert r["status"] == "fixed_total" and r["estimate"] is None
+    d = pd.DataFrame([[0,1,1,1,0,0,1],[1,0,0,0,1,1,0]], columns=list("ABCDEFG")).reset_index()
+    q = mf.conditional_rater_contrast(d, work="index", difference=("A","B"), rating_max=1,
+                                      additional_raters=tuple("CDEFG"))
+    assert q["status"] == "conditioning_limit" and q["estimate"] is None
+    with pytest.raises(ValueError):
+        panel_gap([[0,1]], method="unverified")
+    q = panel_gap([[0,1],[1,0]]*10, 2, step_groups={"A":"X","B":"Y"})
+    assert q["status"] == "rank_deficient" and q["estimate"] is None
+
+
+def test_at_margin_and_very_small_budgets():
+    q = mf.plan_group_contrast(locations=(.1,0.), sds=(1,1), steps=(.5,.5),
+                               margin=.1, budget=4, replicates=4)
+    assert q["power"] is q["required"] is None
+    assert q["eligibility"] == 0 and q["simulation"]["power"] is None
+    assert q["simulation"]["returned"] == 0 and q["simulation"]["coverage_if_returned"] is None

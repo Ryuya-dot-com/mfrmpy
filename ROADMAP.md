@@ -8,6 +8,8 @@
 
 ## マイルストーン
 
+0.5.0.dev13 では、[中継評価者の合計を固定した差と採点班ごとの段階](docs/python_library.md#conditional-severity-with-several-raters)を指定できます。[二群の人数計画](docs/python_library.md#plan-a-group-difference-before-collecting-scores)では区間を返すための必要条件と検出力を分け、模擬データで推定から判定まで検算できます。共通作品があるときは、本採点で出なかった段階の情報を両標本から確認します。
+
 0.5.0.dev12 では、本採点と独立な[共通作品で採点の厳しさをそろえた母平均差](docs/python_library.md#link-the-two-scoring-panels-with-common-works)を推定できます。厳しさが本採点で変わり得る場合は、変化幅を指定して判断を見直せます。採点の独立性、尺度の単位、段階の安定性は別に確認してください。
 
 0.5.0.dev11 では、等価な二重採点から[母平均差の尤度比区間](docs/python_library.md#parallel-ratings-and-practical-group-differences)を推定し、予算別の人数と検出力を計算できます。多値・複数評価者でも作品の合計点に条件づけて厳しさを比較できます。少標本、分散境界、独立性の破れは別途確認してください。

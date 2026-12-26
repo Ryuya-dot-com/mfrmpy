@@ -10,22 +10,34 @@ _MAX_STATES = 100_000
 _MAX_TRANSITIONS = 2_000_000
 
 
-def _component(rows):
-    """Find works in the informative component connecting A (0) to B (1)."""
+def components(panels):
+    """Assign one location origin per connected component of the supplied panels."""
     graph = {}
-    for labels, _ in rows:
+    for labels in panels:
+        if not labels:
+            continue
         graph.setdefault(labels[0], set()).update(labels[1:])
         for label in labels[1:]:
             graph.setdefault(label, set()).add(labels[0])
-    seen, stack = {0}, [0]
-    while stack:
-        for label in graph.get(stack.pop(), ()):
-            if label not in seen:
-                seen.add(label)
-                stack.append(label)
-    if 1 not in seen:
+    ids = {}
+    for r in sorted(graph):
+        if r in ids:
+            continue
+        stack = [r]
+        while stack:
+            k = stack.pop()
+            if k not in ids:
+                ids[k] = r
+                stack.extend(graph[k]-ids.keys())
+    return ids
+
+
+def _component(rows):
+    """Find works in the informative component connecting A (0) to B (1)."""
+    ids = components(labels for labels, _ in rows)
+    if ids.get(1) != 0:
         return []
-    return [(labels, values) for labels, values in rows if labels[0] in seen]
+    return [(labels, values) for labels, values in rows if ids[labels[0]] == 0]
 
 
 def distribution(rows):

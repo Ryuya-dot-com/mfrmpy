@@ -122,6 +122,11 @@ def audit_double_ratings(plan: pd.DataFrame, scores: pd.DataFrame, *, work: str,
                 retention_recorded=retained is not None, symmetric_retention_verified=False)
 
 
+def _log_multiplicities(x, m, n, k):
+    """Log choose(m,x) choose(n,k-x), up to an additive constant."""
+    return -sum(gammaln(v+1) for v in (x, m-x, k-x, n-k+x))
+
+
 def _conditional(a, b, c, d, level, ratio):
     """Noncentral hypergeometric likelihood given both discordance totals and a+c."""
     m, n, k = a+b, c+d, a+c
@@ -129,7 +134,7 @@ def _conditional(a, b, c, d, level, ratio):
     if left == right:
         return dict(status="fixed_margins", estimate=None, lower=None, upper=None, p_value=None)
     x = np.arange(left, right+1, dtype=float)
-    logw = -sum(gammaln(v+1) for v in (x, m-x, k-x, n-k+x))
+    logw = _log_multiplicities(x, m, n, k)
     x -= a
     def tail(theta, upper):
         w = logw + theta*x

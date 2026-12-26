@@ -1,12 +1,16 @@
 """Local information, precision, practical decisions and integer allocation."""
 import math
+from collections import Counter
+from functools import lru_cache
 
 import numpy as np
 from scipy.special import ndtr
+from scipy.stats import binomtest
 
 from ._double import _confidence, _integer, _pair
 from ._paired import _number
-from ._population import _patterns, _information, _HIGH
+from ._parallel import _decision
+from ._population import _patterns, _information, _HIGH, fit_groups
 from ._profile import critical
 
 
@@ -33,15 +37,72 @@ def _allocation(v, costs, budget):
     return best[1:]
 
 
+def _eligibility(p):
+    """All three categories and at least one disagreement in n pairs.
+
+    Four events per person, including co-occurrence of the two scores.
+    Use log probabilities of avoiding subsets, with small complements
+    evaluated directly, then inclusion-exclusion across persons.
+    """
+    i, j = np.indices((3, 3)).reshape(2, -1)
+    events = (1 << i) | (1 << j) | ((i != j).astype(int) << 3)
+    terms = []
+    for mask in range(1, 16):
+        hit = (events & mask) != 0
+        q = float(p[hit].sum())
+        r = float(p[~hit].sum())
+        if r:
+            log_p = math.log1p(-q) if q < .5 else math.log(r)
+            terms.append(((-1)**mask.bit_count(), log_p))
+
+    @lru_cache(maxsize=256)
+    def probability(n):
+        if n < 2:
+            return 0.
+        total = math.fsum([1.] + [s*math.exp(n*a) for s, a in terms])
+        return max(0., min(1., total))
+
+    return probability
+
+
+def _simulate(sizes, probabilities, d, margin, level, replicates, seed):
+    """Count failures in the denominator of the practical decision rate."""
+    rng = np.random.default_rng(seed)
+    statuses = Counter()
+    correct = _decision(d, d, margin)
+    success = covered = boundary = 0
+    for _ in range(replicates):
+        tables = [rng.multinomial(n, p).reshape(3, 3) for n, p in zip(sizes, probabilities)]
+        fit = fit_groups(tables, level)
+        statuses[fit["status"]] += 1
+        if fit["status"] != "estimated":
+            continue
+        lo, hi = fit["lower"], fit["upper"]
+        covered += int(lo <= d <= hi)
+        boundary += int(fit["variance_boundary"])
+        success += int(_decision(lo, hi, margin) == correct)
+    returned = statuses["estimated"]
+    rate = success/replicates if abs(d) != margin else None
+    interval = tuple(binomtest(success, replicates).proportion_ci(.95)) if rate is not None else None
+    return dict(replicates=replicates, seed=seed, statuses=dict(statuses), returned=returned,
+                power_interval_95=interval,
+                return_rate=returned/replicates, variance_boundaries=boundary,
+                coverage_if_returned=covered/returned if returned else None,
+                power=rate, successes=success if rate is not None else None,
+                mcse=math.sqrt(rate*(1-rate)/replicates) if rate is not None else None)
+
+
 def plan_group_contrast(*, locations: tuple[float, float], sds: tuple[float, float],
                         steps: tuple[float, float], margin: float, budget: int,
                         costs: tuple[int, int] = (2, 2), level: float = .95,
-                        target_power: float = .8) -> dict:
+                        target_power: float = .8, replicates: int = 0, seed: int = 0) -> dict:
     """Plan two independent groups in parallel_group_contrast subtraction order.
 
     Costs are positive integer units per person including both ratings.
     Power concerns the correct practical decision under a local normal
-    approximation with both SDs and both steps estimated.
+    approximation multiplied by the probability of passing the count
+    checks. Optional simulation checks both the budget and required
+    allocations by fitting each draw, including failures in the denominator.
     """
     costs = tuple(_integer(x, "cost") for x in _pair(costs))
     budget = _integer(budget, "budget", sum(costs))
@@ -54,18 +115,23 @@ def plan_group_contrast(*, locations: tuple[float, float], sds: tuple[float, flo
     z = critical(level)
     locations = tuple(_number(x, "location") for x in _pair(locations))
     d = locations[0]-locations[1]
-    variance = []
+    replicates = _integer(replicates, "replicates", 0)
+    seed = _integer(seed, "seed", 0)
+    variance, probabilities = [], []
     for mu, sd, t in zip(locations, _pair(sds), _pair(steps), strict=True):
         sd, t = _number(sd, "sd"), _number(t, "step")
         if not (0 < sd < math.sqrt(_HIGH[1]) and abs(mu) < _HIGH[0] and abs(t) < _HIGH[2]):
             raise ValueError("Use interior locations, positive SDs and finite interior steps")
-        info = _information(*_patterns([mu, sd*sd, t]))
+        p, jac = _patterns([mu, sd*sd, t])
+        probabilities.append(p/p.sum())
+        info = _information(p, jac)
         if np.linalg.cond(info) > 1e12:
             raise ValueError("Insufficient information for local planning")
         variance.append(float(np.linalg.inv(info)[0, 0]))
 
-    def summary(amount):
-        sizes = _allocation(variance, costs, amount)
+    passes = [_eligibility(p) for p in probabilities]
+
+    def summary(sizes):
         se = math.sqrt(sum(v/n for v, n in zip(variance, sizes, strict=True)))
         spent = sum(c*n for c, n in zip(costs, sizes, strict=True))
         power = None
@@ -73,24 +139,67 @@ def plan_group_contrast(*, locations: tuple[float, float], sds: tuple[float, flo
             power = float(ndtr((abs(d)-margin)/se-z))
         elif abs(d) < margin:
             power = max(0., float(ndtr((margin-d)/se-z)+ndtr((margin+d)/se-z)-1))
-        return dict(sizes=sizes, spent=spent, se=se, expected_width=2*z*se, power=power,
-                    reject_zero=float(ndtr(d/se-z)+ndtr(-d/se-z)))
+        groups = tuple(f(n) for f, n in zip(passes, sizes))
+        eligible = math.prod(groups)
+        reject = float(ndtr(d/se-z)+ndtr(-d/se-z))
+        return dict(sizes=sizes, spent=spent, se=se, expected_width=2*z*se,
+                    group_eligibility=groups, eligibility=eligible, normal_power=power,
+                    power=None if power is None else power*eligible,
+                    normal_reject_zero=reject, reject_zero=reject*eligible)
 
+    def attainable(amount):
+        # Minimum variance maximizes the normal factor. If the count checks
+        # matter, search the remaining allocations. Over [a,b], both sizes
+        # are bounded by b and m(a), even when the marginal costs differ.
+        best = summary(_allocation(variance, costs, amount))
+        if best["power"] >= target_power:
+            return best
+        if best["normal_power"] < target_power:
+            return None
+        x, y = costs
+        pending = [(2, (amount-2*y)//x)]
+        while pending:
+            a, b = pending.pop()
+            if a > b:
+                continue
+            m = (amount-a*x)//y
+            upper = summary((b, m))
+            if min(best["normal_power"], upper["normal_power"])*upper["eligibility"] < target_power:
+                continue
+            n = (a+b)//2
+            candidate = summary((n, (amount-n*x)//y))
+            if candidate["power"] >= target_power:
+                return candidate
+            pending.extend([(a, n-1), (n+1, b)])
+        return None
+
+    plan = summary(_allocation(variance, costs, budget))
     required = None
     if abs(d) != margin:
         lo, hi = sum(costs)-1, sum(costs)
-        while summary(hi)["power"] < target_power:
-            lo, hi = hi, hi*2
-            if hi > 2**52:
+        while attainable(hi) is None:
+            if hi == 2**52:
                 raise ValueError("Required budget exceeds integer precision for planning")
+            lo, hi = hi, min(hi*2, 2**52)
         while hi-lo > 1:
             mid = (lo+hi)//2
-            if summary(mid)["power"] >= target_power:
+            if attainable(mid) is not None:
                 hi = mid
             else:
                 lo = mid
-        required = summary(hi)
+        required = attainable(hi)
+        if budget >= hi and plan["power"] < target_power:
+            plan = attainable(budget)
+
+    if replicates:
+        draws = {}
+        for item in (plan, required):
+            if item is None:
+                continue
+            sizes = item["sizes"]
+            if sizes not in draws:
+                draws[sizes] = _simulate(sizes, probabilities, d, margin, level, replicates, seed)
+            item["simulation"] = draws[sizes].copy()
     return dict(difference=d, margin=margin, level=level, budget=budget, costs=costs,
                 target_power=target_power, variance_per_person=tuple(variance),
-                approximation="expected_information_normal", required=required,
-                **summary(budget))
+                approximation="normal_times_eligibility", required=required, **plan)

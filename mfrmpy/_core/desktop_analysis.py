@@ -1499,7 +1499,17 @@ def check_design(
                     _paired_jmle_screen(sparse_jmle, persons, raters, raw)
                 elif (raters.nunique() >= 2 and raw.between(0, bounds[1]).all()
                       and raw.eq(raw.round()).all()):
-                    sparse_jmle["recommendation"] = "conditional_rater_contrast"
+                    spread = raw.groupby(persons).transform("nunique")
+                    informative = raters[spread > 1].value_counts()
+                    sparse_jmle.update(
+                        recommendation="review_rater_information",
+                        conditional_option="conditional_rater_contrast",
+                        conditional_method="rater_totals",
+                        unequal_works_by_rater={r: int(informative.get(r, 0)) for r in raters.unique()})
+                    summary_en += (" Check unequal works per rater. For a common scale, consider "
+                                   "conditioning on auxiliary rater totals. Profiling many raters "
+                                   "with few observations can bias severity differences.")
+                    summary_ja += " 評価者ごとの不一致作品数を確認してください。共通尺度では補助評価者の合計に条件付けられます。"
             if sparse_jmle["paired_binary_candidate"]:
                 summary_en += (" With only two binary ratings per person, JMLE can overstate severity "
                                "differences. Consider paired_rater_interval for independent works "

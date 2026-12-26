@@ -2,6 +2,28 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev13
+
+- [Conditional severity](docs/python_library.md#conditional-severity-with-several-raters)
+  now conditions on auxiliary totals by default for binary scores.
+  For ordinal scores use `method="rater_totals"` with shared offsets to
+  condition on unordered scores. The profile method can retain a finite
+  target on a reduced face. Unavailable nuisance estimates may be null.
+  Ordinal profile fits share offsets across separate origins by default.
+  Use `step_groups` to specify distinct scales.
+- [Group planning](docs/python_library.md#plan-a-group-difference-before-collecting-scores)
+  now discounts power and rejection probability for count failures.
+  Inspect `normal_power` and `normal_reject_zero` for the previous formulas
+  at a given allocation. Optional simulation includes all failed draws.
+- [Linked population comparisons](docs/python_library.md#link-the-two-scoring-panels-with-common-works)
+  check joint support when a population category is absent. Some previously
+  withheld intervals are available. The unlinked count checks are unchanged.
+- Rerun these analyses and design checks on the original ratings. For
+  earlier binary profile estimates use `method="profile"` on regular panels.
+  To reproduce all previous filtering, allocation and support rules, use
+  0.5.0.dev12 with the original settings. Ordinary JMLE and MML calibration
+  and the saved project format are unchanged.
+
 ### 0.5.0.dev12
 
 - [Link scoring panels](docs/python_library.md#link-the-two-scoring-panels-with-common-works)

@@ -119,6 +119,11 @@ def _pair_table(frame, columns):
     return table
 
 
+def _decision(lo, hi, margin):
+    return ("first_higher" if lo > margin else "second_higher" if hi < -margin
+            else "within_margin" if lo >= -margin and hi <= margin else "withheld")
+
+
 def parallel_group_contrast(data: pd.DataFrame, *, work: str, group: str,
                             groups: tuple[str, str], ratings: tuple[str, str],
                             margin: float, assume_parallel: bool, level: float = .95,
@@ -182,7 +187,7 @@ def parallel_group_contrast(data: pd.DataFrame, *, work: str, group: str,
             totals = common[list(names)].astype(int).sum(axis=1)
             fit["common"]["informative_ids"] = common.loc[totals.between(1, 3), work].tolist()
         if fit["status"] != "estimated":
-            if fit["status"] == "no_common_information":
+            if fit["status"] in ("no_common_information", "joint_rank_deficient"):
                 result["model_identified"] = False
             return dict(result, **fit)
         fit["details"] = dict(zip(names, fit["details"], strict=True))
@@ -203,6 +208,5 @@ def parallel_group_contrast(data: pd.DataFrame, *, work: str, group: str,
         result["at_zero_shift"] = dict(estimate=estimate, lower=lo, upper=hi)
         lo, hi = lo-severity_bound, hi+severity_bound
         estimate, status = None, "bounded_origin"
-    decision = ("first_higher" if lo > margin else "second_higher" if hi < -margin
-                else "within_margin" if lo >= -margin and hi <= margin else "withheld")
+    decision = _decision(lo, hi, margin)
     return dict(result, status=status, decision=decision, estimate=estimate, lower=lo, upper=hi)

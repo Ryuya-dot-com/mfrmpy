@@ -1224,6 +1224,16 @@ minima or maxima withhold the estimate. Few informative works can make
 the asymptotic approximation unreliable. There is no automatic fallback
 to equal severity. Linking requires `method="profile"`.
 
+Without common works, the fit requires all categories in each population.
+With common works, a category absent from population ratings may still
+inform the step through the calibration pairs. Inspect
+`details[group]["missing_categories"]`. In this case the fit checks
+joint support in the two locations, two steps and severity difference,
+then also checks observed curvature at the maximum. A free direction
+or an improving direction can still give `joint_rank_deficient` or
+`joint_separation`. A category absent by design calls for a different
+model. These checks do not establish that a panel's scale transfers.
+
 At the fitted parameters, `se_double_populations` and `se_double_common`
 in the link results project the contrast SE when doubling both population
 samples or the common sample alone, holding the mix of common totals fixed.
@@ -1265,22 +1275,54 @@ group. The default budget unit is one rating. The design compares two
 independent groups with two scores per person. It does not optimize
 different tests, selective double scoring or missing scores.
 
-For group g let v be the location diagonal of the inverse per-person
-expected information with unknown variance and step. Minimize
-v₁/n₁ + v₂/n₂ over affordable positive integer sizes. Within each
-residue class of the first count modulo the second cost divided by
-the costs' greatest common divisor, the unspent amount is constant.
-Compare the neighbors of the continuous optimum in each class.
-`required` gives the minimum budget and its allocation for the target
-using a monotone search. Its `spent` includes both groups.
+Start with the integer allocation minimizing v₁/n₁ + v₂/n₂, where v
+is the location diagonal of the inverse information per person with
+unknown SD and step. If it misses the target and a different allocation
+within budget reaches it, the plan returns a qualifying allocation.
+`required` gives the lowest cost reaching the **approximate** target
+under the stated generating parameters. Its `spent` includes both groups.
+At the exact margin, `power` and `required` are undefined.
 
-`power` is the normal approximation to a correct directional decision
-outside the margin or a correct equivalence decision inside. At the
-exact margin this and `required` are undefined. `reject_zero` separately
-gives two-sided rejection probability. Width is twice the normal critical
-value times the planned SE. Recalculate for plausible SDs, steps and
-locations. The approximation ignores fit failures and boundary effects.
-Check small or weakly identified designs by simulation.
+- `group_eligibility` gives the probability of observing all three
+  categories and a disagreement in each group. Inclusion-exclusion uses
+  the nine integrated pair probabilities. `eligibility` is their joint
+  pass probability and an upper bound on the chance of obtaining an
+  interval. Numerical and boundary failures can lower that chance.
+- `normal_power` approximates the chance of a correct directional
+  decision outside the margin or a correct equivalence decision inside.
+  `normal_reject_zero` concerns two-sided rejection of zero. `power` and
+  `reject_zero` multiply these two approximations by `eligibility`.
+  This treats the normal approximation as applicable among eligible
+  samples. Eligibility and the decision can be associated. Neither the
+  resulting power nor the proposed sample sizes are guarantees.
+- `expected_width` uses twice the normal critical value times the
+  planned SE. Recalculate across plausible SDs, steps and locations.
+
+To check a proposal before collecting ratings, supply a positive
+`replicates` and an integer `seed`. This optional calculation refits
+draws at the budget and the proposed sizes. Identical allocations share
+the same draws. Review the simulation for each allocation separately.
+
+```python
+import mfrmpy as mf
+
+rare = mf.plan_group_contrast(
+    locations=(.4, -.4), sds=(1., 1.), steps=(-5., -5.),
+    margin=.1, budget=296, replicates=100, seed=73)
+for option in (rare, rare["required"]):
+    check = option["simulation"]
+    print(option["sizes"], option["eligibility"], check["return_rate"],
+          check["power"], check["power_interval_95"], check["statuses"])
+```
+
+Here the original 74 people per group can pass the count checks in
+at most about 9% of samples. The proposed plan has 466 per group.
+Simulation `power` counts a withheld interval as no decision.
+`coverage_if_returned` uses returned intervals only. The Monte Carlo
+standard error and exact 95% binomial interval describe simulation
+uncertainty under this generating model. Increase the example's small
+replication count before relying on a close result. Simulation checks
+the two plans and does not search over simulation outcomes.
 
 ### Conditional severity with several raters
 
@@ -1297,23 +1339,64 @@ fit = mf.conditional_rater_contrast(
 print(fit["status"], fit["estimate"], fit["lower"], fit["upper"])
 ```
 
-Use independent works with one common 0-based rating scale, locally
-independent scores and ignorable assignment and retention. Leave
-unassigned cells missing. For each work, conditioning on its total
-removes its location. Enumerate every response pattern with that total,
-including alternatives to interior ties. The log weight adds common
-category offsets and subtracts each score times rater severity.
-The second rater and both end offsets are fixed to zero. The estimate
-is first minus second severity in logits. Profile the other connected
-raters and category offsets for an asymptotic likelihood-ratio interval.
-Check `status` for disconnection, insufficient rank, separation or
-numerical limits. No automatic substitution changes a JMLE fit.
+The contrast is first minus second severity in logits. Positive means
+the first rater is stricter. Use independent works, locally independent
+scores on the same 0-based scale, and ignorable assignment and retention.
+Leave unassigned cells missing. Conditioning on each work total removes
+its location. Both methods give asymptotic likelihood-ratio limits.
+Neither changes an existing JMLE fit.
 
-Enumeration supports at most 100,000 patterns per panel and five
-million design entries across panels. Use `paired_rater_interval` for
-exact inference on the unordered assignments where supported.
-Those exact limits and the total-conditioned profile limits address
-different conditional experiments.
+**Sparse raters.** With binary scores, `method="auto"` conditions on
+the auxiliary raters' totals as well. This removes one unknown severity
+per auxiliary rater. If C shares m discordant works with A and n with B,
+and C scores 1 on t of these, the number x of A–C pairs scored (0,1)
+has weight proportional to
+`choose(m,x) choose(n,t-x) exp(x*d)` at severity difference d.
+Direct pairs contribute separately. Independent bridges can be numerous.
+Inspect `informative_blocks`, `direct_pairs` and `contributing_works`.
+Auxiliary severities are conditioned out and have no reported point estimates.
+
+With ordinal scores, explicitly choose `method="rater_totals"` for this
+strategy. It fixes each unordered score set as well, requires common
+category offsets and exchange-symmetric retention, and loses information
+from ties. Other blocks use exact enumeration of assignments, separately
+after removing A and B from the network. Each enumerated block supports
+up to 12 raters including the targets, six ratings per work and a total
+score range of 4,096, subject to state and transition limits.
+`conditioning_limit` signals that enumeration was too large. No fallback
+fits a different model. `fixed_total` means no variation remains for the
+target. For exact tail limits, see `paired_rater_interval` where supported.
+
+**Fixed rater panels.** Ordinal `auto` and explicit `method="profile"`
+use all patterns at the observed work total, including alternatives to
+interior ties. The log weight adds category offsets and subtracts each
+score times rater severity. Other rater effects are profiled. Their
+information must increase with sample size. Many raters each contributing
+few informative works can cause severe bias and poor coverage. Check
+`check_design(...)["jmle_sparsity"]` for counts of unequal works.
+Enumeration allows 100,000 patterns per panel and five million design
+entries overall.
+
+Each connected component has its own origin. The second target or a
+local reference has severity zero. Check `origin_by_rater` before using
+`severities`. Never compare locations with different origins. With one
+shared ordinal scale, even disconnected components inform its common
+category offsets. To fit different scales, give a pre-specified mapping
+such as `step_groups={"A":"west","B":"west","C":"east","D":"east"}`
+for the four supplied rater columns. Each scale has zero end offsets.
+Inspect `offsets_by_group`. Select just the intended columns to restrict
+the analysis to a given panel.
+
+`linked_works` counts informative rows in the target component.
+`used_works` also counts rows providing shared scale information.
+`excluded_works` and `uninformative_works` distinguish other panels
+from rows that add no information under the chosen conditioning.
+A shared scale alone cannot connect the targets. The profile can still
+estimate a contrast when only nuisance directions are unbounded or
+unidentified. Such coordinates are reported as `None`. Inspect
+`rank`, `parameters`, `removed_patterns` and `status`. Separation or
+rank loss affecting the target withholds the estimate.
+
 ### Replay planning with two windows
 
 ```python

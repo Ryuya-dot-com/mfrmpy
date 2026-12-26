@@ -75,9 +75,11 @@ This audit covers linear predictor locations. Threshold support, separation
 and numerical convergence require separate checks.
 
 A positive remaining nullity blocks general standard errors, intervals,
-reliability and common-scale rankings. General tables retain technical
-terminal values with a withholding reason. An inconclusive additional rank
-check also withholds general uncertainty. A requested additive contrast
+reliability and common-scale rankings. For affected fits, general tables
+and plots hide any free location that can move along a flat or improving
+likelihood direction. The numerical values remain in the technical record.
+An inconclusive location check withholds free locations. An inconclusive
+rank check also withholds general uncertainty. A requested additive contrast
 has its own estimability check. Reopening an earlier file uses its retained
 ratings, score bounds and constraints without re-estimating parameters.
 
@@ -88,9 +90,13 @@ describes the finite score adjustment. The rank calculation and withholding
 rules above are implementation decisions in mfrmpy. The adjustment supplies
 no additional calibration observations.
 
-When separation is detected, the general tables withhold free locations and
-intervals for the calibration as a whole. The technical record keeps the
-optimizer's terminal values. For unpenalized RSM and PCM fits, the check
+When separation is detected, general intervals are withheld for the
+calibration as a whole. The location check uses the original centering
+and anchor constraints. Even a rater who used both categories can move
+when another rater used only one. A joint linear program finds which
+category inequalities can become strict. The remaining equalities define
+the space of invariant linear combinations. Fixed anchors keep their
+specified values. For unpenalized RSM and PCM fits, the check
 includes every fitted two-way interaction. Each observation uses its signed
 cell effect. Row sums and column sums of each interaction direction must
 be zero. A strictly improving direction or a failed check also withholds
@@ -130,6 +136,17 @@ observed-information errors use a covariance calculation for the model
 parameters. An MML person's EAP posterior SD describes a posterior distribution
 with calibration fixed; it is not the ML standard error of a structural effect.
 Do not treat these quantities as interchangeable because each is labelled SE.
+
+Reporting an EAP requires a stable calibration at both quadrature orders
+and an individual posterior mean change within 1% of the original posterior
+SD. A passing check on the maximum change in an older file covers everyone.
+A failed maximum without individual evidence cannot identify a safe subset.
+See [person scores](python_library.md#read-person-scores) for interpretation.
+
+Repeated ratings of one person at the same combination of all modeled
+facet levels block general uncertainty and requested intervals. Review
+the [observational unit](python_library.md#check-the-observational-unit-before-using-intervals)
+before interpreting the remaining points.
 
 The application does not support inferential use of general MML tables,
 Person-score uncertainty, estimated population-SD uncertainty or automatic

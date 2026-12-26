@@ -7,18 +7,22 @@ Both examples use the core library.
 
 ## Development preview on GitHub
 
-The development branch identifies itself as `0.5.0.dev3`. From a checkout of
-this branch in a fresh environment, use `python -m pip install .`. The next
+This development candidate identifies itself as `0.5.0.dev4`. From a checkout
+of this version in a fresh environment, use `python -m pip install .`. The next
 planned PyPI release is 1.0.0. The installation instructions below are for
 the stable GitHub release.
 
 - Before fitting, select the required columns and reset the row index.
   The [project save check](docs/python_library.md#choose-what-goes-into-a-project)
-  stops accidental inclusion of extra data. Ratings and IDs are still retained.
+  also flags unused categorical labels. Ratings and IDs are still retained.
+- Check for repeated ratings before interpreting uncertainty. Resolve duplicate
+  imports and identify real occasions in your design.
+- Request the exact [rater difference](docs/python_library.md#which-ratings-support-a-rater-comparison)
+  you need. A difference can remain estimable when individual locations are blank.
 - For a requested MML comparison across different sets of people, check the
   overlap and assignment advice before interpreting the interval.
 - For an unanchored additive MML fit, read the [person score table](docs/python_library.md#read-person-scores)
-  to see when precision or a reference rating is unavailable.
+  to see which posterior means, precision estimates and reference ratings are available.
 
 ## Installation
 

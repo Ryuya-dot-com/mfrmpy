@@ -2,7 +2,7 @@
 
 import numpy as np
 import pandas as pd
-from mfrmpy._core import output_qualification
+from mfrmpy._core import jmle_boundary, output_qualification
 from .measure_reporting import MeasureReport
 
 
@@ -296,7 +296,9 @@ def measure_table(report: MeasureReport, *, fit_note: str, extended: bool) -> tu
         out = pd.DataFrame(cols_dict)
         if "ObservedCategories" in qualified.columns and qualified["ObservedCategories"].notna().any():
             out["ObservedCategories"] = qualified["ObservedCategories"].astype("Int64")
-        if "SavedEstimate" in qualified.columns and unbounded_facet.any():
+        # JMLE terminal proxies stay in the technical record. Do not restore
+        # them beside a blank public location in the exported table.
+        if is_mml and "SavedEstimate" in qualified.columns and unbounded_facet.any():
             sv_est = pd.to_numeric(qualified["SavedEstimate"], errors="coerce").round(3)
             if (unbounded_facet & sv_est.notna()).any():
                 out["SavedEstimate"] = sv_est.where(unbounded_facet, np.nan)
@@ -391,6 +393,12 @@ def measure_table(report: MeasureReport, *, fit_note: str, extended: bool) -> tu
         hold_detail += " Hold cause: non-converged optimizer (stat.estimation.optimizer_termination_unverified)."
     if output_qualification.JMLE_RANK_DEFICIENT_HOLD_REASON in reason_set:
         hold_detail += " Hold cause: structurally rank-deficient / unidentifiable JMLE design (stat.jmle.eta_rank_deficient)."
+    if "EAPHeld" in qualified and qualified.EAPHeld.any():
+        hold_detail += " Unverified posterior means are blank. Check convergence and quadrature."
+    if output_qualification.REPEATED_CELLS in reason_set:
+        hold_detail += " " + output_qualification.REPEATED_MESSAGE
+    if jmle_boundary.HOLD_REASON in reason_set:
+        hold_detail += " " + jmle_boundary.HOLD_MESSAGE
     if "stat.stat_003.covariance_rank_deficient" in reason_set:
         hold_detail += " Hold cause: rank-deficient or regularized MML covariance (stat.stat_003.covariance_rank_deficient)."
     for b_code in (

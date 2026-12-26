@@ -2,6 +2,24 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev4
+
+- Check JMLE positions against the fitted constraints and informative
+  ratings. Hide locations that can move along flat or improving directions.
+  JMLE terminal values stay in the saved analysis. The public measures
+  table no longer includes a separate `SavedEstimate` for endpoint raters.
+  Request a within-panel contrast separately.
+- Retain person-specific MML posterior mean checks. Withhold unverified
+  EAPs in person tables, measures, rescaled output and location plots.
+  Existing archives are read without re-estimation.
+- Withhold general uncertainty and requested intervals for unresolved
+  repeated rating cells. Check scoring occasions before interpreting a fit.
+- Flag unused categorical labels before saving. Review or remove unused
+  identifiers before fitting, or explicitly retain all input data.
+- These changes affect reporting and saving. To reproduce the old display,
+  open the original project with its original version. Keep that file and
+  use a new filename for any new fit or export.
+
 ### 0.5.0.dev3
 
 - Warn when `tables("person_scores")` is requested on unsupported models

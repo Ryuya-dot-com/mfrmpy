@@ -76,9 +76,9 @@ class Analysis(dict):
     def save(self, path, *, compress=True, include_extra_data=False):
         """Save a full project with its ratings and identifiers.
 
-        Extra input columns, custom indexes or metadata require explicit
-        consent. For a smaller project, select and de-identify inputs before
-        fitting. Saving never strips fields from an existing analysis.
+        Extra input columns, unused categorical labels, custom indexes and
+        metadata require explicit consent. Select and de-identify inputs
+        before fitting. Saving never strips fields from an existing analysis.
         """
         project.save_project(path, self, compress=compress, include_extra_data=include_extra_data)
 

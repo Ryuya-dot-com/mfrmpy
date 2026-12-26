@@ -1013,6 +1013,16 @@ def input_save_issues(frame, used_columns):
     extra = sum(column not in used for column in frame.columns)
     if extra:
         reasons.append(f"{extra} extra input column(s)")
+    # Categorical dictionaries survive row filtering and reset_index().
+    # Inspect positional columns even with duplicate labels. Never print IDs
+    # or silently prune a scale the user intends to keep.
+    unused = sum(len(dtype.categories) - frame.iloc[:, i].nunique(dropna=True)
+                 for i, dtype in enumerate(frame.dtypes) if isinstance(dtype, pd.CategoricalDtype))
+    for axis in (frame.index, frame.columns):
+        if isinstance(axis, pd.CategoricalIndex):
+            unused += len(axis.categories) - axis.nunique(dropna=True)
+    if unused:
+        reasons.append(f"{unused} unused categorical label(s)")
     if not frame.columns.is_unique:
         reasons.append("repeated column labels")
     if frame.index.name is not None or not frame.index.equals(pd.RangeIndex(len(frame))):
@@ -1053,7 +1063,7 @@ def _check_project_input(analysis):
     if reasons:
         raise ProjectError(
             "Project not saved. The input includes " + ", ".join(reasons) + ". "
-            "Select only necessary columns, reset the index and clear metadata before fitting, "
+            "Select necessary columns, check unused categories, reset the index and clear metadata before fitting, "
             "or review the full input and use save(..., include_extra_data=True) to retain it. "
             "Projects always include ratings and identifiers."
         )

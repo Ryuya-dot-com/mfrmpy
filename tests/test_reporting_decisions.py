@@ -95,7 +95,10 @@ def test_individual_report_csv_and_archive(tmp_path, monkeypatch, rule, availabl
     _, rows, note = reopened.tables("person_scores")[0]
     pd.testing.assert_frame_equal(rows, details.tables("person_scores")[0][1])
     assert len(rows) == 30 and rows.Ratings.eq(32).all()
-    assert rows.EAP.notna().all() and not rows.SupportsFormalInference.any()
+    assert rows.EAP.notna().eq(available).all() and not rows.SupportsFormalInference.any()
+    if not available:
+        assert rows.Use.eq("Estimate withheld").all()
+        assert rows.HoldReason.str.contains("Posterior mean").all()
     assert "not a grade" in note
     assert rows.ReviewPassed.eq(available).all()
     assert rows.PosteriorSD.notna().eq(available).all()
@@ -104,6 +107,7 @@ def test_individual_report_csv_and_archive(tmp_path, monkeypatch, rule, availabl
     path = reopened.export(tmp_path / "csv", kind="person_scores", format="csv")[1]
     read = pd.read_csv(path)
     assert read.Person.to_list() == rows.Person.to_list()
+    assert read.EAP.isna().tolist() == rows.EAP.isna().tolist()
     assert read.PosteriorSD.isna().tolist() == rows.PosteriorSD.isna().tolist()
     assert read.FairM.isna().tolist() == rows.FairM.isna().tolist()
     if available:

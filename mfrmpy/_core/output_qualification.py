@@ -32,6 +32,19 @@ UNOBSERVED_OWNER_ENDPOINT_HOLD_REASON = "stat.category.unobserved_owner_endpoint
 MML_FACET_BOUNDARY_HOLD_REASON = "stat.mml.extreme_free_facet_location"
 MML_DISCONNECTED_HOLD_REASON = "stat.mml.population_assumption_linked"
 MML_SD_BOUND_HOLD_REASON = "stat.mml.estimated_sd_at_bound"
+REPEATED_CELLS = "stat.ratings.unresolved_repeats"
+REPEATED_MESSAGE = "Repeated ratings. Check the original records and distinguish scoring occasions before inference."
+
+
+def repeated_cells(result):
+    """Audit the retained events, including old files, after exclusions."""
+    data = (result.get("prep") or {}).get("data")
+    facets = result.get("config", {}).get("facet_names")
+    if not isinstance(data, pd.DataFrame) or not facets:
+        return False
+    if "Weight" in data:
+        data = data.loc[data.Weight > 0]
+    return bool(data.duplicated(["Person", *facets]).any())
 
 
 def _empty_boundary_audit() -> dict[str, object]:
@@ -524,6 +537,8 @@ def calibration_inference_hold_reason(result) -> str:
         return OPTIMIZER_TERMINATION_HOLD_REASON
     if b_reason := boundary_and_support_hold_reason(result, for_screening_block=False):
         return b_reason
+    if repeated_cells(result):
+        return REPEATED_CELLS
     if reason := mml_inference_hold_reason(config):
         return reason
     if jmle_reason:
@@ -539,6 +554,8 @@ def calibration_inference_hold_message(result) -> str:
 def _inference_hold_message(result, reason) -> str:
     if not reason:
         return ""
+    if reason == REPEATED_CELLS:
+        return REPEATED_MESSAGE
     if reason == OPTIMIZER_TERMINATION_HOLD_REASON:
         return "Successful optimizer termination has not been established; review the numerical diagnostics."
     if msg := boundary_and_support_hold_message(reason):
@@ -571,6 +588,8 @@ def calibration_screening_block_reason(result) -> str:
         return b_reason
     if estimated_sd_at_bound(config):
         return MML_SD_BOUND_HOLD_REASON
+    if repeated_cells(result):
+        return REPEATED_CELLS
     return "" if optimizer_termination_established(result) else OPTIMIZER_TERMINATION_HOLD_REASON
 
 
@@ -581,6 +600,8 @@ def calibration_screening_block_message(result) -> str:
 def _screening_block_message(result, reason) -> str:
     if not reason:
         return ""
+    if reason == REPEATED_CELLS:
+        return REPEATED_MESSAGE
     if reason == OPTIMIZER_TERMINATION_HOLD_REASON:
         return "Successful optimizer termination has not been established; review the numerical diagnostics."
     if reason == MML_SD_BOUND_HOLD_REASON:
@@ -632,6 +653,8 @@ def run_qualification_state(result) -> dict[str, object]:
         state = "calibration_rank_unverified"
     elif block_reason == FREE_SD_MML_INFERENCE_HOLD_REASON:
         state = "free_sd_unqualified"
+    elif block_reason == REPEATED_CELLS:
+        state = "unresolved_repeated_ratings"
     elif block_reason == MML_SD_BOUND_HOLD_REASON:
         state = "estimated_sd_at_bound"
     elif block_reason in {

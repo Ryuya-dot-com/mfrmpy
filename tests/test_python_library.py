@@ -1767,10 +1767,15 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
     assert ep_mf.loc[("Rater", "R_all1"), "InfitMnSq"] == ""
     assert ep_mf.loc[("Rater", "R_all1"), "FitStatus"] == "unavailable_boundary"
     assert int(ep_mf.loc[("Rater", "R_all1"), "ObservedCategories"]) == 1
-    assert pd.notna(pd.to_numeric(ep_mf.loc[("Rater", "R_all1"), "SavedEstimate"], errors="coerce"))
+    assert "SavedEstimate" not in ep_mf
+    technical = ep_jmle["diagnostics"]["measures"].set_index(["Facet", "Level"])
+    assert np.isfinite(technical.loc[("Rater", "R_all1"), "Estimate"])
     ep_rel = ep_tbls["Separation and Reliability by Facet"][0]
     ep_r_rel = ep_rel.loc[ep_rel["Facet"].eq("Rater")].iloc[0]
-    assert int(ep_r_rel["EstimateAvailable"]) == 2 and int(ep_r_rel["ExcludedLevels"]) == 1
+    # The centered rater origin moves with the unbounded coefficient.
+    assert int(ep_r_rel["EstimateAvailable"]) == 0 and int(ep_r_rel["ExcludedLevels"]) == 3
+    assert ep_mf.loc["Rater", "Estimate"].eq("").all()
+    assert ep_mf.loc["Task", "Estimate"].ne("").all()
 
     # Case B: Fixed-SD MML with noncenter_facet="Person" (centered Rater & Task) has a genuinely finite MLE for single endpoint rater.
     ep_mml_case_b = mfrmpy.fit(

@@ -1643,6 +1643,8 @@ def complete_requests(analysis, *, bias_requests=None, interval_requests=None,
     if joint_settings is not None:
         progress('joint_interaction')
         try:
+            if output_qualification.repeated_cells(analysis['result']):
+                raise ValueError(output_qualification.REPEATED_MESSAGE)
             record = joint.fit_joint_interaction(analysis['result'], **joint_settings)
             entry = dict(record=record, status='computed', reason='')
         except ValueError as exc:
@@ -1739,6 +1741,8 @@ def current_additional_tables(analysis, *, extended: bool = False, include=None,
         try:
             if entry['status'] != 'computed':
                 raise ValueError(entry['reason'])
+            if output_qualification.repeated_cells(analysis['result']):
+                raise ValueError(output_qualification.REPEATED_MESSAGE)
             table, note = joint.publication_table(analysis['result'], entry['record'])
             targets = entry['record']['targets']
             table.insert(1, 'Kind', [target['Kind'] for target in targets])

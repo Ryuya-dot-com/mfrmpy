@@ -239,6 +239,58 @@ def maximum_gain(loss, equal, target):
     return -solution.fun
 
 
+def _invariant_space(loss, equal, n_person):
+    """Linear functionals constant along *all* non-worsening directions.
+
+    For Ld <= 0 and Ed = 0, a row which can improve strictly can attain
+    slack 1 by scaling. Adding such directions preserves every inequality,
+    so one LP attains all possible unit slacks simultaneously. The remaining
+    tight rows and E span the orthogonal complement of the cone. This handles
+    both flat directions and separation without an LP per person.
+    """
+    m, n = loss.shape
+    if m:
+        solution = linprog(
+            np.r_[np.zeros(n), -np.ones(m)],
+            A_ub=sparse.hstack([loss, sparse.eye(m)]), b_ub=np.zeros(m),
+            A_eq=sparse.hstack([equal, sparse.csr_matrix((equal.shape[0], m))]),
+            b_eq=np.zeros(equal.shape[0]),
+            bounds=[(None, None)] * n + [(0., 1.)] * m, method="highs")
+        if not solution.success or not np.isfinite(solution.x).all():
+            return None
+        d, slack = solution.x[:n], solution.x[n:]
+        strict = slack > .5
+        if (np.any(np.abs(slack - strict) > 1e-7) or np.any(loss @ d + slack > 1e-7)
+                or np.any(np.abs(equal @ d) > 1e-7)):
+            return None
+        loss = loss[~strict]
+    return RowSpace(sparse.vstack([loss, equal]), n_person)
+
+
+def moving_locations(result):
+    """Recheck problematic fits in the original coordinates, including anchors."""
+    prep, cfg = result["prep"], result["config"]
+    cache = _rank_cache.get()
+    if cache and cache.get("location_config") is cfg and cache.get("location_prep") is prep:
+        return cache["moving"]
+    labels = [(facet, str(level)) for facet in ["Person", *cfg["facet_names"]]
+              for level in prep["levels"][facet]]
+    if (cfg.get("model") not in {"RSM", "PCM"} or not cfg.get("theta_spec")
+            or cfg.get("facet_regularization_enabled")):
+        return set(labels)
+    data = calibration_rows(prep, cfg)
+    loss, equal = category_directions(data, prep, cfg)
+    space = _invariant_space(loss, equal, len(cfg["theta_spec"]["levels"]))
+    if space is None or not space.available:
+        moving = set(labels)
+    else:
+        units = sparse.eye(len(labels), loss.shape[1], format="csr")
+        moving = {key for i, key in enumerate(labels) if not space.contains(units[i])}
+    if cache is not None:
+        cache.update(location_config=cfg, location_prep=prep, moving=moving)
+    return moving
+
+
 def facet_score_boundary_audit(prep, config):
     """Flag extreme free levels, respecting fixed and group-mean constraints.
 

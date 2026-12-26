@@ -4,7 +4,24 @@ from functools import cached_property
 import numpy as np
 import pandas as pd
 
-from . import engine, output_qualification
+from . import engine, jmle_boundary, numerical_qualification, output_qualification
+
+
+def location_holds(result):
+    """Point eligibility shared by tables, derived scales and location plots."""
+    if not result or "prep" not in result:
+        return set()
+    cfg = result["config"]
+    if cfg.get("method") == "MML":
+        return {("Person", person) for person in numerical_qualification.unverified_people(result)}
+    if cfg.get("method") != "JMLE":
+        return set()
+    if (cfg.get("jmle_facet_boundary_review")
+            or output_qualification.identifiability_audit_state(result) in
+            {"eta_rank_deficient", "calibration_rank_unverified"}
+            or output_qualification.audit_boundary_and_support(result)["unbounded_facet_levels"]):
+        return jmle_boundary.moving_locations(result) - engine._fixed_level_lookup(result)
+    return set()
 
 
 class MeasureReport:
@@ -25,9 +42,20 @@ class MeasureReport:
 
     @cached_property
     def qualified(self):
-        return engine.qualify_measures_for_reporting(
+        q = engine.qualify_measures_for_reporting(
             self.diagnostics.get("measures"), self.result, obs_df=self.diagnostics.get("obs")
         )
+        if not q.empty and not self.identifier_hold and (holds := location_holds(self.result)):
+            mask = pd.MultiIndex.from_frame(q[["Facet", "Level"]].astype(str)).isin(holds)
+            q.loc[mask, "Estimate"] = np.nan
+            q.loc[mask, ["SEUse", "CIUse"]] = "withheld"
+            q.loc[mask, "Basis"] = "Withheld"
+            if self.result["config"]["method"] == "MML":
+                # Keep independent cohort, support or optimizer warnings.
+                q["EAPHeld"] = mask
+                reason = q.StatusReason.eq(numerical_qualification.REASON)
+                q.loc[mask & reason, "StatusReason"] = "stat.mml.eap_unverified"
+        return q
 
     @cached_property
     def unbounded_facets(self):
@@ -39,7 +67,7 @@ class MeasureReport:
         # A missing person flag in an older record is not an explicit negative decision.
         q = self.qualified
         person = q["Facet"].astype(str).eq("Person")
-        held = self.unbounded_facets.copy()
+        held = self.unbounded_facets | ~np.isfinite(pd.to_numeric(q["Estimate"], errors="coerce"))
         for key in ("FiniteJMLEEstimate", "PersonInferenceReady"):
             if key in q:
                 held |= person & q[key].eq(False).fillna(False)
@@ -141,8 +169,6 @@ def person_scores_available(analysis):
 
 def person_score_table(report, scores):
     """Read qualified measures and FairM by person ID. Never restore hidden values."""
-    from .numerical_qualification import valid_record
-
     if report.identifier_hold:
         return PERSON_TITLE, pd.DataFrame(), report.identifier_hold
     result = report.result
@@ -159,7 +185,7 @@ def person_score_table(report, scores):
     data.insert(1, "Ratings", data.Person.map(counts))
     fair = scores.loc[scores.Facet.eq("Person"), ["Level", "FairM", "FairMStatus"]]
     data = data.join(fair.set_index("Level"), on="Person", validate="one_to_one")
-    review = valid_record(result) or {}
+    review = numerical_qualification.valid_record(result) or {}
     passed = review.get("passed") is True and bool(result["convergence"].Converged.item())
     point = np.isfinite(data.EAP)
     precision = point & passed & np.isfinite(data.PosteriorSD)
@@ -184,6 +210,11 @@ def person_score_table(report, scores):
          link_hold or ("Posterior SD unavailable" if passed else "Numerical review required"),
          link_hold or "Reference rating unavailable"], default="",
     )
+    if "EAPHeld" in q:
+        data.loc[q.loc[people, "EAPHeld"], "HoldReason"] = (
+            "Posterior mean stability unverified. Check convergence and quadrature.")
+    if state == "unresolved_repeated_ratings":
+        data.loc[point, "HoldReason"] = output_qualification.REPEATED_MESSAGE
     if link_hold:
         data["ComparisonCaution"] = link_hold
     data["PopulationSD"] = "estimated" if cfg.get("estimate_population_sd") else "fixed"

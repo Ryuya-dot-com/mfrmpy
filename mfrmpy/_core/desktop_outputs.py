@@ -1795,6 +1795,8 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
         try:
             if entry['status'] != 'computed':
                 raise ValueError(entry['reason'])
+            if output_qualification.repeated_cells(analysis['result']):
+                raise ValueError(output_qualification.REPEATED_MESSAGE)
             table = joint.read_joint_interaction(analysis['result'], entry['record'])
         except ValueError as exc:
             _empty(ax, 'Withheld: '+str(exc))

@@ -512,6 +512,8 @@ def reporting_entry(analysis):
         status, reason = "fixed_by_model", _HOLD["fixed_by_model"]
         if all(row["support"] == status for row in entry["scenarios"]):
             return entry
+    elif output_qualification.repeated_cells(analysis["result"]):
+        status, reason = "unsupported", output_qualification.REPEATED_MESSAGE
     elif analysis["result"]["config"].get("estimate_population_sd", False):
         status, reason = "unsupported", "Anchor sensitivity requires a fixed population SD."
     else:

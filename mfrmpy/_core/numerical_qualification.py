@@ -75,7 +75,7 @@ def compute(result, *, retain_fixed=False):
         checks, covariance = structural_intervals._assess(dict(
             boundary=evaluated["structural_boundary"], calculations=rows,
             coordinates=prepared["coordinates"], optimizer_success=bool(result["opt"].success)))
-        checks.extend(_posterior_checks(rows))
+        checks.extend(_posterior_checks(rows, record))
         passed = all(row["passed"] for row in checks)
         record.update(passed=passed, checks=checks,
                       covariance=covariance.tolist() if passed else None,
@@ -95,7 +95,7 @@ def compute(result, *, retain_fixed=False):
     return record
 
 
-def _posterior_checks(rows):
+def _posterior_checks(rows, record):
     # Posterior scores feed ordinary fit, agreement and person precision.
     # Their stability is not implied by stability of marginal information.
     checks = []
@@ -105,6 +105,9 @@ def _posterior_checks(rows):
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
         mean_change = eap_shift / np.maximum(sd, np.finfo(float).tiny)
         sd_change = np.abs(fine_sd/sd-1)
+    # Both same-point evaluators return the retained prep["levels"]["Person"]
+    # order. Keep the individual decision inside the fingerprinted review record.
+    record["eap_stable"] = (np.isfinite(mean_change) & (sd > 0) & (mean_change <= .01)).tolist()
     for name, values in (("posterior_mean_change", mean_change), ("posterior_sd_change", sd_change)):
         value = float(np.max(values))
         checks.append(dict(check=name, passed=bool(np.isfinite(value) and value <= .01),
@@ -133,7 +136,7 @@ def _compute_estimated_sd(result, record):
         checks, joint_covariance = estimated_review.assess(dict(
             boundary=evaluated["structural_boundary"], calculations=rows,
             coordinates=prepared["coordinates"], optimizer_success=bool(result["opt"].success)))
-        checks.extend(_posterior_checks(rows))
+        checks.extend(_posterior_checks(rows, record))
         passed = all(row["passed"] for row in checks)
         p = len(prepared["coordinates"])
         sigma = float(prepared["estimated_sd"])
@@ -179,6 +182,36 @@ def valid_record(result):
     if record and record.get("passed") and output_qualification.estimated_sd_at_bound(result["config"]):
         return None
     return record
+
+
+def unverified_people(result):
+    """Identify unavailable EAPs even when the review failed for several reasons."""
+    labels = list(map(str, result["prep"]["levels"]["Person"]))
+    record = valid_record(result) or {}
+    if not output_qualification.optimizer_termination_established(result):
+        return set(labels)
+    # Two coarse grids can agree for an individual while the calibration
+    # moves. Require stationarity at both orders, including fitted log SD.
+    checks = {row["check"]: row["passed"] for row in record.get("checks", ())}
+    orders = record.get("points", ())
+    required = {"optimizer_termination", "structural_identification",
+                "structural_boundary", "quadrature_score_shift"}
+    for q in orders:
+        required.add(f"GH{q}:scaled_gradient")
+        if result["config"].get("estimate_population_sd"):
+            required.add(f"GH{q}:population_sd_stationarity")
+    if len(orders) != 2 or not all(checks.get(key) is True for key in required):
+        return set(labels)
+    stable = record.get("eap_stable")
+    if stable is None:
+        # Old archives recorded only the maximum. A pass certifies every
+        # person, a failure cannot identify a safe subset.
+        if checks.get("posterior_mean_change") is True:
+            return set()
+        return set(labels)
+    if not isinstance(stable, list) or len(stable) != len(labels):
+        return set(labels)
+    return {label for label, passed in zip(labels, stable, strict=True) if passed is not True}
 
 
 def block_reason(result):

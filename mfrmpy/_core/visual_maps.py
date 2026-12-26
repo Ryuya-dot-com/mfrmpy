@@ -6,7 +6,7 @@ import pandas as pd
 import textwrap
 
 from mfrmpy._core import output_qualification
-from .measure_reporting import MeasureReport
+from .measure_reporting import MeasureReport, location_holds
 from mfrmpy._core.figure_presentation import figure_note
 
 # Viridis (ggplot2 option D). Keep its pale end off white-background lines.
@@ -169,6 +169,8 @@ def _caution(result, lang, reason):
     if reason == output_qualification.OPTIMIZER_TERMINATION_HOLD_REASON:
         return ("非収束（計算の正常終了が未確認）のため、推定値・SE・区間の解釈を保留します。"
                 if lang == "ja" else "Non-converged (optimizer termination unverified): estimates, SEs and intervals are withheld.")
+    if reason == output_qualification.REPEATED_CELLS:
+        return output_qualification.REPEATED_MESSAGE
     if reason == output_qualification.JMLE_RANK_DEFICIENT_HOLD_REASON:
         return ("識別不能（線形予測子の構造的階数欠損）が検出されました。連結性またはアンカーを確認するまで比較・誤差解釈を保留します。"
                 if lang == "ja" else "Structurally unidentifiable (rank-deficient JMLE linear predictor): scale comparison and uncertainty are withheld.")
@@ -328,7 +330,11 @@ def wright_rows(result, *, diagnostics=None):
     finite, rows = wright_map_values(people, facets["others"])
     shown = people.loc[finite.index].copy()
     shown["Estimate"] = finite
-    shown = shown[~shown.Person.astype(str).isin(engine._boundary_person_set(result))]
+    held = location_holds(result)
+    persons = engine._boundary_person_set(result) | {level for facet, level in held if facet == "Person"}
+    shown = shown[~shown.Person.astype(str).isin(persons)]
+    if held:
+        rows = rows.loc[~pd.MultiIndex.from_frame(rows[["Facet", "Level"]].astype(str)).isin(held)].copy()
 
     q = MeasureReport(result, diagnostics).qualified if diagnostics is not None else None
     if q is not None and not q.empty:
@@ -358,7 +364,9 @@ def wright_figure(result):
     figure = Figure(figsize=(9, 4.8), layout="constrained")
     left, right = figure.subplots(1, 2, sharey=True, gridspec_kw={"width_ratios": [1, 2.5], "wspace": .08})
     if persons.empty:
-        left.text(.5, .5, "No finite person locations", ha="center", transform=left.transAxes)
+        message = ("Posterior means unverified" if result["config"].get("method") == "MML"
+                   else "No finite person locations")
+        left.text(.5, .5, message, ha="center", transform=left.transAxes)
     else:
         values = persons.to_numpy()
         # Near-identical estimates otherwise produce subpixel bars on the shared logit axis.

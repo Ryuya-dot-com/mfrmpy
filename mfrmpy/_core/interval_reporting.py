@@ -1,6 +1,7 @@
 """Apply current holds and describe retained intervals across output formats."""
 from decimal import Decimal
 
+import numpy as np
 import pandas as pd
 
 from . import contrast_intervals, interval_precision, output_qualification, structural_intervals as intervals
@@ -99,6 +100,21 @@ def interval_table(analysis, entry, *, extended=False, display=False, common_gap
                 note = f"Requested level {pct}%. The fixed-SD MML interval check was unavailable."
             if explanation := _anchor_interval_hold(analysis, str(exc)):
                 note = explanation + " " + note
+    # Reapply to every path, including computed fixed-SD records from older
+    # versions. Preserve structurally withheld contrasts and fixed values.
+    if output_qualification.repeated_cells(analysis["result"]):
+        release = table.CIEligible
+        if release.any():
+            table.loc[release, ["SE", "Lower", "Upper"]] = np.nan
+            table.loc[release, "Interval"] = ""
+            table.loc[release, "Use"] = "Withheld"
+            table.loc[release, "Reason"] = output_qualification.REPEATED_CELLS
+            if "Status" in table:
+                table.loc[release, "Status"] = "unresolved_repeated_ratings"
+            if "CIUse" in table:
+                table.loc[release, "CIUse"] = "withheld"
+            table.loc[release, "CIEligible"] = False
+        note += " " + output_qualification.REPEATED_MESSAGE
     note += contrast_intervals.assignment_support(analysis["result"], entry["settings"], table)
     if entry["settings"].get("difference"):
         facet = entry["settings"]["facet"]
@@ -149,6 +165,8 @@ def _anchor_interval_hold(analysis, reason):
 def brief_hold(analysis, reason, *, fallback='See tables("intervals") for the reason.'):
     if explanation := _anchor_interval_hold(analysis, reason):
         return explanation
+    if reason == output_qualification.REPEATED_CELLS:
+        return output_qualification.REPEATED_MESSAGE
     if reason == output_qualification.MML_DISCONNECTED_HOLD_REASON:
         return "No observed ratings link the groups."
     if reason and ("covariance_change" in reason or "quadrature_score_shift" in reason):

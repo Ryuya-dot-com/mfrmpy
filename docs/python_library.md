@@ -542,13 +542,21 @@ or its stopping rule, call `fit()` again.
 ## Choose what goes into a project
 
 In the 0.5.0 development preview, `save()` stops before writing if the
-input has extra columns, repeated column labels, a custom row index,
-a column-axis name or DataFrame attributes. Version 0.4.1 saves those
+input has extra columns, repeated column labels, unused categorical labels,
+a custom row index, a column-axis name or DataFrame attributes. Version 0.4.1 saves those
 without asking. This check applies to reopening and resaving too.
 Check `check_design(...)["save_input_issues"]` before fitting if you plan
 to save without `include_extra_data=True`.
 It does not anonymize the data. Review identifiers, free text, category
 labels, settings and exported reports separately.
+
+Filtering rows can leave the full roster in a pandas categorical column.
+Before fitting, remove unused labels from an ID column on a working copy
+with `ratings["Person"] = ratings["Person"].cat.remove_unused_categories()`
+if it is categorical. Check any intentional unused scale levels separately.
+The warning reports a count without disclosing the labels. A project saved
+with explicit consent preserves them, even after reopening and saving again
+with consent. A default resave repeats the check.
 
 For example, with a copy of the writing data, keep just the model columns.
 Substitute study IDs for names **before** doing this with real ratings.
@@ -595,6 +603,16 @@ of the person's posterior distribution in logits. The posterior SD
 conditions on fitted calibration values. `PopulationSD` records whether
 the population SD was fixed or estimated, and `Sigma` gives its value.
 
+A blank EAP means that its numerical stability could not be confirmed.
+The two quadrature orders must support the fitted calibration, including
+stationarity and score stability. Each person's posterior mean must also
+change by at most 1% of that person's original posterior SD. A failure
+limited to precision can still leave a checked EAP. An older record with
+a passing maximum change covers all people. A failed maximum without
+individual evidence cannot certify a subset. Inspect the review and
+explicitly refit with adaptive quadrature where supported. These checks
+measure sensitivity and do not bound the continuous integration error.
+
 FairM converts the EAP to expected points at mean reference locations.
 The new table leaves this column blank when the numerical review or
 individual precision is unavailable, or when the rating groups cannot be
@@ -603,6 +621,17 @@ predictions. Never use them to reconstruct a withheld difference.
 The point conversion is nonlinear. Averaging predictions across the
 posterior can change rankings. This table does not implement that second
 quantity or provide a grade, a classification or a score interval.
+
+## Check the observational unit before using intervals
+
+One event is keyed by person and all fitted facet levels. If multiple
+retained rows have the same key, general uncertainty and requested
+rater intervals are withheld, including when reopening earlier results.
+A retained point may still reflect extra weight on duplicated ratings.
+Check the source records before interpreting it. Correct import duplicates
+before fitting. For genuine repeat ratings, review residual dependence and
+model the occasion when appropriate. A new row number alone cannot justify
+independence. No ratings are silently deleted.
 
 ## Save the fit before diagnostics
 
@@ -671,8 +700,8 @@ MML diagnostics retain a same-point check at fitted GH order `q` and `2*q-1`:
 analytic observed information without regularization, positive definiteness,
 inverse residuals, scaled gradients, covariance/score changes, and posterior
 mean/SD stability. General SEs, interval bars, separation, reliability and strata
-are withheld when this evidence is absent or fails. Retained point estimates
-remain visible where structurally reportable. Inspect
+are withheld when this evidence is absent or fails. Person locations also
+require the [posterior mean checks](#read-person-scores). Inspect
 `analysis["result"]["numerical_review"]["reason"]` for the failed checks.
 Displaying or reopening an analysis never refits it or manufactures missing
 evidence. An explicit refit may use a tighter `reltol`, more `quad_points`, or
@@ -1387,7 +1416,9 @@ print(compare(perfect))
 Here `connectivity_ok` is true and the assignment `nullity` is 0.
 All 10 ratings remain in the data. The additional JMLE check finds 8
 informative ratings and one unidentified direction. The general intervals
-and common-scale rankings are withheld. A minus B remains estimable with
+and common-scale rankings are withheld. Locations that can move without
+worsening the likelihood are blank, even when the affected rater used
+both categories. The numerical fit is retained for audit. A minus B remains estimable with
 SE 2. Keep all observed ratings in a real analysis.
 
 Changing the location origin with `noncenter_facet="Rater"` gives the

@@ -139,7 +139,6 @@ def calculate_reliability_series(
     saved_reliability: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Compute the 4 reliability series (Model/Real SE × Sample/Population) with explicit counts and saved provenance."""
-    from mfrmpy._core import engine
 
     result = result or {}
     run_state = output_qualification.run_qualification_state(result)
@@ -214,7 +213,8 @@ def calculate_reliability_series(
                     })
         return pd.DataFrame(fallback_rows)
 
-    q_measures = engine.qualify_measures_for_reporting(measures, result, obs_df=obs_df)
+    from .measure_reporting import MeasureReport
+    q_measures = MeasureReport(result, {"measures": measures, "obs": obs_df}).qualified
     config_facets = list((result.get("config") or {}).get("facet_names") or []) if isinstance(result.get("config"), dict) else []
     observed_facets = [str(f) for f in q_measures["Facet"].dropna().unique()]
     ordered_facets = list(dict.fromkeys([*(["Person"] if "Person" in observed_facets else []), *[f for f in config_facets if f in observed_facets], *observed_facets]))

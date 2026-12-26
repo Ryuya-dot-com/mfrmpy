@@ -1,6 +1,7 @@
 """Observed ordinal likelihood and allocation-based severity contrasts."""
 import hashlib
 import json
+import re
 from collections.abc import Sequence
 from functools import cached_property
 
@@ -137,6 +138,31 @@ class _RaterAllocation:
                    block.data.tobytes(), self._offset[rows].tobytes())
 
 
+def _scale_spec(log_scale, size):
+    # A symbolic expression may depend on free or mutable quantities. Do not
+    # infer its constraints from one numerical evaluation of the graph.
+    if log_scale is None:
+        return "unit"
+    if isinstance(log_scale, (list, tuple)) and not all(np.isscalar(v) for v in log_scale):
+        return "external"
+    if isinstance(log_scale, (list, tuple, np.ndarray)) and np.asarray(log_scale).dtype.kind in "iuf":
+        fixed = np.asarray(log_scale, dtype="<f8")
+        if fixed.shape != (size,) or not np.isfinite(fixed).all():
+            raise ValueError("Supply one finite log scale per rater cell")
+        with np.errstate(over="ignore", under="ignore"):
+            scale = np.exp(fixed)
+        if not np.isfinite(scale).all() or (scale <= 0).any():
+            raise ValueError("Rater scales must be finite and positive")
+        if not fixed.any():
+            return "unit"
+        return "fixed-" + hashlib.sha256(fixed.tobytes()).hexdigest()
+    return "external"
+
+
+def _fixed_scale(spec):
+    return spec == "unit" or re.fullmatch("fixed-[0-9a-f]{64}", spec) is not None
+
+
 class RaterModel(_RaterAllocation):
     """Bound Q/A model. Levels follow the order exposed by unit_levels and raters."""
 
@@ -238,6 +264,7 @@ class RaterModel(_RaterAllocation):
 
         if effects is not None and not set(effects) <= set(self._dimensions):
             raise ValueError(f"Unknown effects; expected dimensions {self._dimensions}")
+        scale_spec = _scale_spec(log_scale, len(self.raters))
         with (pm.Model() if model is None else model) as model:
             model.add_coord("severity_cell", self._cell_labels)
             effects = dict(effects or {})
@@ -253,6 +280,7 @@ class RaterModel(_RaterAllocation):
             logits = self.pymc_logits(effects=effects, severity=severity, coefficients=coefficients,
                                       log_scale=log_scale)
             pm.Data("rating_design_id", self._id)
+            pm.Data("rating_scale_spec", np.frombuffer(scale_spec.encode("ascii"), dtype=np.uint8).astype("int32"))
             pm.Categorical("rating", logit_p=logits, observed=self.y)
         return model
 
@@ -277,16 +305,26 @@ class SeverityContrast:
                    for cell, sign in zip(self._cells, self._signs))
 
     def report(self, trace=None) -> dict:
-        """Report structural location support and optional equal-tailed posterior limits."""
+        """Audit locations conditional on fixed scales and summarize optional draws.
+
+        Without a trace this is a fixed-scale design check. Symbolic rater
+        scales require a separate identification argument for the full model.
+        """
         m = self._model
         support = m._space.contains(m._severity_weights(self._cells))
         status = {True: "observed", False: "assumption_dependent", None: "not_evaluated"}[support]
         result = dict(difference=self.difference, group_difference=self.group_difference,
-                      n_ratings=len(m.y), estimable=support, location_support=status)
+                      n_ratings=len(m.y), estimable=support, location_support=status,
+                      fixed_scale_support=status, scale_spec="design_only")
         if trace is not None:
             prefix = posterior_prefix(trace, "rating_design_id", m._id)
             if prefix + "group_scale_id" in trace.constant_data:
                 raise ValueError("Use the fitted GroupScale to report a group-scale trace")
+            marker = trace.constant_data.get(prefix + "rating_scale_spec")
+            spec = "legacy" if marker is None else bytes(marker.values.tolist()).decode("ascii")
+            result["scale_spec"] = spec
+            if not _fixed_scale(spec):
+                result.update(estimable=None, location_support="scale_unverified")
             result.update(posterior_summary(self._posterior_draws(trace, prefix)))
         return result
 

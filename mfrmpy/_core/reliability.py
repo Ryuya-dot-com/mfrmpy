@@ -8,7 +8,7 @@ from mfrmpy._core import output_qualification
 
 
 CALCULATION_VERSION = "paired-reliability-v2"
-SERIES_CALCULATION_VERSION = "paired-reliability-4series-v1"
+SERIES_CALCULATION_VERSION = "paired-reliability-4series-v2"
 PRECISION_COLUMNS = ("RMSE", "Separation", "Strata", "Reliability")
 
 
@@ -131,6 +131,36 @@ def qualify_saved_reliability(saved, measures=None, *, calibration_hold=False, h
     return out
 
 
+def _facet_covariance(result):
+    """Structural coordinates already include uncertainty from fitting log SD."""
+    from . import engine, mml_fixed_sd_review, numerical_qualification
+
+    record = numerical_qualification.valid_record(result)
+    if not record or not record["passed"] or record.get("covariance") is None:
+        return None
+    cfg = result["config"]
+    targets, jac = mml_fixed_sd_review._targets(cfg, engine.build_param_sizes(cfg))
+    cov = np.asarray(record["covariance"], dtype=float)
+    if cov.shape != (jac.shape[1], jac.shape[1]) or not np.isfinite(cov).all():
+        return None
+    return cov, {(t["facet"], t["level"]): row for t, row in zip(targets, jac, strict=True)
+                 if t["kind"] == "facet"}
+
+
+def _centered_error(mapping, facet, levels):
+    """Trace of the error covariance after the same centering as the estimates."""
+    if mapping is None or len(levels) < 2 or not levels.is_unique:
+        return np.nan
+    cov, rows = mapping
+    try:
+        j = np.stack([rows[facet, label] for label in levels])
+    except KeyError:
+        return np.nan
+    j -= j.mean(axis=0)
+    trace = float(np.sum((j @ cov) * j))
+    return trace if trace > 0 else np.nan
+
+
 def calculate_reliability_series(
     measures: pd.DataFrame | None,
     result: dict | None = None,
@@ -169,6 +199,8 @@ def calculate_reliability_series(
             s_reason = str(srow.get("SavedReliabilityReasonCode", srow.get("ReliabilityReasonCode", "")))
             cur_status = str(srow.get("ReliabilityStatus", "unverified"))
             cur_reason = str(srow.get("ReliabilityReasonCode", "stat.reliability.saved_calculation_unverified"))
+            if method == "MML" and facet != "Person" and not block_reason:
+                cur_status, cur_reason = "unassessable", "stat.reliability.source_measures_unavailable"
             levels = int(srow["Levels"]) if pd.notna(srow.get("Levels")) else 0
             valid_n = int(srow["ValidLevels"]) if pd.notna(srow.get("ValidLevels")) else levels
             for se_mode, se_col in (("model", "ModelSE"), ("fit_adjusted", "RealSE")):
@@ -220,6 +252,7 @@ def calculate_reliability_series(
     ordered_facets = list(dict.fromkeys([*(["Person"] if "Person" in observed_facets else []), *[f for f in config_facets if f in observed_facets], *observed_facets]))
 
     rows: list[dict[str, object]] = []
+    mapping = _facet_covariance(result) if method == "MML" and not block_reason else None
     for facet in ordered_facets:
         sub = q_measures.loc[q_measures["Facet"].astype(str).eq(facet)].copy()
         if sub.empty:
@@ -288,6 +321,9 @@ def calculate_reliability_series(
         else:
             agg_target = f"all_levels ({n_est_avail}/{n_total})"
 
+        centered = method == "MML" and facet != "Person"
+        if centered:
+            trace = _centered_error(mapping, facet, sub.loc[target_mask, "Level"].astype(str))
         infit_target = pd.to_numeric(sub.loc[target_mask, "Infit"], errors="coerce") if "Infit" in sub.columns else pd.Series(np.nan, index=sub.loc[target_mask].index)
 
         for se_mode, se_col in (("model", "ModelSE"), ("fit_adjusted", "RealSE")):
@@ -295,6 +331,13 @@ def calculate_reliability_series(
             se_ok = est_ok & np.isfinite(se_series) & (se_series > 0) & sub["SEUse"].eq("screening_only")
             n_se_avail = int(se_ok.sum())
 
+            if centered:
+                basis_code = "centered_covariance" if se_mode == "model" else "centered_covariance_plus_excess"
+                error = trace
+                if se_mode == "fit_adjusted" and n_target >= 2 and np.isfinite(trace):
+                    # Only excess misfit variance is assumed independent across levels.
+                    extra = se_series.loc[target_mask]**2 - sub.loc[target_mask, "ModelSE"]**2
+                    error += (1 - 1/n_target) * extra.clip(lower=0).sum(skipna=False)
             for dist_basis, ddof_val in (("sample", 1), ("population", 0)):
                 sd_val = rmse_val = true_sd_val = sep_val = strata_val = rel_val = np.nan
                 if n_est_avail >= 2 and n_est_avail == n_target and n_fixed == 0:
@@ -324,10 +367,12 @@ def calculate_reliability_series(
                         status, reason, use_label = "unassessable", "stat.reliability.invalid_measure_pairs", "withheld"
                 elif n_est_avail < 2:
                     status, reason, use_label = "unassessable", "stat.reliability.insufficient_levels", "withheld"
+                elif centered and not np.isfinite(error):
+                    status, reason, use_label = "withheld", "stat.reliability.covariance_unavailable", "withheld"
                 elif mixed:
                     status, reason, use_label = "unassessable", "stat.reliability.mixed_uncertainty_basis", "withheld"
                 else:
-                    ev = float(np.mean(se_series.loc[se_ok] ** 2))
+                    ev = error / (n_target - ddof_val) if centered else float(np.mean(se_series.loc[se_ok] ** 2))
                     rmse_val = float(np.sqrt(ev)) if np.isfinite(ev) and ev > 0 else np.nan
                     if not np.isfinite(mv) or not np.isfinite(ev) or ev <= 0:
                         status, reason, use_label = "unassessable", "stat.reliability.invalid_variance", "withheld"
@@ -354,6 +399,7 @@ def calculate_reliability_series(
                 show_saved_rel = (
                     se_mode == "model"
                     and dist_basis == "sample"
+                    and not centered
                     and np.isfinite(raw_saved_rel)
                     and saved_status in {"diagnostic", ""}
                     and (status != "diagnostic" or not np.isclose(raw_saved_rel, rel_val, atol=1e-6))

@@ -26,6 +26,23 @@ def posterior_summary(draws):
     return dict(mean=float(draws.mean()), low95=float(low), high95=float(high), width95=float(high-low))
 
 
+def variance_ratio_summary(other, baseline):
+    """The half-normal prior leaves positive posterior density at reference SD zero."""
+    for sd in (other, baseline):
+        if (set(sd.dims) != {"chain", "draw"} or not sd.size
+                or not np.isfinite(sd.values).all() or not (sd.values > 0).all()):
+            raise ValueError("Variance ratios require finite positive population SD draws")
+    logs = 2 * (np.log(other) - np.log(baseline))
+    quantiles = np.quantile(logs.values, [.025, .5, .975])
+    with np.errstate(over="ignore", under="ignore"):
+        low, median, high = np.exp(quantiles)
+    if not np.isfinite(high) or low <= 0:
+        raise ValueError("Variance ratio quantiles are outside floating-point range")
+    return dict(mean=np.nan, median=float(median), log_median=float(quantiles[1]),
+                low95=float(low), high95=float(high), width95=float(high-low),
+                mean_status="undefined_inverse_second_moment")
+
+
 def _membership(index, n):
     return sparse.csr_matrix((np.ones(len(index)), (np.arange(len(index)), index)), shape=(len(index), n))
 
@@ -128,6 +145,7 @@ class GroupScale:
 
         The location check holds standardized deviations and group SDs fixed.
         It does not test distribution shape, variance identification or anchor validity.
+        Variance ratios use quantiles on the log scale. Their mean is undefined.
         """
         if group not in self.groups[1:]:
             raise ValueError("Choose an observed nonreference group")
@@ -164,11 +182,11 @@ class GroupScale:
             baseline = sd.sel(population_group=ref, drop=True)
             other = sd.sel(population_group=group, drop=True)
             draws = [mu.sel(population_group=group, drop=True)-mu.sel(population_group=ref, drop=True),
-                     baseline, other, (other/baseline)**2]
+                     baseline, other, None]
             if contrast is not None:
                 draw = contrast._posterior_draws(trace, prefix) if target.any() else 0. * other
                 draws.append(draw)
             for row, sample in zip(rows, draws, strict=True):
-                row.update(posterior_summary(sample))
+                row.update(variance_ratio_summary(other, baseline) if sample is None else posterior_summary(sample))
         return pd.DataFrame(rows).assign(group=group, reference=ref, n_ratings=len(m.y),
                                          invariant_raters=[self.invariant_raters] * len(rows))

@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from ._group_scale import GroupScale
-from ._rater_model import RaterModel, _pair
+from ._rater_model import RaterModel, _fixed_scale, _pair
 
 
 def _saved_results(saved, names):
@@ -22,17 +22,27 @@ def _saved_results(saved, names):
     return saved.set_index("scenario").to_dict(orient="index")
 
 
-def _restore(record, identity):
+def _restore(record, identity, *, ratio=False):
     if record["comparison_id"] != identity:
-        raise ValueError("Saved result has a different scenario, design or comparison target")
-    values = {k: record[k] for k in ("mean", "low95", "high95", "width95")}
+        message = "Saved result has a different scenario, design or comparison target"
+        if ratio:
+            message += ". Recompute variance ratio quantiles from the original draws."
+        raise ValueError(message)
+    center = "median" if ratio else "mean"
+    if ratio and not pd.isna(record["mean"]):
+        raise ValueError("A saved variance ratio mean is undefined. Recompute quantiles from the original draws.")
+    values = {k: record.get(k, np.nan) for k in (center, "low95", "high95", "width95")}
     if all(pd.isna(v) for v in values.values()):
         return {}
     if any(not isinstance(v, Real) or isinstance(v, bool) or not np.isfinite(v) for v in values.values()):
-        raise ValueError("Saved posterior summary requires finite mean, limits and width")
+        raise ValueError("Saved posterior summary requires a finite center, limits and width")
     lo, hi = values["low95"], values["high95"]
     if hi < lo or values["width95"] < 0 or not np.isclose(values["width95"], hi-lo, rtol=1e-10, atol=1e-12):
         raise ValueError("Saved posterior limits and width disagree")
+    if ratio:
+        if not 0 < lo <= values["median"] <= hi:
+            raise ValueError("Invalid saved variance ratio quantiles")
+        values.update(log_median=float(np.log(values["median"])), mean_status="undefined_inverse_second_moment")
     return dict(**values, posterior_source=record.get("posterior_source", "saved summary"))
 
 
@@ -64,6 +74,7 @@ def compare_assumptions(ratings: pd.DataFrame, scenarios: Mapping[str, RaterMode
     records = _saved_results(saved, set(scenarios))
     if set(traces) & records.keys():
         raise ValueError("Supply either a trace or a saved row for each scenario")
+    ratio = target == "variance_ratio"
     rows, evidence = [], []
     common_axis = None
     for name, spec in scenarios.items():
@@ -96,11 +107,24 @@ def compare_assumptions(ratings: pd.DataFrame, scenarios: Mapping[str, RaterMode
             report = contrast.report(trace)
             report["support"] = report["location_support"]
         key = [name, target, groups, raters, m._roles, m._unit_columns, m._source_columns, spec._id.tolist()]
+        if ratio:
+            key.append("log_ratio_quantiles_v1")
+        scale_spec = report.get("scale_spec", "unit")
+        if not grouped:
+            if name in records:
+                scale_spec = records[name].get("scale_spec", "legacy")
+                if not isinstance(scale_spec, str):
+                    raise ValueError("Invalid saved scale specification")
+                if not _fixed_scale(scale_spec) and (scale_spec != "design_only"
+                                                     or not pd.isna(records[name]["mean"])):
+                    report["support"] = "scale_unverified"
+            if scale_spec not in {"legacy", "design_only"}:
+                key.append(scale_spec)
         digest = hashlib.sha256(json.dumps(key, sort_keys=True, ensure_ascii=False).encode())
         digest.update(m._event_keys.astype("<u8", copy=False).tobytes())
         identity = digest.hexdigest()
         if name in records:
-            report.update(_restore(records[name], identity))
+            report.update(_restore(records[name], identity, ratio=ratio))
         matches = None
         if contrast is not None:
             matches = np.isin(m.row_position, contrast.direct_rows())
@@ -115,9 +139,17 @@ def compare_assumptions(ratings: pd.DataFrame, scenarios: Mapping[str, RaterMode
                          mean=report.get("mean", np.nan), low95=report.get("low95", np.nan),
                          high95=report.get("high95", np.nan), width95=report.get("width95", np.nan),
                          comparison_id=identity, posterior_source=source))
+        if ratio:
+            rows[-1].update(median=report.get("median", np.nan), log_median=report.get("log_median", np.nan),
+                            mean_status="undefined_inverse_second_moment")
+        elif raters:
+            rows[-1].update(scale_spec=scale_spec, fixed_scale_support=report.get("fixed_scale_support", report["support"]))
     summary = pd.DataFrame(rows).astype({"n_direct_ratings": "Int64", "finite_unit_mean_estimable": "boolean"})
     base = summary.loc[summary.scenario.eq(baseline)].iloc[0]
     summary["mean_change"] = summary["mean"] - base["mean"]
+    if ratio:
+        summary["median_change"] = summary["median"] - base["median"]
+        summary["log_median_change"] = summary["log_median"] - base["log_median"]
     summary["support_changed"] = summary.support.ne(base.support)
     refs = pd.concat(evidence, ignore_index=True).astype({"direct_match": "boolean"})
     return {"summary": summary, "ratings": refs}

@@ -7,7 +7,7 @@ import numpy as np
 import pandas as pd
 from scipy.special import softmax
 
-from mfrmpy._core import desktop_analysis, engine, joint_interaction, mml_support, output_qualification, project, reporting_facts
+from mfrmpy._core import desktop_analysis, engine, joint_interaction, mml_support, numerical_qualification, output_qualification, project, reporting_facts
 
 
 def _baseline_values(analysis, profile, step_facet, interaction_pairs, masked):
@@ -121,6 +121,9 @@ def category_design(analysis, *, levels, theta=0.0, joint=False):
         joint_interval_reason = cell.Reason
     elif not hold:
         values, hold = _baseline_values(analysis, profile, step_facet, interaction_pairs, masked)
+
+    if not hold:
+        hold = numerical_qualification.prediction_hold(result, record if joint else None)
 
     first = int(result["prep"]["rating_min"])
     for step in range(1, n):

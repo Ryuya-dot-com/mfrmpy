@@ -550,6 +550,8 @@ def publication_reliability_table(
         "Basis": series["ReliabilityBasisCode"].map({
             "eap_posterior_sd": "EAP posterior SD",
             "se_variance_correction": "SE variance subtraction",
+            "centered_covariance": "Centered MML covariance",
+            "centered_covariance_plus_excess": "Centered MML covariance + independent excess",
         }).fillna("Unverified"),
         "Use": series["Use"].astype(str),
         "SupportsFormalInference": series["SupportsFormalInference"].astype(bool),
@@ -566,7 +568,9 @@ def publication_reliability_table(
         "Four descriptive precision series per facet: SEMode = model (ModelSE) vs fit_adjusted "
         "(RealSE = ModelSE * sqrt(max(Infit, 1))) crossed with DistributionBasis = sample (ddof=1) vs population (ddof=0). "
         "All derived separation/reliability indices are exploratory summaries (Use = screening_only; SupportsFormalInference = FALSE) "
-        "and do not propagate inter-estimate covariance. "
+        "for screening. MML facets use the centered covariance trace divided by the same denominator "
+        "as the observed variance. Fit adjustment adds independent excess variance before centering. "
+        "JMLE uses mean squared SE without inter-estimate covariance. "
         "EstimateAvailable, SEAvailable, ExcludedLevels and AggregationTarget state the exact calculation scope; "
         "JMLE extreme-score boundary persons without finite estimates are excluded explicitly rather than silently dropped. "
     )

@@ -2,6 +2,19 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev8
+
+- Report population variance ratios by median and equal-tailed limits on
+  the log scale. Recompute from draws to replace earlier divergent means.
+- Record fixed or external rater scales with PyMC draws. Symbolic scales
+  and unmarked draws only support a conditional design audit.
+- Require stable MML calibration at both integration orders before returning
+  conditional score probabilities, including after reopening a project.
+- Center MML facet error covariance using the same denominator as the
+  observed variance. Person EAP and conventional JMLE summaries are unchanged.
+- Condition expected JMLE agreement on each observed panel total. The old
+  fitted-person calculation is available separately as `PlugInExactPct`.
+
 ### 0.5.0.dev7
 
 - Withhold ordinary MML locations and requested contrasts that move along

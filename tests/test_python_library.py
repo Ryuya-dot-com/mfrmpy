@@ -837,7 +837,7 @@ def test_category_design_probabilities_and_severity_contrasts(model, tmp_path, m
                 rows.append((person, f"R{rater}", f"T{task}", score))
     data = pd.DataFrame(rows, columns=["Person", "Rater", "Task", "Score"])
     args = settings(model, "MML") | dict(rating_min=2, rating_max=4, noncenter_facet="Task",
-                                         positive_facets=["Rater"])
+                                         reltol=1e-11, positive_facets=["Rater"])
     fit = mfrmpy.fit(data, outputs="standard", **args, joint_settings=dict(facet_a="Rater", facet_b="Task"))
     path = tmp_path / "category-design.mfrm"
     fit.save(path)

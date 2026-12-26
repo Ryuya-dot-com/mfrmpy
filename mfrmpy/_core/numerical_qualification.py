@@ -75,6 +75,12 @@ def compute(result, *, retain_fixed=False):
         checks, covariance = structural_intervals._assess(dict(
             boundary=evaluated["structural_boundary"], calculations=rows,
             coordinates=prepared["coordinates"], optimizer_success=bool(result["opt"].success)))
+        rank = evaluated["structural_boundary"]["structural_design_rank"]
+        if 0 < rank < len(prepared["coordinates"]):
+            # A profile invariant to aliasing can still be checked on the
+            # identifiable subspace. Never use this to release the full SEs.
+            record["profile_checks"] = _projected_checks(
+                rows, evaluated["structural_boundary"], prepared["coordinates"], bool(result["opt"].success))
         checks.extend(_posterior_checks(rows, record))
         passed = all(row["passed"] for row in checks)
         record.update(passed=passed, checks=checks,
@@ -93,6 +99,53 @@ def compute(result, *, retain_fixed=False):
         record["reason"] = str(exc)
     record["record_hash"] = engine.stable_json_fingerprint(record, 64)
     return record
+
+
+def _projected_checks(rows, boundary, coordinates, success):
+    rank = boundary["structural_design_rank"]
+    info = np.asarray(rows[0]["information"])
+    if info.ndim != 2 or not np.isfinite(info).all():
+        return []
+    values, vectors = np.linalg.eigh(info)
+    tol = np.finfo(float).eps * max(abs(values)) * len(values) * 64
+    if values[-rank] <= tol or max(abs(values[:-rank])) > tol:
+        return []
+    basis = vectors[:, -rank:]
+    reduced = []
+    for row in rows:
+        h, g = np.asarray(row["information"]), np.asarray(row["gradient"])
+        if (h.shape != info.shape or not np.allclose(basis @ (basis.T @ h), h, rtol=0, atol=tol)
+                or not np.allclose(basis @ (basis.T @ g), g, rtol=0, atol=1e-8)):
+            return []
+        reduced.append(dict(points=row["points"], information=basis.T @ h @ basis,
+                            gradient=basis.T @ g))
+    checks, _ = structural_intervals._assess(dict(
+        calculations=reduced, coordinates=basis.T @ coordinates,
+        optimizer_success=success, boundary=boundary))
+    return [row for row in checks if row["check"].startswith("GH") or row["check"] == "quadrature_score_shift"]
+
+
+def prediction_hold(result, joint=None):
+    """Check the point used by a conditional prediction, independently of posterior SD and SE."""
+    cfg = result["config"]
+    if cfg["method"] != "MML":
+        return ""
+    record = joint if joint is not None else valid_record(result) or {}
+    points = ([row["points"] for row in joint["calculations"]] if joint is not None
+              else record.get("points", ()))
+    checks = {row["check"]: row["passed"] for row in record.get("checks", ())}
+    if checks.get("structural_identification") is False:
+        checks.update({row["check"]: row["passed"] for row in record.get("profile_checks", ())})
+    required = ["optimizer_termination", "quadrature_score_shift"]
+    for q in points:
+        required.extend([f"GH{q}:positive_information", f"GH{q}:inverse_residual", f"GH{q}:scaled_gradient"])
+        if cfg.get("estimate_population_sd"):
+            required.append(f"GH{q}:population_sd_stationarity")
+    failures = [name for name in required if checks.get(name) is not True]
+    if len(points) != 2 or failures:
+        return ("Conditional probabilities withheld. Refit with verified MML stationarity and "
+                "quadrature stability. Missing or failed checks: " + ", ".join(failures or ["two orders"]))
+    return ""
 
 
 def _posterior_checks(rows, record):

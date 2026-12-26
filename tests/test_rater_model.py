@@ -188,8 +188,21 @@ def test_group_scale_pymc_likelihood_and_trace_identity():
     with pytest.raises(ValueError, match="fitted GroupScale"):
         compare_assumptions(rows, {"wrong": m}, **target, traces={"wrong": trace})
     sd = trace.posterior["population_sd"]
-    np.testing.assert_allclose(report.at["variance_ratio", "mean"],
-                               ((sd.sel(population_group="A") / sd.sel(population_group="B"))**2).mean())
+    log_ratio = 2 * np.log(sd.sel(population_group="A") / sd.sel(population_group="B"))
+    assert pd.isna(report.at["variance_ratio", "mean"])
+    np.testing.assert_allclose(report.at["variance_ratio", "median"], np.exp(np.median(log_ratio)))
+    args = dict(target="variance_ratio", group_difference=("A", "B"))
+    scenarios = {"R1": scale}
+    ratios = compare_assumptions(rows, scenarios, **args, traces={"R1": trace})["summary"]
+    assert ratios.loc[0, "median_change"] == 0 and pd.isna(ratios.loc[0, "mean_change"])
+    from io import StringIO
+    saved = pd.read_csv(StringIO(ratios.to_csv(index=False)))
+    restored = compare_assumptions(rows, scenarios, **args, saved=saved)["summary"]
+    np.testing.assert_allclose(restored["median"], ratios["median"])
+    with pytest.raises(ValueError, match="undefined"):
+        compare_assumptions(rows, scenarios, **args, saved=saved.assign(mean=10.))
+    with pytest.raises(ValueError, match="quantiles"):
+        compare_assumptions(rows, scenarios, **args, saved=saved.assign(median=0.))
     with pytest.raises(ValueError, match="scale specification"):
         m.group_scale(reference="B", invariant_raters=["R3"]).report("A", trace=trace)
 
@@ -339,3 +352,33 @@ def test_pymc_workflow_prior_and_diagnostic_hold(monkeypatch, tmp_path):
     stats["diverging"][0, 0] = True
     trace = xr.DataTree.from_dict({"posterior": posterior, "sample_stats": stats})
     assert "divergences" in wf.diagnostics(trace)["hold"]
+
+
+def test_symbolic_scales_and_unmarked_draws_cannot_certify_location():
+    pm = pytest.importorskip("pymc", minversion="6.4")
+    import pytensor.tensor as pt
+    import xarray as xr
+
+    rows = ratings()
+    m = model(rows, units={"ability": "work"})
+    cc = m.contrast(("R3", "R1"))
+    assert cc.report()["estimable"]
+    with pm.Model() as model_graph:
+        log_scale = pm.Normal("log_scale", shape=len(m.raters))
+        m.pymc_model(model=model_graph, log_scale=log_scale - pt.mean(log_scale))
+        prior = pm.sample_prior_predictive(draws=3, random_seed=13)
+    def trace(data):
+        return xr.DataTree.from_dict({"posterior": prior.prior.to_dataset(), "constant_data": data})
+    info = prior.constant_data.to_dataset()
+    for metadata in [info, info.drop_vars("rating_scale_spec")]:
+        draws = trace(metadata)
+        report = cc.report(draws)
+        assert report["fixed_scale_support"] == "observed" and report["estimable"] is None
+        assert report["location_support"] == "scale_unverified"
+        args = dict(target="severity_difference", difference=("R3", "R1"))
+        saved = compare_assumptions(rows, {"one": m}, **args, traces={"one": draws})["summary"]
+        restored = compare_assumptions(rows, {"one": m}, **args, saved=saved)["summary"]
+        assert saved.loc[0, "support"] == restored.loc[0, "support"] == "scale_unverified"
+        assert saved.loc[0, "mean"] == restored.loc[0, "mean"]
+    fixed = m.pymc_model(log_scale=np.arange(len(m.raters)) / 10)
+    assert bytes(fixed["rating_scale_spec"].get_value().tolist()).startswith(b"fixed-")

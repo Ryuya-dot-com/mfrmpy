@@ -34,7 +34,8 @@ def test_archived_examples_match_original_posteriors_and_ratings(monkeypatch):
                                        rtol=0, atol=1e-14)
         if name == "between_panels":
             assert summary.n_direct_ratings.tolist() == [6, 0, 0]
-            assert summary.support.tolist() == ["observed", "assumption_dependent", "assumption_dependent"]
+            assert summary.fixed_scale_support.tolist() == ["observed", "assumption_dependent", "assumption_dependent"]
+            assert summary.support.eq("scale_unverified").all()
             refs = result["ratings"]
             direct = data.iloc[refs.loc[refs.direct_match, "row_position"]]
             assert set(zip(direct.Script, direct.Rater)) == {(s, r) for s in "BCD" for r in ("A1", "A2")}

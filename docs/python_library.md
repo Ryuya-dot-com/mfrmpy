@@ -2400,6 +2400,12 @@ work-ID column for globally shared works when the same latent level is intended.
   on population assumptions. Inspect chain diagnostics before interpreting the interval.
   Preserve the labelled posterior and `constant_data` groups when saving draws.
   A design identifier checks the observed measurement and coefficient axes on reload.
+  The location audit assumes known rater scales. With a symbolic `log_scale` or
+  older draws lacking scale metadata, `location_support="scale_unverified"`
+  and `estimable=None`. The conditional design result is in `fixed_scale_support`.
+  Reciprocal changes in two rater scales can reverse a severity contrast while
+  preserving every observed probability. Justify identification in the full
+  model before interpreting a posterior difference or its sign.
 
 ### Check priors, replicated ratings and sensitivity in two schools
 
@@ -2536,7 +2542,12 @@ so the report uses the same invariance constraints as the fit.
 
 `not_evaluated` marks an audit exceeding the reduced rank calculation limit.
 `mean`, `low95`, `high95` and `width95` summarize posterior draws conditional on
-the chosen scale. Preserve `constant_data` alongside the labelled posterior
+the chosen scale. For `variance_ratio`, the reference SD has positive posterior
+density near zero under the half-normal prior. Its inverse second moment is
+infinite, so `mean` and `mean_change` stay blank. Use `median`, `low95`,
+`high95` and `median_change`. Quantiles are interpolated on twice the log SD
+difference and transformed back. `log_median_change` compares log medians.
+Recompute from draws when a saved summary contains only the old mean. Preserve `constant_data` alongside the labelled posterior
 when reloading. A report checks the reference, invariance assumptions and
 measurement data against the fitted specification. See the [two-school comparison](../examples/peer_pymc/group_scale.py)
 and [all seven audit conditions and four sampled fits](../examples/peer_pymc/group_scale_results.csv).
@@ -2623,6 +2634,12 @@ print(d["categories"])  # B (ability weight) and conditional probability
 z = d["A"] @ d["terms"]["Estimate"] + d["categories"]["B"] * d["theta"]
 np.testing.assert_allclose(softmax(z), d["categories"]["Probability"])
 ```
+
+Check `withheld_reason` first. An MML profile needs numerical evidence at
+both quadrature orders for the calibration it uses. A failed stationarity
+or score stability check leaves the coefficients and probabilities blank.
+Refit with tighter optimizer settings or a finer rule, then check again.
+A posterior SD failure alone does not invalidate a fixed-theta prediction.
 
 For rubric score `s`, the ability weight is `k = s - rating_min`. A difficulty
 or severity has weight `−k`. A facet in `positive_facets` has weight `+k`.
@@ -4620,6 +4637,13 @@ fields:
   `DistributionBasis` (`sample` ddof=1 vs `population` ddof=0), alongside `Levels`,
   `EstimateAvailable`, `SEAvailable`, `ExcludedLevels`, `AggregationTarget`,
   `Use` and `SupportsFormalInference = False`.
+  For MML facets with n levels, the error variance is the trace of the
+  centered level covariance divided by n − ddof, matching the observed variance.
+  The structural covariance includes fitted SD uncertainty where applicable.
+  Fit adjustment adds the excess of RealSE squared over ModelSE squared
+  as independent errors before centering. Without qualified covariance the
+  index is withheld. These are screening assumptions. For JMLE the conventional
+  mean squared SE remains in use. Person EAP summaries are unchanged.
   Rater separation describes how distinguishable the fitted severity levels
   are relative to their SEs. Strata, `(4 * Separation + 1) / 3`, is a
   continuous conversion of that index. Use the agreement table to describe
@@ -4631,8 +4655,14 @@ fields:
   and interval Krippendorff's alpha, and a table of shared contexts and score
   differences for each element pair. Alpha uses the pooled score distribution
   and only contexts with two or more distinct elements (`PairableUnits`).
-  Model-expected agreement uses fitted probabilities conditional on the work
-  measure under independent scoring and is subject to calibration holds.
+  For eligible JMLE RSM and PCM fits, `ExpectedExactPct` conditions on each
+  shared context's total across its observed panel. This removes the person
+  parameter while retaining fitted facet and step effects. Each observed
+  pair contributes once. The total determines agreement for two binary ratings,
+  leaving no test of fit. `PlugInExactPct` retains the older independent product
+  of fitted probabilities for comparison. Reusing person scores can inflate it.
+  Both columns respect calibration holds. Neither estimates repeat scoring
+  accuracy for new work.
   Each person and combination of facet levels must identify a single
   rating. Otherwise the agreement table gives a reason for withholding
   observed and expected agreement and alpha, including in reopened projects.

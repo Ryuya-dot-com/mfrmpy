@@ -566,6 +566,9 @@ def _agreement_and_alpha_tables(analysis) -> list[tuple[str, pd.DataFrame, str]]
     if not has_ia and not has_alpha:
         return []
 
+    from . import conditional_agreement
+
+    conditional = {}
     cal_hold = bool(reporting_facts.current_manuscript_hold(result))
     facet_names = list(result.get("config", {}).get("facet_names", []) or [])
     rows = []
@@ -617,13 +620,20 @@ def _agreement_and_alpha_tables(analysis) -> list[tuple[str, pd.DataFrame, str]]
             exact_pct = exp_pct = adj_pct = mad = corr = contexts = total_pairs = np.nan
             elements = int(r_al["Elements"]) if pd.notna(r_al.get("Elements")) else np.nan
 
+        if not cal_hold and not ia_row.empty and pd.notna(total_pairs):
+            calculated = conditional_agreement.conditional_percentages(
+                result, facet, ia_pairs.get(facet), total_pairs)
+            if calculated is not None:
+                conditional[facet] = calculated
         rows.append({
             "Facet": str(facet),
             "Elements": elements,
             "SharedContexts": contexts,
             "ComparedPairs": total_pairs,
             "ExactPct": exact_pct,
-            "ExpectedExactPct": exp_pct,
+            "ExpectedExactPct": conditional[facet][0] if facet in conditional else np.nan,
+            "ExpectationBasis": "shared_context_total" if facet in conditional else "withheld",
+            "PlugInExactPct": exp_pct,
             "AdjacentPct": adj_pct,
             "MeanAbsDiff": mad,
             "MeanCorr": corr,
@@ -645,9 +655,8 @@ def _agreement_and_alpha_tables(analysis) -> list[tuple[str, pd.DataFrame, str]]
                     total_zero_corr += int(((n_s > 0) & c_s.isna()).sum())
         note = (
             "Observed exact and adjacent (+/-1 category) agreement percentages across shared rating contexts, "
-            "model-expected exact agreement percentage under independence given fitted category probabilities, "
             "and Krippendorff's alpha (ordinal, interval, nominal). Agreement describes raw-score consistency "
-            "across overlapping assignments; it does not adjust for severity differences or replace MFRM separation."
+            "across overlapping assignments. It does not replace MFRM separation. " + conditional_agreement.NOTE
         )
         if total_zero_corr > 0:
             note += (
@@ -680,7 +689,9 @@ def _agreement_and_alpha_tables(analysis) -> list[tuple[str, pd.DataFrame, str]]
                 "Element2": raw_pairs["Element2"].astype(str),
                 "SharedContexts": pd.to_numeric(raw_pairs["N"], errors="coerce").astype("Int64"),
                 "ExactPct": (100.0 * pd.to_numeric(raw_pairs["Exact"], errors="coerce")).round(2),
-                "ExpectedExactPct": (
+                "ExpectedExactPct": conditional[primary][1] if primary in conditional else np.nan,
+                "ExpectationBasis": "shared_context_total" if primary in conditional else "withheld",
+                "PlugInExactPct": (
                     pd.Series(np.nan, index=raw_pairs.index, dtype=float)
                     if cal_hold
                     else (100.0 * pd.to_numeric(raw_pairs["ExpectedExact"], errors="coerce")).round(2)
@@ -692,7 +703,7 @@ def _agreement_and_alpha_tables(analysis) -> list[tuple[str, pd.DataFrame, str]]
             })
             pair_note = (
                 f"Pairwise observed and model-expected agreement across shared contexts for {primary}. "
-                "Pairs without shared contexts are omitted."
+                "Pairs without shared contexts are omitted. " + conditional_agreement.NOTE
             )
             p_zero_corr = int(
                 (pd.to_numeric(raw_pairs["N"], errors="coerce").fillna(0).gt(0) & pd.to_numeric(raw_pairs["Corr"], errors="coerce").isna()).sum()

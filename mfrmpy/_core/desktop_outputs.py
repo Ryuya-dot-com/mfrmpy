@@ -9,7 +9,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from . import anchor_sensitivity, basic_analysis as basic, engine, interval_reporting, output_qualification, project, rater_dff
-from .desktop_analysis import current_tables as current_tables, saved_pca_hold
+from .desktop_analysis import current_tables as current_tables, saved_pca_hold, pca_axis_holds
 from . import interval_precision, visual_maps as maps
 from .measure_reporting import MeasureReport, fair_scores
 from . import contrast_intervals, joint_interaction as joint
@@ -1299,7 +1299,12 @@ def _pca_loadings_figure(analysis, *, facet=None, top_n=30, view=None):
         pca = diagnostics.get('pca')
         reason = diagnostics.get('pca_reason', '')
     frame = pca.get('loadings') if isinstance(pca, dict) else None
-    if (view != 'pc1' and isinstance(frame, pd.DataFrame) and {'PC1', 'PC2'} <= set(frame)
+    holds = pca_axis_holds(pca) if isinstance(pca, dict) else {}
+    if "PC1" in holds or ("PC2" in holds and view == "circle"):
+        fig = Figure(figsize=(9, 3), layout='constrained')
+        _empty(fig.subplots(), "Loadings withheld for unresolved or zero eigenvalues. See the residual PCA table.")
+        return maps.style_figure(fig)
+    if ('PC2' not in holds and view != 'pc1' and isinstance(frame, pd.DataFrame) and {'PC1', 'PC2'} <= set(frame)
             and len(pca.get('eigenvalues', ())) >= 2 and np.sum(pca['eigenvalues']) > 0):
         circle = _pca_circle(pca, facet, top_n)
         if circle is not None:

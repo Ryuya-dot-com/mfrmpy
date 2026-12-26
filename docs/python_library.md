@@ -668,6 +668,18 @@ Already computed sections are reused. Choose any combination of:
 
 The `"standard"` selection includes measures, agreement and scorefile, plus
 PCA if `compute_pca=True`. This is the default for `analysis.diagnose()`.
+
+Residual PCA withholds individual axes with numerically tied or zero
+eigenvalues. Projection columns give the diagonal of the projector onto
+a positive tied eigenspace. They are invariant to rotations within that
+space. A distinct numerical eigenvalue does not imply sampling stability.
+
+For JMLE, public facet-level measure tables use the joint information
+under the fitted constraints. `ConditionalSE` holds other estimates fixed.
+If joint precision cannot be verified, the screening interval is withheld.
+Person errors and conventional JMLE separation summaries keep their
+existing definitions. Use a requested contrast for a difference between
+levels. Overlap of individual intervals is not a test of the difference.
 Use `outputs=[]` to request only a supplementary analysis.
 The analysis retains computed sections, and `summary()` lists computed and
 pending outputs. While measures are pending, `MeasuresHint` shows how to
@@ -974,14 +986,19 @@ report = check_rating_schedule(schedule, unit="Speaker", work="Recording", obser
 
 Read `difference=[a, b]` as a minus b. Window order follows first appearance
 in playback order. Tasks sort by ID and exposures sort numerically.
-The rank check adjusts for task,
-exposure and window, with one free effect per speaker or recording.
+The rank check adjusts for task, exposure, window and the number of
+previous plays of the same recording, with one free effect per speaker
+or recording. The generated `Replay` column starts at zero. The audit
+recomputes `replay_counts` on retained presentations. Exclude a row only
+if the recording was not heard. A heard but unscored play may affect the
+next response and needs a separate sensitivity analysis.
 Pass `production_order="ProductionPosition"` to include recording order
 as another categorical effect. If everyone records A, B, C in that order,
 the task C minus A difference is confounded with recording position.
 `position_counts` gives presentation counts for each observed combination.
-A recording-level window comparison can use a chain of repeated clips.
-Missing all three late replays breaks that chain in this example.
+A recording-level window comparison using only early originals and late
+repeats confounds window with replay. The old check assuming no replay
+effect remains in `estimable_without_replay`.
 `estimable` reports structural identification under this additive design;
 a null value means the numerical size limit was reached. Effect sizes and
 uncertainty require scored observations.
@@ -2535,7 +2552,7 @@ so the report uses the same invariance constraints as the fit.
 
 | Report field or target | Interpretation |
 |---|---|
-| `population_mean_difference` | Target mean minus reference mean. `linked` tests whether a compensating shift in rater or rubric parameters can conceal this mean difference, holding centered unit deviations and SDs fixed. `unlinked` means such a shift exists. A proper prior can still give an interval. |
+| `population_mean_difference` | Target minus reference. `location_support` checks for compensation by rater and rubric shifts holding deviations and SDs fixed. If linked, the additional local check allows group SDs to vary. `distribution_unverified` means this second check failed or exceeded its budget. `local_only` under `marginal_support` indicates local evidence at design probes using category probabilities and available repeated-score moments. Even a passing check cannot prove global uniqueness or mean ordering. A proper prior can still give an interval. |
 | `finite_unit_mean_estimable` | For that same direction, can the **average of the observed units** be compared with each unit level completely free? Each distinct unit has equal weight irrespective of its number of ratings. This stronger check can fail even when a common distribution within each group links its mean. |
 | `reference_sd`, `group_sd`, `variance_ratio` | The SD of each population and the target/reference **variance** ratio computed in each draw. Their interpretation depends on the normal population model and the information in repeated ratings. Location rank gives no verdict on variance precision or identification. |
 | `relative_severity_difference` | The requested rater difference in the target group minus that difference in the reference. `observed` is conditional on the specified measurement equalities. If both raters are declared invariant, the difference is exactly zero by construction. Omit `difference` for population targets alone. |
@@ -3360,6 +3377,14 @@ for title, cells, note in screen.tables("bias"):
     print(cells.to_string(index=False))
     print(note)
 ```
+
+For MML, each local shift integrates all responses for a person together,
+holding the main calibration fixed. Expected scores use the unshifted
+posterior. The cell SE uses marginal observed information. A failed
+comparison across integration orders withholds the shift. Recompute
+older plug-in tables with the diagnostic call above. The one-cell LR
+reference is exploratory and ignores calibration error and multiple testing.
+For JMLE the calculation holds estimated abilities fixed.
 
 Read `Use` before interpreting a cell. With the default rater coding,
 positive `BiasSize` means stricter scoring in logits and a negative

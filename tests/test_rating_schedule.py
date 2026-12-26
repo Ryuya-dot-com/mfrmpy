@@ -42,7 +42,9 @@ def test_written_works_generate_and_audit_with_unequal_loads():
         return next(c for c in part["contrasts"] if c["unit"] == "work"
                     and c["difference"] == ["end", "start"] and c["factor"] == "window")
     path = end_versus_start(report["planned"])
-    assert path["estimable"] and len(path["path"]) == 2
+    assert path["estimable_without_replay"] and len(path["path"]) == 2
+    assert not path["estimable"] and "replay" in path["reason"]
+    assert schedule.Replay.tolist() == schedule.groupby("Submission").cumcount().tolist()
     assert end_versus_start(report["observed"])["estimable"] is False
 
 

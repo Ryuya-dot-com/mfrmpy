@@ -977,6 +977,22 @@ def saved_pca_hold(analysis, facet=None):
     return ""
 
 
+def pca_axis_holds(pca):
+    """Columns in an unresolved eigenspace can rotate without changing C."""
+    ev = np.asarray(pca.get("eigenvalues", ()), dtype=float)
+    if not len(ev):
+        return {}
+    tol = np.sqrt(np.finfo(float).eps) * max(1., ev[0])
+    holds = {}
+    start = 0
+    for end in [*(np.flatnonzero(np.abs(np.diff(ev)) > tol) + 1), len(ev)]:
+        if end - start > 1 or ev[start] <= tol:
+            for i in range(start, end):
+                holds[f"PC{i+1}"] = (start, int(end))
+        start = int(end)
+    return holds
+
+
 def _pca_tables(analysis) -> list[tuple[str, pd.DataFrame, str]]:
     if "result" not in analysis:
         return []
@@ -1002,6 +1018,7 @@ def _pca_tables(analysis) -> list[tuple[str, pd.DataFrame, str]]:
     vp = np.asarray(pca["variance_pct"], dtype=float)
     cum = np.cumsum(vp)
     stab = pca.get("stability", {}) if isinstance(pca.get("stability"), dict) else {}
+    holds = pca_axis_holds(pca)
     k = min(10, len(ev))
     ev_rows = []
     for idx in range(k):
@@ -1025,6 +1042,9 @@ def _pca_tables(analysis) -> list[tuple[str, pd.DataFrame, str]]:
             ),
             "Flags": str(stab.get("SensitivityFlagSummary", "")) if idx == 0 else "",
         }
+        if row["Component"] in holds:
+            row["StabilityStatus"] = "Axis withheld"
+            row["Flags"] = "Eigenvalue unresolved or zero. Interpret the subspace only."
         ev_rows.append(row)
 
     ev_note = (
@@ -1037,6 +1057,18 @@ def _pca_tables(analysis) -> list[tuple[str, pd.DataFrame, str]]:
 
     loadings = pca.get("loadings")
     if isinstance(loadings, pd.DataFrame) and not loadings.empty and "PC1" in loadings.columns:
+        projections = {}
+        for start, end in sorted(set(holds.values())):
+            if start >= 2 or ev[end-1] <= np.sqrt(np.finfo(float).eps) * max(1., ev[0]):
+                continue
+            cols = [f"PC{i+1}" for i in range(start, end)]
+            if set(cols) <= set(loadings):
+                projections[f"Projection PC{start+1}–PC{end}"] = (
+                    (loadings[cols].to_numpy(float)**2 / ev[start:end]).sum(axis=1).round(3))
+        loadings = loadings.copy()
+        for col in ("PC1", "PC2"):
+            if col in holds:
+                loadings[col] = np.nan
         pc1 = pd.to_numeric(loadings["PC1"], errors="coerce")
         pc2 = pd.to_numeric(loadings["PC2"], errors="coerce") if "PC2" in loadings.columns else pd.Series(np.nan, index=loadings.index)
         pole = np.where(pc1 >= 0.40, "Positive (>= +0.40)", np.where(pc1 <= -0.40, "Negative (<= -0.40)", ""))
@@ -1046,11 +1078,16 @@ def _pca_tables(analysis) -> list[tuple[str, pd.DataFrame, str]]:
             "PC2": pc2.round(3).to_numpy(),
             "AbsPC1": pc1.abs().round(3).to_numpy(),
             "ContrastPole": pole,
+            **projections,
         }).sort_values("PC1", ascending=False, kind="mergesort").reset_index(drop=True)
         load_note = (
             "Standardized-residual loadings on the first two principal contrasts, ordered from the positive pole "
             "to the negative pole of PC1 to identify contrasting tasks, criteria, or raters."
         )
+        if holds.keys() & {"PC1", "PC2"}:
+            load_note = ("Individual loadings are withheld for unresolved or zero eigenvalues. "
+                         "Projection gives the diagonal of the orthogonal projector onto the indicated "
+                         "subspace, invariant to axis rotations. Avoid ranking on a withheld axis.")
         out.append(("Residual PCA: First-Contrast Loadings", _blank_na_columns(load_df), load_note))
 
     return out

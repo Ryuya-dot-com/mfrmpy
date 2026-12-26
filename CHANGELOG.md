@@ -2,6 +2,23 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev9
+
+- Separate location linkage from local evidence for a population mean
+  contrast with unknown group SDs. Neither establishes a global ordering.
+- Integrate MML cell shifts jointly over each person's responses. Run
+  `diagnose(outputs=[], bias_requests=...)` again for saved plug-in cells.
+- Use joint information for JMLE facet-level screening intervals. The
+  former fixed-nuisance error remains in `ConditionalSE` where available.
+- Count earlier presentations of each recording in playback order. The
+  schedule audit retains the previous check as `estimable_without_replay`.
+- Suppress numerically unresolved residual PCA axes in tables and plots.
+  Inspect the projection onto the tied subspace where available.
+
+The base calibration is unchanged. Reopen saved results to refresh derived
+tables and rerun design checks from the original rows. Use 0.5.0.dev8 and
+the original settings to reproduce earlier displays.
+
 ### 0.5.0.dev8
 
 - Report population variance ratios by median and equal-tailed limits on

@@ -98,7 +98,31 @@ def _audit(rows, levels, factors):
     targets = [f for f in factors if f != "production"]
     contrasts = _contrast_rows(rows, levels, "unit", factors, targets)
     contrasts.extend(_contrast_rows(rows, levels, "work", factors, ["window"]))
-    return {"presentations": len(rows), "windows": windows, "shared_ordinary_units": overlap,
+    # Recount from retained presentations. A missed replay changes the
+    # history of the work even if the original session order is preserved.
+    replay = rows.groupby("work", sort=False).cumcount()
+    repeated = replay.gt(0).any()
+    if repeated:
+        augmented = rows.assign(replay=replay.astype(str))
+        full_levels = dict(levels, replay=sorted(augmented.replay.unique(), key=int))
+        checks = {unit: _contrast_checker(augmented, full_levels, [unit, *factors, "replay"])
+                  for unit in ("unit", "work")}
+    for entry in contrasts:
+        original = entry["estimable"]
+        entry["estimable_without_replay"] = original
+        if repeated and original is not False:
+            factor = entry["factor"]
+            j, i = (levels[factor].index(label) for label in entry["difference"])
+            current = checks[entry["unit"]](factor, i, j)
+            entry["estimable"] = current
+            if current is None:
+                entry["reason"] = "Replay-adjusted design exceeds the numerical rank limit."
+            elif current is False:
+                entry["reason"] = f"The {factor} difference cannot be separated from replay and the other effects."
+            else:
+                entry["reason"] = None
+    return {"presentations": len(rows), "windows": windows,
+            "replay_counts": dict(zip(rows.presentation.astype(str), replay.tolist())), "shared_ordinary_units": overlap,
             "position_counts": counts.to_dict("records"), "contrasts": contrasts}
 
 

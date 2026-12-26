@@ -48,7 +48,8 @@ def test_scoreless_audit_traces_direct_and_indirect_links_and_missing_playback()
     assert set(direct["units"]) == {f"s{g}-{i}" for g in range(2) for i in range(6)}
     pair = ["late", "early"]
     link = contrast(planned, "work", "window", pair)
-    assert link["estimable"] and link["path"] == [
+    assert not link["estimable"] and "replay" in link["reason"]
+    assert link["estimable_without_replay"] and link["path"] == [
         dict(start="early", end="middle", ids=["r1"]),
         dict(start="middle", end="late", ids=["r2"])]
     missing = contrast(played, "work", "window", pair)
@@ -72,11 +73,12 @@ def test_task_differences_and_production_or_playback_confounding():
 
 def test_scoreless_results_match_observation_row_space_with_scores():
     frame = schedule()
+    frame["Replay"] = frame.groupby("Recording").cumcount()
     frame["Score"] = frame.Presentation.mod(5) + 1
     report = mfrmpy.check_rating_schedule(frame, **AUDIO)["planned"]
     for unit, factor, pair in [("Speaker", "Task", ["C", "A"]),
                                 ("Recording", "Window", ["late", "early"])]:
-        scored = mfrmpy.check_rater_contrast(frame, person=unit, facets=["Task", "Exposure", "Window"],
+        scored = mfrmpy.check_rater_contrast(frame, person=unit, facets=["Task", "Exposure", "Window", "Replay"],
                                              score="Score", rater=factor, difference=pair,
                                              rating_min=1, rating_max=5)
         assert contrast(report, ("unit" if unit == "Speaker" else "work"), factor.lower(), pair)["estimable"] == scored["observation_estimable"]

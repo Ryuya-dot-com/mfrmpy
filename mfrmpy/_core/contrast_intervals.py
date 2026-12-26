@@ -199,6 +199,34 @@ def point_check(prep, config, params):
     return _information(cfg, params, data, loss, expansion, space.rank - equal.shape[0], point=True)[1]
 
 
+def jmle_level_errors(result):
+    """Diagonal of the constrained joint covariance in fitted facet coordinates."""
+    fitted = result["config"]
+    if (fitted.get("identifiability_status") != "eta_identified"
+            or boundary.retained_point_check(result) != "provided"):
+        return {}
+    data, cfg, loss, equal, blocks, expansion, space = _jmle_design(result["prep"], fitted)
+    if data.empty or not space.available:
+        return {}
+    inverse, _ = _information(cfg, result["params"], data, loss, expansion, space.rank - equal.shape[0])
+    if inverse is None:
+        return {}
+    n, root = inverse
+    start = blocks[0].shape[0]
+    errors = {}
+    for facet in cfg["facet_names"]:
+        labels = cfg["facet_levels"][facet]
+        end = start + len(labels)
+        # Relative calibration may change the origin of a free facet when
+        # dropping endpoint persons. Only differences survive that change.
+        if not (facet == fitted["noncenter_facet"] and facet != cfg["noncenter_facet"]):
+            se = np.linalg.norm(expansion[start:end, n:] @ root, axis=1)
+            errors.update({(facet, str(k)): s for k, s in zip(labels, se, strict=True)
+                           if np.isfinite(s) and s > 0})
+        start = end
+    return errors
+
+
 def _jmle_rows(result, request):
     cfg_fitted = result["config"]
     data, cfg, loss, equal, blocks, expansion, space = _jmle_design(result["prep"], cfg_fitted)

@@ -1453,11 +1453,16 @@ def test_audit_size_limit_rank_deficiency_and_non_convergence_are_separated(tmp_
 
     forbid_refit(monkeypatch)
     m_limit = dict((t, f) for t, f, _ in size_limited.tables())["Measures and Fit"]
-    assert m_limit["Basis"].eq("Conditional (audit size limit)").all()
-    assert m_limit["SEUse"].eq("screening_only").all()
+    persons = m_limit.Facet.eq("Person")
+    assert m_limit.loc[persons, "Basis"].eq("Conditional (audit size limit)").all()
+    assert m_limit.loc[persons, "SEUse"].eq("screening_only").all()
+    assert m_limit.loc[~persons, "Basis"].eq("Withheld").all()
+    assert m_limit.loc[~persons, "SEUse"].eq("withheld").all()
     assert m_limit["SupportsFormalInference"].eq(False).all()
     assert m_limit["StatusReason"].eq("stat.jmle.identifiability_audit_size_limit").all()
-    assert pd.to_numeric(m_limit["SE / SD"], errors="coerce").gt(0).all()
+    assert pd.to_numeric(m_limit.loc[persons, "SE / SD"], errors="coerce").gt(0).all()
+    assert m_limit.loc[~persons, "SE / SD"].eq("").all()
+    assert m_limit.loc[~persons, "ConditionalSE"].gt(0).all()
 
     for label, blocked, expected_reason in (
         ("rank_def", rank_def, "stat.jmle.eta_rank_deficient"),

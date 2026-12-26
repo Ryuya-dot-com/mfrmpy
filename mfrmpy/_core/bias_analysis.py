@@ -14,6 +14,7 @@ from scipy.optimize import root_scalar
 from scipy.special import logsumexp
 from scipy.stats import chi2
 
+from mfrmpy._core import marginal_bias
 from mfrmpy._core import decision_stability as _decision_stability
 from mfrmpy._core import output_qualification as _output_qualification
 from mfrmpy._core.engine import build_indices, category_prob_rsm, compute_eta, loglik_rsm
@@ -401,8 +402,9 @@ def estimate_bias_interaction(
     config = res["config"]
     params = res["params"]
     idx = build_indices(prep, step_facet=config["step_facet"], slope_facet=config.get("slope_facet"))
-    theta_hat = params["theta"] if config["method"] == "JMLE" else res["facets"]["person"]["Estimate"].to_numpy()
-    eta_base = compute_eta(idx, params, config, theta_override=theta_hat if theta_hat.size else None)
+    mml = config["method"] == "MML"
+    marginal = marginal_bias.MarginalCells(res, idx) if mml and not block else None
+    eta_base = None if mml else compute_eta(idx, params, config, theta_override=params["theta"])
     score_k = idx["score_k"]
     weight = idx.get("weight")
     step_idx = idx.get("step_idx")
@@ -454,7 +456,7 @@ def estimate_bias_interaction(
 
     def _slice_cell(idx_rows):
         """Slice the captured per-observation arrays to a single bias cell."""
-        eta_sub = eta_base[idx_rows]
+        eta_sub = None if mml else eta_base[idx_rows]
         score_k_sub = score_k[idx_rows]
         weight_sub = weight[idx_rows] if weight is not None else None
         step_idx_sub = step_idx[idx_rows] if step_idx is not None else None
@@ -478,6 +480,9 @@ def estimate_bias_interaction(
                    "lr": np.nan, "p": np.nan, "reference_status": "not_available",
                    "probabilities": None, "error": "",
                    "ci": {"lower": np.nan, "upper": np.nan, "level": .95, "status": "not available"}}
+        elif marginal is not None:
+            steps = step_cum if step_cum is not None else step_cum_mat[step_idx_sub]
+            fit = marginal.fit(idx_rows, steps, w, max_abs)
         else:
             nll_sub, probability_sub = _prepare_bias_cell_functions(
                 config["model"], eta_sub, score_k_sub, weight_sub, step_cum,
@@ -515,6 +520,9 @@ def estimate_bias_interaction(
         w_obs = obs_slice["Weight"].to_numpy(dtype=float) if "Weight" in obs_slice.columns else np.ones(len(obs_slice))
         obs_score = float(np.nansum(obs_slice["Observed"].to_numpy(dtype=float) * w_obs))
         exp_score = np.nan if block else float(np.nansum(obs_slice["Expected"].to_numpy(dtype=float) * w_obs))
+        if marginal is not None:
+            exp_score = fit.get("expected", np.nan) + prep["rating_min"] * w.sum()
+            likelihood_basis = "Person marginal likelihood with nuisance calibration fixed"
         obs_count = float(np.nansum(w_obs))
         obs_exp_avg = (obs_score - exp_score) / obs_count if obs_count > 0 else np.nan
 
@@ -539,7 +547,7 @@ def estimate_bias_interaction(
             "LR ChiSq": fit["lr"],
             "LR d.f.": 1 if np.isfinite(fit["p"]) else np.nan,
             "LR Prob.": fit["p"],
-            "Primary P Method": "unit_weight_conditional_lr_v1",
+            "Primary P Method": marginal_bias.METHOD if mml else "unit_weight_conditional_lr_v1",
             "Reference Status": fit["reference_status"],
             "Cell Status": fit["status"],
             "Cell Error": fit["error"],
@@ -556,7 +564,7 @@ def estimate_bias_interaction(
             "Profile CI Level": profile_ci["level"],
             "Profile CI Status": profile_ci["status"],
             "Likelihood Basis": likelihood_basis,
-            "SE Basis": (
+            "SE Basis": "Local marginal information with nuisance calibration fixed" if mml else (
                 "conditional information for one local measure shift at fitted "
                 "theta, facet, step, and slope values; main-effect uncertainty "
                 "is not propagated"
@@ -828,8 +836,9 @@ def _bias_screening_settings(bundle, *, alpha=None, min_n=None, practical_logit=
 def _conditional_lr_reference(table):
     if "Primary P Method" not in table or "Reference Status" not in table:
         return pd.Series(False, index=table.index)
-    return (table["Primary P Method"].eq("unit_weight_conditional_lr_v1")
-            & table["Reference Status"].eq("unit_weight_conditional_lr_candidate")).fillna(False)
+    method, status = table["Primary P Method"], table["Reference Status"]
+    return ((method.eq("unit_weight_conditional_lr_v1") & status.eq("unit_weight_conditional_lr_candidate"))
+            | (method.eq(marginal_bias.METHOD) & status.eq("marginal_lr_candidate"))).fillna(False)
 
 
 def build_dff_bias_screening_table(
@@ -1368,6 +1377,8 @@ def _bias_block(result, facets=()):
 
 def _bias_block_message(result, reason):
     from .numerical_qualification import REASON
+    if reason == "stat.mml.legacy_bias_requires_diagnosis":
+        return "Legacy plug-in cells withheld. Request the bias diagnostic again with diagnose()."
     if reason == REASON:
         return "Conditional bias requires a successful retained MML numerical and posterior-score review."
     if reason == _output_qualification.JMLE_AUDIT_SIZE_LIMIT_HOLD_REASON:
@@ -1439,6 +1450,9 @@ def _bias_rows(all_bias_results, result):
         rows.insert(0, "Pair", str(pair_key))
         facets = (rows.iloc[0].get("FacetA"), rows.iloc[0].get("FacetB"))
         block = _bias_block(result, facets)
+        if (not block and (result or {}).get("config", {}).get("method") == "MML"
+                and ("Primary P Method" not in rows or not rows["Primary P Method"].eq(marginal_bias.METHOD).all())):
+            block = "stat.mml.legacy_bias_requires_diagnosis"
         rows["CalibrationBlock"] = block
         if block:
             rows["Cell Status"] = "calibration_withheld"
@@ -1488,6 +1502,7 @@ def _bias_table_caption(model: str | None, table_idx: int | None = None) -> str:
 _BIAS_CALCULATION_LABELS = {
     "calibration_withheld": "Calibration withheld",
     "interior": "Interior solution",
+    "integration_unverified": "Marginal integration not verified",
     "legacy_unverified": "Not verified",
     "excluded_extreme_level": "Extreme level excluded",
     "invalid_input": "Invalid input",
@@ -1529,6 +1544,8 @@ def bias_screening_table(
     screening_ok = is_interior & ~blocked & np.isfinite(se_raw) & (se_raw > 0) & np.isfinite(bias_size)
     lr_ok = screening_ok & ref_ok & np.isfinite(lr_raw) & (lr_raw >= 0) & lr_p_raw.between(0, 1)
     default_reason = cal_hold or _output_qualification.QualificationReason.BIAS_CELL_UNCALIBRATED
+    if (result or {}).get("config", {}).get("method") == "MML":
+        default_reason = "stat.mml.marginal_bias_screening_only"
     reasons = [
         default_reason if ok else (block or f"cell_status:{st}")
         for ok, block, st in zip(screening_ok, raw["CalibrationBlock"], cell_status, strict=True)
@@ -1573,6 +1590,12 @@ def bias_screening_caption(model: str | None, result: dict | None = None, facets
         "Use = screening_only (SupportsFormalInference = FALSE): use for exploratory residual/interaction "
         "screening only; use joint_settings for a separately refitted joint interaction model."
     )
+    if (result or {}).get("config", {}).get("method") == "MML":
+        text = ("Person-marginal interaction screening with main effects and steps held fixed. "
+                "ExpScore integrates over each baseline posterior. BiasSize shifts Level A in logits. "
+                "A positive severity shift lowers scores. SE and the unadjusted one-degree LR reference "
+                "ignore calibration uncertainty. Use = screening_only. A local shift does not establish "
+                "an interaction. Recompute legacy plug-in cells with diagnose().")
     if cal_block:
         text += " Conditional estimates and uncertainty withheld. " + _bias_block_message(result, cal_block)
     return text

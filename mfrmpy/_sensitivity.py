@@ -142,6 +142,9 @@ def compare_assumptions(ratings: pd.DataFrame, scenarios: Mapping[str, RaterMode
         if ratio:
             rows[-1].update(median=report.get("median", np.nan), log_median=report.get("log_median", np.nan),
                             mean_status="undefined_inverse_second_moment")
+        elif target == "population_mean_difference":
+            rows[-1].update(location_support=report["location_support"],
+                            marginal_support=report["marginal_support"], global_order_verified=False)
         elif raters:
             rows[-1].update(scale_spec=scale_spec, fixed_scale_support=report.get("fixed_scale_support", report["support"]))
     summary = pd.DataFrame(rows).astype({"n_direct_ratings": "Int64", "finite_unit_mean_estimable": "boolean"})

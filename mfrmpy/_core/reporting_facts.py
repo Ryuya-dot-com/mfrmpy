@@ -295,6 +295,8 @@ def measure_table(report: MeasureReport, *, fit_note: str, extended: bool) -> tu
             "SupportsFormalInference": qualified["SupportsFormalInference"].astype(bool),
             "StatusReason": qualified["StatusReason"].astype(str),
         })
+        if "ConditionalSE" in qualified:
+            cols_dict["ConditionalSE"] = qualified.ConditionalSE.round(3)
         out = pd.DataFrame(cols_dict)
         if "ObservedCategories" in qualified.columns and qualified["ObservedCategories"].notna().any():
             out["ObservedCategories"] = qualified["ObservedCategories"].astype("Int64")
@@ -328,6 +330,10 @@ def measure_table(report: MeasureReport, *, fit_note: str, extended: bool) -> tu
                     out[saved_z] = sv
 
     notes = {
+        "JMLE joint information": (
+            "Facet intervals use the constrained joint information, including person estimation. "
+            "ConditionalSE holds other parameters fixed. Conventional JMLE separation retains its conditional basis."
+        ),
         "Conditional": (
             "Conditional: other fitted parameters are held fixed; "
             "exploratory normal bands are screening_only (SupportsFormalInference=FALSE)."

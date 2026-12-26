@@ -31,6 +31,37 @@ def location_holds(result, *, design=None):
     return set()
 
 
+def _joint_facet_errors(q, result):
+    """Refresh derived output from retained information without refitting."""
+    from scipy.stats import norm
+    from .contrast_intervals import jmle_level_errors
+
+    mask = q.Facet.ne("Person") & q.SEUse.eq("screening_only")
+    if not mask.any():
+        return
+    errors = jmle_level_errors(result)
+    se = pd.Series([errors.get((f, str(k)), np.nan) for f, k in zip(q.Facet, q.Level)], index=q.index)
+    q["ConditionalSE"] = q.ModelSE.where(mask)
+    ok = mask & se.notna()
+    held = mask & ~ok
+    q.loc[held, ["SEUse", "CIUse"]] = "withheld"
+    q.loc[held, "Basis"] = "Withheld"
+    q.loc[held & q.StatusReason.eq("stat.jmle.conditional_se_screening_only"),
+          "StatusReason"] = "stat.jmle.joint_se_unavailable"
+    q.loc[ok, "Basis"] = "JMLE joint information"
+    q.loc[ok, "StatusReason"] = "stat.jmle.joint_se_screening_only"
+    q.loc[ok, ["EffectiveSE_Status", "EffectiveCI_Status"]] = "joint_information"
+    for col in ("SE", "ModelSE"):
+        q.loc[mask, col] = se[mask]
+    factor = np.sqrt(pd.to_numeric(q.Infit, errors="coerce").fillna(1).clip(lower=1))
+    q.loc[mask, "RealSE"] = (se * factor)[mask]
+    half = se * norm.isf((1 - q.CI_Level) / 2)
+    for side, sign in (("Lower", -1), ("Upper", 1)):
+        bounds = q.Estimate + sign * half
+        for prefix in ("CI_", "EffectiveCI_"):
+            q.loc[mask, prefix + side] = bounds[mask]
+
+
 class MeasureReport:
     """Share qualification within one output request. Never cache on the analysis."""
 
@@ -73,6 +104,8 @@ class MeasureReport:
                     q.loc[affected & reason, "StatusReason"] = code
                 if "SavedEstimate" in q:
                     q.loc[mask, "SavedEstimate"] = np.nan
+        if self.result["config"]["method"] == "JMLE":
+            _joint_facet_errors(q, self.result)
         return q
 
     @cached_property

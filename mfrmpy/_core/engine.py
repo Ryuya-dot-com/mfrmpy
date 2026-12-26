@@ -7380,6 +7380,20 @@ def calc_facet_fit(
     return _finalize_fit_safeguards(tbl, fit_df_method)
 
 
+def posterior_grid(params, idx, config, quad, n_persons):
+    """Quadrature nodes and normalized log mass on each person's full record."""
+    if config.get("adaptive_quadrature"):
+        from . import mml_adaptive
+        grid = mml_adaptive.evaluate(params, idx, config, quad)
+        nodes = grid["theta"].T
+        joint = grid["log_mass"] + grid["ll"]
+    else:
+        nodes = np.asarray(quad["nodes"], dtype=float)
+        joint, _ = _compute_mml_person_node_loglik(idx, config, params, quad, n_persons=n_persons)
+        joint = joint + _log_mml_quadrature_weights(quad)[None, :]
+    return nodes, joint - logsumexp(joint, axis=1, keepdims=True)
+
+
 def compute_mml_posterior_fit(res: dict | None) -> pd.DataFrame:
     """Compute MML posterior-integrated fit (PostInfitMnSq / PostOutfitMnSq / ZSTDs).
 
@@ -7417,17 +7431,8 @@ def compute_mml_posterior_fit(res: dict | None) -> pd.DataFrame:
     if nodes.size == 0:
         return pd.DataFrame(columns=cols)
 
-    if config.get("adaptive_quadrature"):
-        from . import mml_adaptive
-        grid = mml_adaptive.evaluate(params, idx, config, quad)
-        post_w_person = grid["posterior"]
-        nodes = grid["theta"].T
-    else:
-        ll_mat, _ = _compute_mml_person_node_loglik(idx, config, params, quad, n_persons=n_persons)
-        log_w = _log_mml_quadrature_weights(quad)
-        log_post = log_w[None, :] + ll_mat
-        log_post = log_post - logsumexp(log_post, axis=1, keepdims=True)
-        post_w_person = np.exp(log_post)
+    nodes, log_post = posterior_grid(params, idx, config, quad, n_persons)
+    post_w_person = np.exp(log_post)
 
     base_eta = compute_base_eta(idx, params, config)
     pop_mu_person = _mml_pop_mu_per_person(params, config, n_persons)

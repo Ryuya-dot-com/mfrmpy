@@ -102,7 +102,7 @@ class GroupScale:
         return np.frombuffer(h.digest(), dtype=np.uint8).astype("int32")
 
     @cached_property
-    def _spaces(self):
+    def _designs(self):
         # Leave every group origin free in the audit. Fixing the reference for
         # sampling should not itself count as evidence for a link.
         m = self._model
@@ -114,8 +114,77 @@ class GroupScale:
         nuisance = sparse.hstack([matrix[:, n:rater_start], severity], format="csr")
         trait = matrix[:, self._observed_units]
         location = trait @ _membership(self._unit_group, len(self.groups))
-        return (_location_space(sparse.hstack([trait, nuisance], format="csr"), len(self._observed_units)),
-                _location_space(sparse.hstack([location, nuisance], format="csr"), len(self.groups)))
+        return (sparse.hstack([trait, nuisance], format="csr"),
+                sparse.hstack([location, nuisance], format="csr"))
+
+    @cached_property
+    def _spaces(self):
+        units, groups = self._designs
+        return (_location_space(units, len(self._observed_units)), _location_space(groups, len(self.groups)))
+
+    @cached_property
+    def _marginal_checks(self):
+        """Probe local mean support with free SDs, steps and severity.
+
+        Use every single-rating marginal and one cross moment per repeated
+        unit. These are necessary observables of the full response law.
+        Failure is inconclusive. Success does not exclude distant aliases.
+        """
+        from scipy.special import roots_hermitenorm, softmax
+        from ._core.design_rank import MAX_DENSE_CELLS
+
+        m = self._model
+        design = self._designs[1]
+        groups, k = len(self.groups), len(m.scores) - 1
+        # The reference mean is fixed in the fitted hierarchy.
+        width = design.shape[1] - 1 + groups
+        if (design.shape[0] + len(m.y) // 2) * width > MAX_DENSE_CELLS:
+            return None
+        scale = abs(design).max(axis=0).toarray().ravel()
+        scale[scale == 0] = 1.
+        X = (design.toarray() / scale).reshape(-1, k, design.shape[1])
+        offset = m._offset.reshape(-1, k)
+        # Work on adjacent logits. Standardize each group's SD in the
+        # same units as its mean so tiny nonzero Q values remain usable.
+        slope = X[:, :, :groups]
+        units = m._first_unit_index
+        used = np.flatnonzero(slope.any(axis=(1, 2)))
+        order = used[np.argsort(units[used], kind="stable")]
+        _, first, counts = np.unique(units[order], return_index=True, return_counts=True)
+        idx = first[counts >= 2]
+        left, right = order[idx], order[idx+1]
+        categories = np.arange(k+1)
+        checks = []
+        rng = np.random.default_rng(5713)
+        for order in (41, 81):
+            nodes, weights = roots_hermitenorm(order)
+            beta = rng.normal(0., .35, design.shape[1]-1)
+            sd = rng.uniform(.45, .95, groups)
+            base = offset + X[:, :, 1:] @ beta
+            single = np.zeros((len(m.y), k, width))
+            pair = np.zeros((len(left), width))
+            for z, weight in zip(nodes, weights / weights.sum()):
+                eta = base + z * (slope @ sd)
+                prob = softmax(np.pad(np.cumsum(eta, axis=1), ((0, 0), (1, 0))), axis=1)
+                # Differentiate the softmax of cumulative logits.
+                dx = np.concatenate((X[:, :, 1:], z * slope), axis=2).cumsum(axis=1)
+                dp = prob[:, 1:, None] * (dx - (prob[:, 1:, None] * dx).sum(axis=1, keepdims=True))
+                single += weight * dp
+                if len(left):
+                    mean = prob @ categories
+                    grad = np.einsum("k,nkd->nd", categories[1:], dp)
+                    pair += weight * (grad[left]*mean[right, None] + grad[right]*mean[left, None])
+            J = np.vstack((single.reshape(-1, width), pair))
+            if not np.isfinite(J).all():
+                return None
+            try:
+                _, s, v = np.linalg.svd(J, full_matrices=False)
+            except np.linalg.LinAlgError:
+                return None
+            basis = v[s > s[0] * 1.e-8]
+            target = np.eye(groups-1, width)
+            checks.append(np.linalg.norm(target - (target @ basis.T) @ basis, axis=1) < 1.e-8)
+        return np.logical_and(*checks)
 
     def pymc_model(self, *, model=None):
         """Build the normal group hierarchy; all group SDs are estimated on the fixed Q scale."""
@@ -162,8 +231,13 @@ class GroupScale:
         linked = _support(locations, group_weights)
         finite = _support(units, unit_weights)
         statuses = {True: "linked", False: "unlinked", None: "not_evaluated"}
-        rows = [dict(target="population_mean_difference", support=statuses[linked],
-                     finite_unit_mean_estimable=finite)]
+        checks = self._marginal_checks if linked else None
+        marginal = ("not_evaluated" if checks is None else
+                    "local_only" if checks[g-1] else "unverified")
+        support = statuses[linked] if not linked or marginal == "local_only" else "distribution_unverified"
+        rows = [dict(target="population_mean_difference", support=support,
+                     location_support=statuses[linked], marginal_support=marginal,
+                     global_order_verified=False, finite_unit_mean_estimable=finite)]
         for label in ("reference_sd", "group_sd", "variance_ratio"):
             rows.append(dict(target=label, support="distribution_parameter"))
         contrast = None

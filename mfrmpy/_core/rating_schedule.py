@@ -43,13 +43,13 @@ def generate_rating_schedule(works, *, window_sizes, unit="Unit", work="Work",
     window_sizes gives ordinary work counts in presentation-window order.
     reference_budget is an additional total, or counts keyed by window.
     A shuffled reference panel cycles across the requested slots. Reference
-    exposure stays at one. Input row order and seed determine the resulting
+    exposure stays at one. Replay counts previous presentations of the same work. Input row order and seed determine the resulting
     DataFrame. Other inventory columns are retained as metadata.
     """
     roles = [unit, work] if task is None else [unit, work, task]
     if len(set(roles)) != len(roles):
         raise ValueError("Use distinct unit, work and task columns")
-    generated = {"Presentation", "Window", "Exposure", "Reference"}
+    generated = {"Presentation", "Window", "Exposure", "Reference", "Replay"}
     catalogs = [works] if references is None else [works, references]
     for catalog in catalogs:
         if not isinstance(catalog, pd.DataFrame) or not catalog.columns.is_unique:
@@ -106,4 +106,5 @@ def generate_rating_schedule(works, *, window_sizes, unit="Unit", work="Work",
     regular_mask = ~result["Reference"]
     units = ids[unit].iloc[indices].reset_index(drop=True)[regular_mask]
     result.loc[regular_mask, "Exposure"] = units.groupby(units, sort=False).cumcount() + 1
+    result["Replay"] = result.groupby(work, sort=False, observed=True).cumcount()
     return result

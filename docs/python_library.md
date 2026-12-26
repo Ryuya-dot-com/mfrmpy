@@ -3561,8 +3561,9 @@ a nonempty `withheld_reason`. A size-limited audit cannot certify a profile.
 
 With a single binary observation per person and one free location per distinct
 profile, each fitted success probability can be matched at any population SD.
-More people with the same assignment do not resolve this. Use linked repeat
-ratings or justify a fixed SD. Check `PopulationSDHold` in the summary. A
+More people with the same assignment do not resolve this. New fits stop
+before optimization in this case. Use linked repeat ratings or justify
+a fixed SD. Check `PopulationSDHold` in the summary of older projects. A
 failed joint information check can also withhold estimates without proving
 structural nonidentification. The optimizer record is retained for audit.
 

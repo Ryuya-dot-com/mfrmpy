@@ -4,7 +4,7 @@ from decimal import Decimal
 import numpy as np
 import pandas as pd
 
-from . import contrast_intervals, interval_precision, output_qualification, structural_intervals as intervals
+from . import contrast_intervals, interval_precision, mml_support, output_qualification, structural_intervals as intervals
 
 
 def interval_text(lower, upper):
@@ -112,6 +112,38 @@ def conditional_text(row):
             f"{interval_percent(row.IntervalLevel)}% exact interval {limits}")
 
 
+def _check_location_targets(result, entry, table):
+    """A held fixed-SD interval can still contain an arbitrary point value."""
+    if (result["config"]["method"] != "MML" or entry["status"] != "computed"
+            or "Estimate" not in table):
+        return ""
+    design = mml_support.Locations(result)
+    if not design.reason:
+        return ""
+    affected = []
+    for row in entry["record"]["table"]:
+        if row["Kind"] == "contrast":
+            weights = row["Weights"]
+        else:
+            weights = {row["Level"]: 1.}
+            if row["Kind"] == "difference":
+                weights[row["Reference"]] = -1.
+        affected.append(not design.supports_contrast(row["Facet"], weights))
+    if not any(affected):
+        return ""
+    mask = np.asarray(affected)
+    table.loc[mask, ["Estimate", "SE", "Lower", "Upper"]] = np.nan
+    table.loc[mask, "Interval"] = ""
+    table.loc[mask, "Use"] = "Withheld"
+    table.loc[mask, "CIEligible"] = False
+    table.loc[mask, "Reason"] = design.reason
+    if "Status" in table:
+        table.loc[mask, "Status"] = "withheld"
+    if "CIUse" in table:
+        table.loc[mask, "CIUse"] = "withheld"
+    return " " + mml_support.MESSAGES[design.reason]
+
+
 def interval_table(analysis, entry, *, extended=False, display=False, common_gap=""):
     if entry["status"] == "derived":
         table, note = contrast_intervals.table(analysis, entry["settings"])
@@ -173,6 +205,7 @@ def interval_table(analysis, entry, *, extended=False, display=False, common_gap
                 table.loc[release, "CIUse"] = "withheld"
             table.loc[release, "CIEligible"] = False
         note += " " + output_qualification.REPEATED_MESSAGE
+    note += _check_location_targets(analysis["result"], entry, table)
     note += _paired_comparison(analysis, entry["settings"], table)
     note += contrast_intervals.assignment_support(analysis["result"], entry["settings"], table)
     if entry["settings"].get("difference"):
@@ -222,6 +255,8 @@ def _anchor_interval_hold(analysis, reason):
 
 
 def brief_hold(analysis, reason, *, fallback='See tables("intervals") for the reason.'):
+    if reason in mml_support.MESSAGES:
+        return mml_support.MESSAGES[reason]
     if explanation := _anchor_interval_hold(analysis, reason):
         return explanation
     if reason == output_qualification.REPEATED_CELLS:

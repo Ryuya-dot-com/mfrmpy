@@ -42,6 +42,11 @@ def test_target_support_survives_renaming(tmp_path, monkeypatch, crossed, origin
                              for j, (r, s) in enumerate(zip("ABC", scores))], columns=list("pris"))
         a = fit(data, facets=("r", "i"), quad_points=61, noncenter_facet=origin, reltol=1e-12)
         if codes == "IJK":
+            a = a.diagnose(outputs=[], interval_requests=PAIR + [
+                dict(facet="r", contrasts={"gap": {"A": 1., "B": -1.}})])
+            if not crossed:
+                for _, t, _ in a.tables("intervals"):
+                    assert t.Estimate.isna().all() and not t.CIEligible.any()
             a = reopen(a, tmp_path, monkeypatch)
         seen = a.category_design(levels={"r": "A", "i": codes[0]})
         other = a.category_design(levels={"r": "A", "i": codes[1]})
@@ -85,7 +90,14 @@ def test_free_origin_matches_independent_tam_fit_and_replay(tmp_path, monkeypatc
 @pytest.mark.parametrize("start", [.5, 2.])
 def test_binary_singletons_do_not_identify_scale(tmp_path, monkeypatch, start):
     data = pd.DataFrame(dict(p=range(100), r="A", s=[0]*25 + [1]*75))
-    a = fit(data, population_sd="estimate", population_prior_sd=start, quad_points=61)
+    from mfrmpy._core import mml_support
+    with pytest.raises(ValueError, match="single binary"):
+        fit(data, population_sd="estimate", population_prior_sd=start, quad_points=61)
+    # Simulate a legacy optimizer that did not reject this design. Today's
+    # qualification still applies when the archived terminal point is read.
+    with monkeypatch.context() as patch:
+        patch.setattr(mml_support, "binary_scale_alias", lambda *args: False)
+        a = fit(data, population_sd="estimate", population_prior_sd=start, quad_points=61)
     restored = reopen(a, tmp_path, monkeypatch)
     # The optimum success probability, not a specific SD, is identified.
     assert a["result"]["summary"].LogLik.item() == pytest.approx(75*log(.75)+25*log(.25), abs=1e-7)
@@ -128,6 +140,7 @@ def test_residual_pca_preserves_trace_and_checks_original_matrix(crossed, tmp_pa
     if crossed:
         assert len(public.Eigenvalue) == 4 and pca["correlation_adjustment"] < 1e-12
     else:
+        assert pca["pairwise_overlap"].iloc[0, 1] == 60
         assert pca["minimum_original_eigenvalue"] == pytest.approx(-2)
         assert pca["correlation_adjustment"] == pytest.approx(2/3)
         assert public.Status.item() == "Withheld" and "Eigenvalue" not in public
@@ -169,3 +182,23 @@ def test_conditional_orientation_and_incomplete_panel():
     assert a.tables("intervals")[0][1].ConditionalEstimate.item() == pytest.approx(-log(26/14))
     b = fit(long.iloc[:-1], **fit_pair)
     assert "ConditionalEstimate" not in b.tables("intervals")[0][1]
+
+
+def test_one_estimable_contrast_inside_an_aliased_facet():
+    data = pd.DataFrame([(p, r, "I" if r in "AB" else "J", v)
+                         for p, scores in enumerate([(1,0,0), (0,1,1), (1,1,0)]*6)
+                         for r, v in zip("ABC", scores)], columns=list("pris"))
+    named = dict(facet="r", contrasts={"within": {"A": 1, "B": -1}, "across": {"A": 1, "C": -1}})
+    a = fit(data, facets=("r", "i"), interval_requests=[named])
+    frame = a.tables("intervals")[0][1].set_index("Target")
+    assert np.isfinite(frame.at["within", "Estimate"])
+    assert np.isnan(frame.at["across", "Estimate"])
+    assert not frame.CIEligible.any()
+
+
+def test_tied_pairs_supply_no_conditional_information():
+    _, long = panel(20)
+    long["s"] = long.p % 2
+    a = fit(long, method="JMLE", interval_requests=PAIR)
+    row = a.tables("intervals")[0][1].iloc[-1]
+    assert row.DiscordantPairs == 0 and row.ConditionalStatus == "no_discordance"

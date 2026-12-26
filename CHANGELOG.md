@@ -11,7 +11,8 @@
   `noncenter_facet="Person"` with the original numerical settings.
   Existing projects retain their calibration. Check [location constraints](docs/python_library.md#location-and-scale-in-mml).
 - Withhold aliased locations. Report conditional probabilities only where the
-  profile is identified. Withhold a free population SD and dependent estimates
+  profile is identified. Reject structurally saturated binary singletons
+  before optimizing a free SD. Withhold SD and dependent estimates
   when binary singletons cannot identify it or joint information is unverified.
 - Preserve unit variances in residual PCA. Withhold plots and tables if
   the input correlations are indefinite beyond roundoff or undefined.

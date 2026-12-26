@@ -260,7 +260,13 @@ def test_facet_anchor_with_estimated_sd_fits_but_se_stay_withheld():
     # SEs remain withheld with the reason recorded.
     assert record.get("passed") is not True
     assert analysis["qualification_at_save"]["screening_block_reason"] == \
-        "stat.mml.general_numerical_review_unavailable"
+        "stat.mml.joint_information_unverified"
+    fields = analysis.summary().set_index("Field").Value
+    assert "EstimatedPopulationSD" not in fields and "joint information" in fields.PopulationSDHold
+    rows = analysis.tables("measures")[0][1]
+    anchored = rows.Facet.eq("Rater") & rows.Level.eq("R1")
+    assert float(rows.loc[anchored, "Estimate"].item()) == pytest.approx(.3)
+    assert rows.loc[~anchored, "Estimate"].eq("").all()
 
 
 def test_group_anchor_with_estimated_sd_fits():

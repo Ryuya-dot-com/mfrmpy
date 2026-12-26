@@ -6660,6 +6660,12 @@ def mfrm_estimate(
             "available in ordinary MML engines."
         )
 
+    if (method == "MML" and config.get("estimate_population_sd")
+            and model in ("RSM", "PCM") and not config.get("weight_col")):
+        from .mml_support import binary_scale_alias, MESSAGES, SD_ALIAS
+        if binary_scale_alias(config, prep):
+            raise ValueError(MESSAGES[SD_ALIAS])
+
     sizes = build_param_sizes(config)
     n_steps = max(n_cat - 1, 0)
     n_step_levels = 1 if model == "RSM" else len(facet_levels[step_facet])
@@ -10345,6 +10351,7 @@ def compute_pca_bundle(residual_matrix_wide):
         "variance_pct": var_pct,
         "loadings": loadings_df,
         "cor_matrix": cor_pd_df,
+        "pairwise_overlap": pairwise_n,
         "minimum_original_eigenvalue": core["minimum_original_eigenvalue"],
         "undefined_correlations": core["undefined_correlations"],
         "correlation_adjustment": core["correlation_adjustment"],

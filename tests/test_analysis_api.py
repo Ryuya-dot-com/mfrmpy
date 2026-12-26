@@ -262,8 +262,9 @@ def test_local_fit_defaults_and_one_call_override(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("options, solver, points, tol, mode", [
-    ({}, "EM", 31, 1e-6, "fixed"),
-    (dict(population_sd="estimate"), "Hybrid", 61, 1e-6, "estimated"),
+    ({}, "EM", 31, 1e-11, "fixed"),
+    (dict(population_sd="estimate"), "Hybrid", 61, 1e-11, "estimated"),
+    (dict(noncenter_facet="Person"), "EM", 31, 1e-6, "fixed"),
     (dict(mml_engine="Direct", quad_points=21, reltol=1e-8), "Direct", 21, 1e-8, "fixed"),
     (dict(quad_points="adaptive"), "Direct", None, 1e-11, "fixed"),
 ])

@@ -60,6 +60,17 @@ class Locations:
         eye = sparse.eye(self.space.shape[1], format="csr")
         return {label for i, label in enumerate(self.labels) if not self.space.contains(eye[i])}
 
+    def supports_contrast(self, facet, weights):
+        if not self.reason:
+            return True
+        row = np.zeros(self.space.shape[1])
+        for i, (f, level) in enumerate(self.labels):
+            if f == facet:
+                row[i] = weights.get(level, 0.)
+        # A contrast may be supplied in arbitrarily small units.
+        scale = np.max(np.abs(row))
+        return bool(scale and self.space.contains(row / scale))
+
     def supports(self, profile):
         if not self.reason:
             return True
@@ -70,31 +81,37 @@ class Locations:
         return self.space.contains(row) is True
 
 
-def sd_hold(result):
-    cfg = result.get("config", {})
-    if not cfg.get("estimate_population_sd") or cfg.get("mml_engine") == "joint":
-        return ""
-    data = result["prep"]["data"]
+def binary_scale_alias(cfg, prep):
+    """Exact design failures that do not require fitted coefficients."""
+    data = prep["data"]
     if cfg["n_cat"] == 2 and data["Person"].is_unique:
         # For every SD the integrated logistic is strictly monotone and
         # onto (0, 1). With one location per observed Bernoulli probability
         # changing SD can always be undone. This is not a Hessian tolerance.
-        design = Locations(result)
+        design = Locations(dict(config=cfg, prep=prep))
         if design.space.available:
             dimension = design.space.rank - design.constraints
             if dimension == design.patterns:
-                return SD_ALIAS
-            if not cfg.get("population_model", {}).get("enabled"):
-                if dimension == 0 and all(np.all(np.asarray(v) == 0)
-                                          for v in result["params"]["facets"].values()):
-                    return SD_ALIAS
+                return True
+            if not cfg.get("population_model", {}).get("enabled") and all(
+                    np.isnan(spec["anchors"]).all()
+                    and not any(isinstance(g, str) and g for g in spec["groups"])
+                    for spec in cfg["facet_specs"].values()):
+                if dimension == 0:
+                    return True
                 # Two centered locations ±b give complementary probabilities
                 # at every SD by symmetry of the zero-mean normal.
-                if (len(cfg["facet_names"]) == 1 and dimension == 1 and design.patterns == 2
-                        and all(spec["centered"] and np.isnan(spec["anchors"]).all()
-                                and not any(isinstance(g, str) and g for g in spec["groups"])
-                                for spec in cfg["facet_specs"].values())):
-                    return SD_ALIAS
+                if len(cfg["facet_names"]) == 1 and dimension == 1 and design.patterns == 2:
+                    return True
+    return False
+
+
+def sd_hold(result):
+    cfg = result.get("config", {})
+    if not cfg.get("estimate_population_sd") or cfg.get("mml_engine") == "joint":
+        return ""
+    if binary_scale_alias(cfg, result["prep"]):
+        return SD_ALIAS
     if output_qualification.estimated_sd_at_bound(cfg):
         # Explicitly labelled terminal value, already blocked by the bound policy.
         return ""

@@ -418,8 +418,10 @@ def test_positive_coding_explains_direction_and_keeps_named_severity():
     assert "higher scores" in pair.axes[0].get_xlabel()
     assert "higher scores" in a.tables("intervals")[0][2]
     assert "severity contrast" in named.axes[0].get_xlabel()
-    assert _plot_values(pair)[0] == pytest.approx(-np.log(4), abs=1e-5)
-    assert _plot_values(named)[0] == pytest.approx(np.log(4), abs=1e-5)
+    for figure, sign in ((pair, -1), (named, 1)):
+        conditional, jmle = figure.axes[0].containers
+        assert conditional.lines[0].get_xdata()[0] == pytest.approx(sign*np.log(2), abs=1e-5)
+        assert jmle.lines[0].get_xdata()[0] == pytest.approx(sign*np.log(4), abs=1e-5)
 
 
 @pytest.mark.parametrize("sd", ["fixed", "estimate"])

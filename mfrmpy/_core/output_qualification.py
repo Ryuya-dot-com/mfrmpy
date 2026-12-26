@@ -653,11 +653,12 @@ def run_qualification_state(result) -> dict[str, object]:
     config = result.get("config", {}) if isinstance(result.get("config"), dict) else {}
     method = str(config.get("method", "")).upper()
     if method == "MML" and "prep" in result and "facet_specs" in config:
-        from .mml_support import Locations, ALIAS, SD_ALIAS
+        from .mml_support import Locations, ALIAS, SD_ALIAS, SEPARATION, UNVERIFIED
         if block_reason == SD_ALIAS:
             ident_state = "mml_unidentified_population_sd"
         elif (location_hold := Locations(result).reason):
-            ident_state = "mml_aliased_locations" if location_hold == ALIAS else "mml_location_rank_unverified"
+            ident_state = {ALIAS: "mml_aliased_locations", SEPARATION: "mml_separation",
+                           UNVERIFIED: "mml_boundary_unverified"}.get(location_hold, "mml_location_rank_unverified")
     if block_reason == OPTIMIZER_TERMINATION_HOLD_REASON:
         state = "non_converged"
     elif block_reason == JMLE_RANK_DEFICIENT_HOLD_REASON:

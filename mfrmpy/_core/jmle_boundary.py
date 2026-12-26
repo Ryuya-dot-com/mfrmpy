@@ -215,6 +215,11 @@ def category_directions(data, prep, config):
     specs = [theta, *(config["facet_specs"][f] for f in facets[1:])]
     signs = {"Person": 1, **config["facet_signs"]}
     design = incidence_design(data, facets, prep["levels"], signs, constraint_indices(specs))
+    return category_inequalities(data, prep, config, design)
+
+
+def category_inequalities(data, prep, config, design):
+    """Compare observed and alternative categories for a supplied location design."""
     n = len(data)
     k = int(config["n_cat"]) - 1
     # Category j has logit j * eta - cumulative_step[j]. Centering fixes
@@ -256,7 +261,7 @@ def maximum_gain(loss, equal, target):
     return -solution.fun
 
 
-def _invariant_space(loss, equal, n_person):
+def _invariant_space(loss, equal, n_person, *, integer=False):
     """Linear functionals constant along *all* non-worsening directions.
 
     For Ld <= 0 and Ed = 0, a row which can improve strictly can attain
@@ -281,7 +286,8 @@ def _invariant_space(loss, equal, n_person):
                 or np.any(np.abs(equal @ d) > 1e-7)):
             return None
         loss = loss[~strict]
-    return RowSpace(sparse.vstack([loss, equal]), n_person)
+    matrix = sparse.vstack([loss, equal])
+    return RowSpace(matrix, n_person, integer=True) if integer else RowSpace(matrix, n_person)
 
 
 def moving_locations(result):

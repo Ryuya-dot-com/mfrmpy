@@ -514,9 +514,9 @@ def _validate_gd_entry(data, entry):
         raise ProjectError(str(exc)) from exc
     minque = settings.get("method") == "minque0"
     if minque:
-        versions = {unbalanced_gd.VERSION}
+        versions = {unbalanced_gd.VERSION, unbalanced_gd.LEGACY[0]}
         if multivariate:
-            versions.add(unbalanced_gd.COMPOSITE_VERSION)
+            versions.add(unbalanced_gd.LEGACY[1])
         if (result.get("calculation_version") not in versions or design.get("method") != "minque0"
                 or design.get("nesting") != (settings.get("nesting") or {})
                 or design.get("missing") != settings.get("missing", "error")
@@ -1132,8 +1132,10 @@ def _unpack_project_bytes(data):
 
 def input_refit_reason(analysis):
     """Detect legacy preparation errors from retained rows without refitting."""
-    from . import jmle_boundary, multivariate_gd
+    from . import jmle_boundary, multivariate_gd, unbalanced_gd
     gd = analysis.get("gd_analysis", {}).get("result", {})
+    if unbalanced_gd.legacy_denominator_risk(gd):
+        return "Saved MINQUE(0) denominator may be roundoff. Refit the G/D study from the original scores."
     if multivariate_gd.unresolved_projection(gd):
         return "Saved composite variance is within rounding error. Refit the G/D study from the original scores."
     result = analysis.get("result", {})

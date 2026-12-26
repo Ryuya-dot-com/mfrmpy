@@ -12,7 +12,7 @@ from mfrmpy._core import basic_analysis as basic, bias_analysis as bias, engine,
 from mfrmpy._core import generalizability as gd, gd_intervals, multivariate_gd, unbalanced_gd, project, structural_intervals as intervals, joint_interaction as joint
 from mfrmpy._core import anchor_sensitivity, contrast_intervals, design_formula, interval_precision, jmle_boundary, rater_dff
 from mfrmpy._core._resources import metric_note
-from . import interval_reporting, measure_reporting
+from . import interval_reporting, measure_reporting, mml_support
 from .interval_reporting import category_gap as category_gap, interval_text as _interval_text
 from mfrmpy._core._selection import (
     WEIGHT_NOTE, WEIGHT_NOTE_JA, column_issue, ignored_weight, names, outside_rubric, rating_frame,
@@ -804,6 +804,7 @@ def _step_thresholds_table(analysis) -> tuple[str, pd.DataFrame, str] | None:
 
     scores_int = pd.to_numeric(data_df["Score"], errors="coerce")
     rows: list[dict[str, object]] = []
+    support = mml_support.Locations(result) if method == "MML" and n_steps > 1 else None
     for owner_label, vec in ladders:
         mask_owner = np.ones(len(data_df), dtype=bool) if model == "RSM" else data_df[step_facet].astype(str).eq(owner_label).to_numpy(dtype=bool)
         owner_scores = scores_int.loc[mask_owner]
@@ -821,12 +822,15 @@ def _step_thresholds_table(analysis) -> tuple[str, pd.DataFrame, str] | None:
             est_raw = float(vec[s_idx]) if s_idx < len(vec) and np.isfinite(vec[s_idx]) else np.nan
             prev_raw = float(vec[s_idx - 1]) if s_idx > 0 and s_idx < len(vec) and np.isfinite(vec[s_idx - 1]) else np.nan
 
-            if owner_gap or not np.isfinite(est_raw):
+            moving = support and not support.step_supported(owner_label, s_idx)
+            if support and s_idx and not support.step_supported(owner_label, s_idx - 1):
+                prev_raw = np.nan
+            if owner_gap or moving or not np.isfinite(est_raw):
                 est_out = spacing = se_out = lo_out = hi_out = np.nan
                 disordered: object = np.nan
                 basis = "Withheld"
                 se_use = ci_use = "withheld"
-                reason = block_reason or output_qualification.CATEGORY_UNSUPPORTED_HOLD_REASON
+                reason = support.boundary if moving else block_reason or output_qualification.CATEGORY_UNSUPPORTED_HOLD_REASON
             else:
                 est_out = round(est_raw, 3)
                 diff_val = (est_raw - prev_raw) if s_idx > 0 and np.isfinite(prev_raw) else np.nan

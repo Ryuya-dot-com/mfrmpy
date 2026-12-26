@@ -378,7 +378,7 @@ def assignment_support(result, request, table):
     facets = ["Person", *cfg["facet_names"]]
     data = prep["data"][facets].drop_duplicates()
     matrix = design_rank.incidence_design(data, facets, levels, {"Person": 1, **cfg["facet_signs"]})
-    space = design_rank.RowSpace(matrix, len(levels["Person"]))
+    space = design_rank.RowSpace(matrix, len(levels["Person"]), integer=True)
     start = sum(len(levels[f]) for f in facets[:facets.index(facet)])
     table["AssignmentSupport"] = ""
     people = {label: set(group.Person) for label, group in data.groupby(facet, observed=True)}
@@ -388,7 +388,7 @@ def assignment_support(result, request, table):
         terms = {pair[0]: 1., pair[1]: -1.} if pair else named[name]
         weights = np.array([terms.get(label, 0.) for label in levels[facet]])
         direction = np.zeros(matrix.shape[1])
-        direction[start:start+len(weights)] = weights / np.max(np.abs(weights))
+        direction[start:start+len(weights)] = weights
         supported = space.contains(direction)
         table.at[index, "AssignmentSupport"] = {
             True: "observed", False: "population_dependent", None: "unverified"

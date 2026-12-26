@@ -2,14 +2,18 @@
 import numpy as np
 from scipy import sparse
 
-from . import design_rank, numerical_qualification, output_qualification
+from . import design_rank, jmle_boundary, numerical_qualification, output_qualification
 
 
 ALIAS = "stat.mml.aliased_location"
 UNKNOWN = "stat.mml.location_rank_unverified"
 SD_ALIAS = "stat.mml.unidentified_population_sd"
 SD_UNKNOWN = "stat.mml.joint_information_unverified"
+SEPARATION = "stat.mml.no_finite_structural_mle"
+UNVERIFIED = "stat.mml.boundary_unverified"
 MESSAGES = {
+    SEPARATION: "Score separation prevents finite estimates for the affected MML targets.",
+    UNVERIFIED: "MML boundary directions could not be verified. Affected estimates are withheld.",
     ALIAS: "The observed profiles and constraints do not separate these facet locations.",
     UNKNOWN: "The reduced design exceeds the rank audit limit.",
     SD_ALIAS: ("A single binary rating per person with this design cannot separate "
@@ -40,25 +44,70 @@ class Locations:
             # prediction at a specified theta does not include that intercept.
             column = np.r_[np.ones(len(data)), np.zeros(len(constraints))]
             matrix = sparse.hstack([matrix, column[:, None]], format="csr")
-        self.space = design_rank.RowSpace(matrix)
+        self.space = design_rank.RowSpace(matrix, integer=True)
         self.patterns = len(data)
         # Fixed levels, disjoint groups and centering of remaining levels
         # have disjoint supports, so their equations are independent.
         self.constraints = len(constraints)
 
+        self.face = self.space
+        self.boundary = ""
+        self.step_width = max(0, cfg["n_cat"] - 2)
+        self.owners = (list(levels[cfg["step_facet"]]) if cfg["model"] == "PCM" else ["Common"])
+        if ("params" not in result or not self.space.available or cfg["model"] not in ("RSM", "PCM")
+                or cfg.get("facet_regularization_enabled") or cfg.get("interaction_specs")):
+            return
+        # Reuse a successful check. A failed or missing check (including a
+        # legacy project) needs the entire cone, not just one improving ray.
+        checks = (result.get("numerical_review") or {}).get("checks", ())
+        if any(c["check"] == "structural_boundary" and c["passed"] for c in checks):
+            return
+        cells = result["prep"]["data"].drop_duplicates([*facets, "Score"])
+        if len(cells) == len(data) * cfg["n_cat"]:
+            return
+        indices = data.set_index(facets).index.get_indexer(cells.set_index(facets).index)
+        design = sparse.vstack([matrix[indices], matrix[len(data):]], format="csr")
+        loss, equal = jmle_boundary.category_inequalities(cells, result["prep"], cfg, design)
+        # The same structural shift applies at every quadrature node. A
+        # strict gain at any observed response survives integration.
+        self.face = jmle_boundary._invariant_space(loss, equal, 0, integer=True)
+        if self.face is None or not self.face.available:
+            self.boundary = UNVERIFIED
+        elif self.face.rank < self.space.rank + self.step_width * len(self.owners):
+            self.boundary = SEPARATION
+
     @property
     def reason(self):
         if not self.space.available:
             return UNKNOWN
-        return "" if self.space.rank == self.space.shape[1] else ALIAS
+        return self.boundary or ("" if self.space.rank == self.space.shape[1] else ALIAS)
+
+    def _supports(self, row):
+        if not self.face or not self.face.available:
+            return False
+        return self.face.contains(np.pad(row, (0, self.face.shape[1] - len(row))))
 
     def holds(self):
         if not self.reason:
             return set()
-        if not self.space.available:
+        if not self.face or not self.face.available:
             return set(self.labels)
-        eye = sparse.eye(self.space.shape[1], format="csr")
-        return {label for i, label in enumerate(self.labels) if not self.space.contains(eye[i])}
+        eye = sparse.eye(self.face.shape[1], format="csr")
+        return {label for i, label in enumerate(self.labels) if not self.face.contains(eye[i])}
+
+    def step_supported(self, owner, index):
+        if not self.boundary or not self.step_width:
+            return True
+        if self.boundary == UNVERIFIED:
+            return False
+        offset = self.space.shape[1] + self.owners.index(owner) * self.step_width
+        # Centered ladders use interior cumulative steps, endpoints fixed at zero.
+        target = np.zeros(self.face.shape[1])
+        if index:
+            target[offset + index - 1] = -1
+        if index < self.step_width:
+            target[offset + index] = 1
+        return self.face.contains(target)
 
     def supports_contrast(self, facet, weights):
         if not self.reason:
@@ -69,7 +118,7 @@ class Locations:
                 row[i] = weights.get(level, 0.)
         # A contrast may be supplied in arbitrarily small units.
         scale = np.max(np.abs(row))
-        return bool(scale and self.space.contains(row / scale))
+        return bool(scale and self._supports(row))
 
     def supports(self, profile):
         if not self.reason:
@@ -78,7 +127,7 @@ class Locations:
         for i, (facet, level) in enumerate(self.labels):
             if profile[facet] == level:
                 row[i] = self.signs[facet]
-        return self.space.contains(row) is True
+        return self._supports(row) is True
 
 
 def binary_scale_alias(cfg, prep):

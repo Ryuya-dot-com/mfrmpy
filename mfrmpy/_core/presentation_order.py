@@ -34,7 +34,7 @@ def _ordinary_exposures(rows):
 def _contrast_checker(rows, levels, facets):
     unit = facets[0]
     matrix = incidence_design(rows, facets, levels, dict.fromkeys(facets, 1))
-    space = RowSpace(matrix, len(levels[unit]))
+    space = RowSpace(matrix, len(levels[unit]), integer=True)
     offsets = dict(zip(facets, np.cumsum([0, *[len(levels[f]) for f in facets[:-1]]])))
 
     def check(factor, i, j):

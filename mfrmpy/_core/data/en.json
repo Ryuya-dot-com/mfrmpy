@@ -1,6 +1,6 @@
 {
   "metric_notes": {
-    "fit": "InfitMnSq and OutfitMnSq are mean-square fit statistics (MnSq), with model expectation 1 (for MML fits, PostInfitMnSq and PostOutfitMnSq integrate residuals and variances over the quadrature posterior). Underfit (>1) means more unexplained variation than expected; overfit (<1) means less. These are not ability or rater-quality scores. The review flags use separate thresholds; do not exclude a person or rater on this statistic alone.",
+    "fit": "InfitMnSq and OutfitMnSq are mean-square fit statistics (MnSq), with a reference of 1. For MML, prefer PostInfitMnSq and PostOutfitMnSq, which integrate over the posterior. Plug-in mean squares reuse responses for ability estimation and can fall below 1 even under the model. These are not ability or rater-quality scores. The review flags use separate thresholds; do not exclude a person or rater on this statistic alone.",
     "reliability": "Strata (H) = (4G+1)/3 is a conceptual index of distinguishable levels, derived from separation G, not an observed group count or a grouping rule. H = 3 does not establish three actual groups or their cut scores. Reliability here concerns differentiation, not inter-rater agreement; low rater separation can also reflect imprecision.",
     "fit_title": "InfitMnSq, OutfitMnSq and underfit: definitions and next steps",
     "reliability_title": "Strata and separation: definitions and next steps",

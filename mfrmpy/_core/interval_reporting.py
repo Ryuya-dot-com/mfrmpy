@@ -74,7 +74,8 @@ def _paired_comparison(analysis, settings, table):
         if other != facet and data.groupby("Person")[other].nunique().gt(1).any():
             return ""
     a, b = cfg["facet_levels"][facet]
-    pairs = data.pivot(index="Person", columns=facet, values="score_k")
+    score = result["prep"].get("score_index_col", "score_k")
+    pairs = data.pivot(index="Person", columns=facet, values=score)
     n = int(pairs[a].ne(pairs[b]).sum())
     wins = int(pairs[a].lt(pairs[b]).sum())
     table["DiscordantPairs"] = n

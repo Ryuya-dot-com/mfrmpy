@@ -1234,6 +1234,15 @@ print(support["status"], support["overlap"][0]["kind"])
 print(support["overlap"][0]["path"])
 ```
 
+The assignment check eliminates integer incidence rows exactly, including
+when one proposed rating would restore a contrast. A long chain can identify
+a difference very imprecisely. Structural support alone gives no assurance
+of finite estimates or useful precision. In ordinary MML, combinations of
+facets can separate the observed scores even if each level has both outcomes.
+A finite optimizer endpoint then need not be a finite maximum. Moving points
+are withheld. A profile or contrast unchanged along every such direction
+can still be displayed without qualifying a confidence interval.
+
 For this unanchored example, `direct` means both raters scored some of
 the same writers. For `indirect`, inspect each link through other raters.
 With `none` and `common_location_only`, check for missing shared ratings.
@@ -4143,6 +4152,12 @@ retained. `gd_excluded_rows` lists zero-based `RowPosition`, the original index 
 text, affected columns and the action (`omitted` or `rejected_missing`). Metadata
 distinguishes input rows, rows with missing values and rows actually omitted.
 
+If the object and relative error components both vanish, G is undefined.
+Phi can still equal zero when a rater effect remains. Near zero, MINQUE(0)
+rechecks scalar components with exact centered sums of the stored numeric
+scores before clipping negative variances. A small positive signal is retained.
+Refit older studies flagged for a possible roundoff denominator.
+
 MINQUE(0) fits an intercept and independent random effects with constant covariance
 components across levels, conditional on the observed assignment. It solves
 `H[i,j] = trace(P K[i] P K[j])` against `Y' P K[i] P Y`, where `P` removes the
@@ -4689,9 +4704,14 @@ In HTML, open **Figure notes** below a plot to see its full caption and
 reading guide when available. HTML honors an explicitly saved presentation
 setting. SVG and PDF metadata and the ZIP manifest retain the full caption.
 
-**Pathway map.** The default horizontal coordinate is Infit mean square
-(`statistic="Infit"` or `"InfitMnSq"`), with a reference of 1. Choose
-`"Outfit"` or a standardized statistic explicitly when needed.
+**Pathway map.** Pathway and bubble charts default to `"PostInfit"` for
+MML and `"Infit"` for JMLE. The MML default integrates squared residuals and
+variances over the posterior. The older plug-in measure reuses each rating
+in the EAP estimate. With few ratings its mean square can fall well below 1
+even when the model fits. Neither statistic supplies a universal cutoff.
+Use `statistic="Infit"` to reproduce the older MML view. If posterior fit
+was never stored, choose the plug-in statistic explicitly or refit. The
+ordinary columns remain available for comparison. See [Müller (2020)](https://doi.org/10.1186/s40488-020-00108-7).
 
 **Bubble chart.** The legend names the variable used for marker size. If
 every displayed point has a positive exploratory `ModelSE`, size increases
@@ -4764,7 +4784,7 @@ Path("report.html").write_text(analysis.report("html"), encoding="utf-8")
 ```
 
 Other figure kinds include:
-- Core maps & curves: `"pathway"` (alias `"fit_pathway"`; `statistic="Infit"|"Outfit"|"InfitZSTD"|"OutfitZSTD"`), `"category"` (alias `"ccc"`), `"expected"` (alias `"tcc"`), and `"information"` (category Fisher information and conditional SE).
+- Core maps & curves: `"pathway"` (alias `"fit_pathway"`; `statistic="PostInfit"|"PostOutfit"|"Infit"|"Outfit"|"InfitZSTD"|"OutfitZSTD"`), `"category"` (alias `"ccc"`), `"expected"` (alias `"tcc"`), and `"information"` (category Fisher information and conditional SE).
 - Facet & rubric profiles: `"facet"`, `"rater_severity"`, `"rater_network"`, `"step"` (alias `"thresholds"`), `"bubble"`, and `"fair_average"` (`statistic="FairM"|"FairZ"`). The rater profile uses the retained anchor comparison's rater facet or the column `Rater`. For other names specify `facet=` explicitly.
 - Residual & supplementary diagnostics: `"unexpected"`, `"residual_qq"`, `"pca"` (alias `"residual_pca"`), `"pca_loadings"`, `"bias"`, `"bias_ranked"`, `"interval"`, `"joint"`, and `"gd"`.
 

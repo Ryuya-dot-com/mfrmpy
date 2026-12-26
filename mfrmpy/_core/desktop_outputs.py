@@ -860,7 +860,7 @@ def _bubble_figure(analysis, *, facet=None, statistic='Infit', top_n=60, mnsq_ra
     fig = Figure(figsize=(9, 4.8), layout='constrained')
     ax = fig.subplots()
     rows = MeasureReport(result, diagnostics).plot_rows(facet)
-    guard_detail = ''
+    guard_detail = maps.fit_reference_note(result, statistic, raw)
     if not rows.empty:
         f_statuses = set(rows.get('FitStatus', pd.Series(dtype=str)).astype(str))
         if is_zstd and 'zstd_unavailable_boundary_proxy' in f_statuses:
@@ -1650,10 +1650,13 @@ def _drift_network(rows, rater):
     return maps.style_figure(fig)
 
 
-def analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statistic='Infit', presentation=DEFAULT_PRESENTATION, gd_swap=False, top_n=40, view=None, style='forest', levels=None):
+def analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statistic=None, presentation=DEFAULT_PRESENTATION, gd_swap=False, top_n=40, view=None, style='forest', levels=None):
     from mfrmpy._core.figure_presentation import matplotlib_figure
     project.require_reportable_input(analysis)
     canonical = KIND_ALIASES.get(str(kind), str(kind))
+    if statistic is None:
+        method = analysis.get("result", {}).get("config", {}).get("method")
+        statistic = "PostInfit" if canonical in ("pathway", "bubble") and method == "MML" else "Infit"
     view = resolve_view(canonical, level=level, view=view, statistic=statistic, levels=levels, style=style)
     if canonical == "rater_network":
         from mfrmpy.plots import rater_network
@@ -1972,14 +1975,14 @@ def _interval_heading(analysis, settings, *, include_levels):
     return f"{prefix} Intervals for {facet} Coefficients"
 
 
-def report_html(analysis, *, pathway_facet=None, pathway_statistic='Infit', facet=None, statistic=None,
+def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=None, statistic=None,
                 presentation=None, language=None, gd_swap=None, plots=None):
     """Offline HTML with every requested table and explicitly labelled figure."""
     from mfrmpy._core.figure_presentation import REPORT_STYLE, caption_html
     from mfrmpy._core.desktop_i18n import text
     if facet is not None and pathway_facet is not None and facet != pathway_facet:
         raise ValueError('Specify either facet or pathway_facet, not both')
-    if statistic is not None and pathway_statistic != 'Infit' and statistic != pathway_statistic:
+    if statistic is not None and pathway_statistic is not None and statistic != pathway_statistic:
         raise ValueError('Specify either statistic or pathway_statistic, not both')
     pathway_facet = facet if facet is not None else pathway_facet
     pathway_statistic = statistic if statistic is not None else pathway_statistic

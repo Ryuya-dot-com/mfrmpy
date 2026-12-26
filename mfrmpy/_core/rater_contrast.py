@@ -179,7 +179,7 @@ def shared_unit_path(rows, unit, facet, left, right):
 
 
 def _in_row_space(matrix, target, n_person=0):
-    return RowSpace(matrix, n_person).contains(target)
+    return RowSpace(matrix, n_person, integer=True).contains(target)
 
 
 def _constraint_rows(levels, offsets, origin, fixed, means):
@@ -260,18 +260,12 @@ def _planned_rows(data, person, facets):
 
 
 def _restoring_rows(observed, missing, target, n_person=0):
-    space = RowSpace(observed, n_person)
-    residual = space.residual(target)
-    if residual is None:
+    space = RowSpace(observed, n_person, integer=True)
+    if not space.available:
         return [None] * missing.shape[0]
-    answers = []
-    for i in range(missing.shape[0]):
-        outside = space.residual(missing[i])
-        length = np.linalg.norm(outside)
-        unit = outside / length if length > space.tolerance else np.zeros_like(outside)
-        remainder = residual - np.dot(unit, residual) * unit
-        answers.append(bool(np.linalg.norm(remainder) <= space.tolerance * max(1., np.linalg.norm(target))))
-    return answers
+    direction = space.integer_direction(target)
+    return [not direction or space.integer_direction(missing[i]) == direction
+            for i in range(missing.shape[0])]
 
 
 def _compare_plan(observed, planned, levels, signs, rater, group, weights, person, observed_support):

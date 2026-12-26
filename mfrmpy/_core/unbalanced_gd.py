@@ -2,6 +2,7 @@
 import itertools
 import json
 import math
+from fractions import Fraction
 
 import numpy as np
 import pandas as pd
@@ -9,8 +10,8 @@ import pandas as pd
 from mfrmpy._core import generalizability as gd, multivariate_gd as mv
 from mfrmpy._core._selection import fingerprint_dataframe
 
-VERSION = "minque0_gd_v1"
-COMPOSITE_VERSION = "minque0_gd_v2"
+VERSION = "minque0_gd_v3"
+LEGACY = ("minque0_gd_v1", "minque0_gd_v2")
 CI_REASON = "MINQUE(0) G/Phi intervals are not implemented or qualified."
 PLAN_REASON = "The observed design is unbalanced; specify selected_plan for a future balanced mean. Pooled level counts are not replications."
 CAUTION = (
@@ -171,6 +172,65 @@ def kernel_audit(work, design):
     return audit, groups, normalized, scale
 
 
+def _exact_variances(values, groups):
+    """Solve the same centered kernel equations exactly (at most seven components).
+
+    Multiplying both sides by n² removes the centering denominators. Binary
+    floats have a common power-of-two denominator, so all sums are integers.
+    """
+    n = len(values)
+    ratios = [float(v).as_integer_ratio() for v in values]
+    unit = max(d for _, d in ratios)
+    y = [a * (unit // d) for a, d in ratios]
+    total = sum(y)
+    sizes = [np.bincount(g).tolist() for g in groups]
+    counts = [[s[j] for j in g] for s, g in zip(sizes, groups)]
+    totals = list(map(sum, counts))
+    system = []
+    for i, g in enumerate(groups):
+        sums = [0] * len(sizes[i])
+        for k, v in zip(g, y):
+            sums[k] += n*v - total
+        rhs = sum(v*v for v in sums)
+        row = []
+        for j, h in enumerate(groups):
+            cells = pd.factorize(pd.MultiIndex.from_arrays([g, h]), sort=False)[0]
+            pairs = sum(v*v for v in np.bincount(cells).tolist())
+            shared = sum(a*b for a, b in zip(counts[i], counts[j]))
+            row.append(n*n*pairs - 2*n*shared + totals[i]*totals[j])
+        system.append(list(map(Fraction, [*row, rhs])))
+    # The kernel audit requires a positive definite Gram matrix.
+    for i, row in enumerate(system):
+        if row[i] <= 0:
+            raise ValueError("Singular centered MINQUE equations")
+        system[i] = [v/row[i] for v in row]
+        for j, other in enumerate(system):
+            if j != i:
+                system[j] = [v - other[i]*w for v, w in zip(other, system[i])]
+    result = [row[-1] / (unit*unit) for row in system]
+    if any(x and float(x) == 0 for x in result):
+        raise ValueError("Variance below numeric range; rescale scores")
+    return np.array(result, dtype=float)
+
+
+def legacy_denominator_risk(result):
+    """Do not endorse a finite coefficient based only on legacy roundoff."""
+    if result.get("calculation_version") not in LEGACY or not result.get("available"):
+        return False
+    bundle = result.get("multivariate") or result["design_study"]
+    rows = bundle["d_study"]
+    components = bundle["variance_components"]
+    if rows.empty:
+        return False
+    for (kind, name), part in rows.groupby(["TargetType", "Target"]):
+        raw = components.loc[components.TargetType.eq(kind) & components.Target.eq(name), "RawVariance"]
+        limit = np.sqrt(np.finfo(float).eps) * raw.abs().max()
+        for key, error in (("G", "RelativeErrorVariance"), ("Phi", "AbsoluteErrorVariance")):
+            if (part[key].notna() & (part.UniverseVariance + part[error] <= limit)).any():
+                return True
+    return False
+
+
 def covariance_components(work, design, groups, normalized, scale):
     scores = design["score_columns"]
     values = work[scores].to_numpy(dtype=float)
@@ -191,6 +251,14 @@ def covariance_components(work, design, groups, normalized, scale):
     raw = scaled * units[None, :, None] * units[None, None, :]
     if not np.isfinite(raw).all() or np.any((raw == 0) & (scaled != 0)):
         raise ValueError("Covariance components exceed numeric range; rescale scores")
+    # The tolerance chooses the solver, never which variances count as zero.
+    # Resolve tiny signed components before clipping or dividing for G/Phi.
+    tolerance = np.finfo(float).eps * max(64, len(work)) * np.linalg.cond(normalized)
+    for j, score in enumerate(scores):
+        if np.min(np.abs(scaled[:, j, j])) <= tolerance * max(1., np.max(np.abs(scaled[:, j, j]))):
+            exact = _exact_variances(work[score].to_numpy(dtype=float), groups)
+            raw[:, j, j] = exact
+            scaled[:, j, j] = exact / units[j] / units[j]
     matrices = {s: pd.DataFrame(m, index=scores, columns=scores) for s, m in zip(design["component_factors"], raw)}
     sd = y.std(axis=0, ddof=1)
     sd[sd == 0] = 1.
@@ -224,7 +292,7 @@ def study(data, settings):
     work, design, excluded, reason = prepare(data, settings)
     key = "multivariate" if "score_cols" in settings else "design_study"
     result = dict(available=False, reason=REASONS.get(reason, ""), reason_code=reason,
-                  calculation_version=COMPOSITE_VERSION if "score_cols" in settings else VERSION,
+                  calculation_version=VERSION,
                   design=design, caveat=CAUTION, reference="MINQUE(0); numerical reference: mfrmr 0.3.2",
                   variance_components=pd.DataFrame(), observed_coefficients=dict(G=np.nan, Phi=np.nan),
                   d_study=pd.DataFrame(), selected_plan={}, excluded_rows=excluded,
@@ -243,7 +311,7 @@ def study(data, settings):
             direct = None
             if "score_cols" in settings:
                 direct, _ = covariance_components(*mv.composite_input(work, design), groups, normalized, scale)
-        except (ValueError, np.linalg.LinAlgError) as exc:
+        except (ValueError, OverflowError, np.linalg.LinAlgError) as exc:
             result.update(reason_code="invalid_components", reason=str(exc))
             return result
     return mv.project_components(result, settings, matrices, diagnostics, np.full(len(matrices), np.nan),

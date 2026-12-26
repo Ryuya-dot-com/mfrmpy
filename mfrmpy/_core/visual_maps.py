@@ -36,7 +36,7 @@ MAP_GUIDES = {
     "pathway": (
         "Pathway map",
         "縦軸は測定値、横軸は選択した適合度です。点の大きさは推定誤差を表しません。\n\n"
-        "Infit MnSq：初期表示。1を基準に、予測に対する評定のばらつきの大きさを見ます。"
+        "初期表示はMMLでは事後積分によるInfit、JMLEでは通常のInfitです。MMLの通常の平均平方はモデルに従っても1を下回り得ます。"
         "大きい値は予測以上、小さい値は予測以下のばらつきを示します。固定の合格帯は設けません。\n\n"
         "近似Infit ZSTD：0を基準とする標準化値で、±2は参照線です。評定数・自由度・推定方法・"
         "多重性に依存するため、範囲内を適合の証明、範囲外を自動的な不適合としません。"
@@ -67,7 +67,7 @@ MAP_GUIDES_EN = {
     "pathway": (
         "Pathway map",
         "The vertical axis shows measures; the horizontal axis shows the selected fit statistic. Point size does not encode uncertainty.\n\n"
-        "Infit MnSq (default): compare response variation with the model reference of 1. Larger values indicate more variation, "
+        "MML uses posterior-integrated Infit by default. JMLE uses Infit. MML plug-in mean squares can fall below 1 even for a correct model. Larger values indicate more variation, "
         "smaller values less. No fixed acceptance band is imposed. Approximate Infit ZSTD uses 0 and reference lines at ±2; "
         "counts, degrees of freedom, estimation and multiple comparisons affect interpretation. The figure note identifies the transformation and any cap.\n\n"
         "Inspect MnSq, counts and the original ratings and content together. MnSq and ZSTD are not universally calibrated tests. "
@@ -138,6 +138,16 @@ def resolve_fit_statistic(
         elif col_name == "Outfit" and "Outfit" not in measures.columns and "OutfitMnSq" in measures.columns:
             col_name = "OutfitMnSq"
     return col_name, stat_base, is_zstd, is_post
+
+
+def fit_reference_note(result, statistic, measures):
+    if result["config"]["method"] != "MML":
+        return ""
+    if not statistic.startswith("Post"):
+        return " Plug-in fit reuses each rating in the person estimate. Even on-model mean squares can fall below 1."
+    if not isinstance(measures, pd.DataFrame) or _FIT_STAT_SPECS[statistic][0] not in measures:
+        return " Posterior fit was not stored. Request a plug-in statistic explicitly or refit."
+    return ""
 
 
 def pathway_map_values(diagnostics, statistic="Infit", *, result=None):
@@ -445,8 +455,8 @@ def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_r
                 axes.annotate(label if len(label) < 23 else label[:20] + "…",
                               (row[statistic], row["Estimate"]),
                               xytext=(7, 7 if number % 2 == 0 else -13), textcoords="offset points", fontsize=8)
-    guard_detail = ""
     raw_measures = diagnostics.get("measures")
+    guard_detail = fit_reference_note(result, statistic, raw_measures)
     if isinstance(raw_measures, pd.DataFrame) and not raw_measures.empty:
         q_fit = engine.qualify_fit_table(raw_measures, result, obs_df=diagnostics.get("obs"))
         if facet is not None and "Facet" in q_fit.columns:

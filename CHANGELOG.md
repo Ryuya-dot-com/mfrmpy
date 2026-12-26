@@ -2,6 +2,24 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev7
+
+- Withhold ordinary MML locations and requested contrasts that move along
+  score separation directions. This can affect predictions even if every
+  facet level has mixed scores. Reopening a project checks the retained data
+  without re-estimating parameters. Invariant points can still lack intervals.
+- Check integer rating assignments and proposed repairs by exact elimination.
+  Long chains can change the answer to whether a comparison is supported.
+- Resolve small MINQUE(0) components before clipping. A zero relative
+  denominator gives an undefined G, even when Phi is defined. Refit flagged
+  older studies from the original ratings.
+- MML pathway and bubble plots use posterior-integrated Infit. To reproduce
+  the prior horizontal coordinate pass `statistic="Infit"`. JMLE plots and
+  the names and formulas of the fit columns are unchanged.
+- Resolve the stored score column for binary comparisons even when a facet
+  is called `score_k`. For the original output use dev6 and the original
+  settings in a separate environment with an unmodified project copy.
+
 ### 0.5.0.dev6
 
 - Ordinary unanchored MML with the automatic mean setting now leaves the first

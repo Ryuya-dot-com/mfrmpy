@@ -424,7 +424,7 @@ def measure_table(report: MeasureReport, *, fit_note: str, extended: bool) -> tu
     post_note = ""
     if is_mml:
         if "PostInfitMnSq" in qualified.columns:
-            post_note = " PostInfitMnSq and PostOutfitMnSq integrate squared residuals and variances over the MML quadrature posterior."
+            post_note = " PostInfitMnSq and PostOutfitMnSq integrate over the MML posterior. Ordinary Infit and Outfit reuse the rated responses for EAP and can fall below 1 even under the model."
         else:
             post_note = " Posterior-integrated fit columns (PostInfitMnSq / PostOutfitMnSq) were not stored in this older MML archive and are left blank without refitting."
 

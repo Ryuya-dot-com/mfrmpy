@@ -307,7 +307,7 @@ class Analysis(dict):
 
     @jmle_boundary.reuse_calibration_rank
     def plot(self, kind=None, *, level=None, index=0, facet=None,
-             statistic="Infit", presentation=_DEFAULT_PRESENTATION, gd_swap=False, top_n=40,
+             statistic=None, presentation=_DEFAULT_PRESENTATION, gd_swap=False, top_n=40,
              view=None, style="forest", levels=None):
         """Return a Matplotlib Figure; install the ``figures`` extra first.
 
@@ -332,6 +332,9 @@ class Analysis(dict):
         restore identification. Use ``level`` for a rater and ``top_n`` for rows.
         In DFF support and restoration views, ``index`` selects a zero-based
         page of up to ``top_n`` raters or assignment rows, respectively.
+
+        Pathway and bubble plots default to posterior-integrated Infit for MML
+        and ordinary Infit for JMLE. Pass statistic="Infit" for the old MML view.
 
         Supported ``kind`` values include ``"wright"``, ``"pathway"`` (alias
         ``"fit_pathway"``; ``statistic="InfitMnSq"|"OutfitMnSq"|"InfitZSTD"|"OutfitZSTD"``

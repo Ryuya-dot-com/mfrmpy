@@ -107,23 +107,46 @@ def _outer_location(mean, upper_sd, tl, th):
     return _location(mean, upper_sd, min(th, cutoff)) - max(0., th-cutoff)
 
 
+def _pair_table(frame, columns):
+    table = np.zeros((3, 3), int)
+    for a, b in frame[list(columns)].itertuples(index=False, name=None):
+        x, y = _score(a), _score(b)
+        if x is None or y is None:
+            return None
+        if x not in range(3) or y not in range(3):
+            raise ValueError("Use 0, 1 or 2 for both parallel ratings")
+        table[x, y] += 1
+    return table
+
+
 def parallel_group_contrast(data: pd.DataFrame, *, work: str, group: str,
                             groups: tuple[str, str], ratings: tuple[str, str],
                             margin: float, assume_parallel: bool, level: float = .95,
-                            method: str = "profile") -> dict:
+                            method: str = "profile", common: pd.DataFrame | None = None,
+                            severity_bound: float = 0.) -> dict:
     """Compare first minus second population mean in logits under a restricted model.
 
-    Require independent normal populations, shared severity and unit, and
+    Require independent normal populations, a common logit unit, and
     two conditionally independent equivalent scores per person with probabilities
     proportional to (1, exp(x+t), exp(2*x)). Steps may differ between groups.
+    Without common works, assume a shared severity origin. Otherwise supply
+    a separate sample with the same work ID column and one score per panel
+    in columns named after the two groups. Each panel's scale must transfer
+    to its own population. A positive severity_bound allows a residual shift
+    of either sign and returns an interval without a point estimate.
     Profile limits are asymptotic. Use method="legacy" for the original
     simultaneous moment bounds. Neither method checks the design assumptions.
     """
     if method not in ("profile", "legacy"):
         raise ValueError("Use profile or legacy")
+    if common is not None and method != "profile":
+        raise ValueError("Common works require the profile method")
+    severity_bound = _number(severity_bound, "severity_bound")
+    if severity_bound < 0:
+        raise ValueError("Use a nonnegative bound on the residual severity difference")
     names, columns = _pair(groups), _pair(ratings)
     _columns(data, work, group, *columns)
-    _ids(data, work)
+    ids = _ids(data, work)
     labels = schedule_ids(data[group])
     if (not all(isinstance(t, str) and t == t.strip() and t for t in names)
             or len(set(names)) != 2 or set(labels) != set(names)):
@@ -134,26 +157,34 @@ def parallel_group_contrast(data: pd.DataFrame, *, work: str, group: str,
         raise ValueError("Specify a nonnegative margin and a boolean assumption flag")
     result = dict(method=method, groups=names, level=level, margin=margin, estimate=None, lower=None, upper=None,
                   decision="withheld", model_identified=False, details={})
+    if severity_bound:
+        result["severity_bound"] = severity_bound
     if not assume_parallel:
         return dict(result, status="assumptions_unconfirmed")
-    tables = []
-    for label in names:
-        table = np.zeros((3, 3), int)
-        for a, b in data.loc[labels == label, list(columns)].itertuples(index=False, name=None):
-            x, y = _score(a), _score(b)
-            if x is None or y is None:
-                return dict(result, status="incomplete_pairs")
-            if x not in range(3) or y not in range(3):
-                raise ValueError("Use 0, 1 or 2 for both parallel ratings")
-            table[x, y] += 1
-        tables.append(table)
-    result["model_identified"] = True
+    link = None
+    if common is not None:
+        _columns(common, work, *names)
+        common_ids = _ids(common, work)
+        if ids.isin(common_ids).any() or data[work].isin(common[work]).any():
+            raise ValueError("Use independent common works with IDs disjoint from population IDs")
+        link = _pair_table(common, names)
+        if link is None:
+            return dict(result, status="incomplete_common_pairs")
+    tables = [_pair_table(data.loc[labels == label], columns) for label in names]
+    if any(t is None for t in tables):
+        return dict(result, status="incomplete_pairs")
+    result["model_identified"] = severity_bound == 0
     if method == "profile":
         from ._population import fit_groups
 
-        fit = fit_groups(tables, level)
+        fit = fit_groups(tables, level, common=link)
+        if common is not None:
+            totals = common[list(names)].astype(int).sum(axis=1)
+            fit["common"]["informative_ids"] = common.loc[totals.between(1, 3), work].tolist()
         if fit["status"] != "estimated":
-            return dict(result, status=fit["status"])
+            if fit["status"] == "no_common_information":
+                result["model_identified"] = False
+            return dict(result, **fit)
         fit["details"] = dict(zip(names, fit["details"], strict=True))
         result.update(fit)
         lo, hi, estimate = fit["lower"], fit["upper"], fit["estimate"]
@@ -167,6 +198,11 @@ def parallel_group_contrast(data: pd.DataFrame, *, work: str, group: str,
         estimate = first["location"]-second["location"]
     if not lo <= estimate <= hi:
         return dict(result, status="numerical_failure")
+    status = "estimated"
+    if severity_bound:
+        result["at_zero_shift"] = dict(estimate=estimate, lower=lo, upper=hi)
+        lo, hi = lo-severity_bound, hi+severity_bound
+        estimate, status = None, "bounded_origin"
     decision = ("first_higher" if lo > margin else "second_higher" if hi < -margin
                 else "within_margin" if lo >= -margin and hi <= margin else "withheld")
-    return dict(result, status="estimated", decision=decision, estimate=estimate, lower=lo, upper=hi)
+    return dict(result, status=status, decision=decision, estimate=estimate, lower=lo, upper=hi)

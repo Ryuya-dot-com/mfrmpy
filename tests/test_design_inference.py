@@ -285,3 +285,129 @@ def test_plan_costs_power_and_equivalence():
     assert plan(177, 0.)["reject_zero"] == pytest.approx(.05)
     with pytest.raises(ValueError):
         plan(9)
+
+def common_example():
+    def pairs(mass, n):
+        return np.repeat(list(product(range(3), repeat=2)), np.rint(mass.ravel()*n).astype(int), axis=0)
+
+    # A and B have the same population mean. B is 0.6 logits stricter.
+    b = pairs(synthetic(.4, 1.3, -.4), 5000)
+    a = pairs(synthetic(1., .8, .9), 5000)
+    data = pd.DataFrame(np.vstack([b, a]), columns=["u", "v"])
+    data["g"] = np.repeat(["B", "A"], [len(b), len(a)])
+    data["id"] = data.index
+    # Arbitrary calibration distribution and unequal steps.
+    prob = sum(w*np.outer(softmax([0, x-.6-.4, 2*(x-.6)]), softmax([0, x+.9, 2*x]))
+               for x, w in [(-1, .2), (.2, .5), (1.7, .3)])
+    common = pd.DataFrame(pairs(prob, 900), columns=["B", "A"])
+    common["id"] = "c" + common.index.astype(str)
+    return data, common
+
+
+def group_difference(data, common=None, groups=("B", "A"), assume=True, **kw):
+    return mf.parallel_group_contrast(data, work="id", group="g", groups=groups,
+                                      ratings=("u", "v"), margin=.1, assume_parallel=assume,
+                                      common=common, **kw)
+
+
+def test_common_scale_sign_joint_endpoints_and_information():
+    data, common = common_example()
+    naive = group_difference(data)
+    assert naive["decision"] == "second_higher" and "common" not in naive
+    out = group_difference(data, common)
+    link = out["common"]
+    assert out["status"] == "estimated" and out["decision"] == "withheld"
+    assert link["severity_difference"] == pytest.approx(.6, abs=.01)
+    assert out["estimate"] == pytest.approx(0, abs=.01)
+    assert link["local_difference"] + link["severity_difference"] == pytest.approx(out["estimate"])
+    assert link["se_floor"] < link["se_double_populations"] < out["expected_information_se"]
+    assert link["se_double_common"] < link["se_double_populations"]
+    assert link["severity_se"] >= link["se_floor"]
+    assert sum(link["by_total"]) == link["n"] == len(common)
+    assert link["informative_ids"] == common.loc[(common.B+common.A).between(1, 3), "id"].tolist()
+    assert len(link["informative_ids"]) == link["informative"] == sum(link["by_total"][1:4])
+    reverse = group_difference(data, common.iloc[::-1], groups=("A", "B"))
+    assert reverse["common"]["severity_difference"] == pytest.approx(-link["severity_difference"], abs=1e-6)
+    for side, other in (("lower", "upper"), ("upper", "lower")):
+        x, y = (r["at_"+side] for r in out["details"].values())
+        assert x["location"]-y["location"]+link["severity_at_"+side] == pytest.approx(out[side])
+        assert out[side] == pytest.approx(-reverse[other], abs=1e-6)
+
+
+def test_origin_sensitivity_uses_the_full_interval():
+    data, common = common_example()
+    for frame, method in [(common, "profile"), (None, "profile"), (None, "legacy")]:
+        base = group_difference(data, frame, method=method)
+        q = group_difference(data, frame, method=method, severity_bound=.6)
+        assert q["status"] == "bounded_origin" and q["decision"] == "withheld"
+        assert not q["model_identified"] and q["estimate"] is None
+        assert q["at_zero_shift"] == {k: base[k] for k in ("estimate", "lower", "upper")}
+        assert q["lower"] == base["lower"]-.6 and q["upper"] == base["upper"]+.6
+    assert group_difference(data, severity_bound=.01)["decision"] == "second_higher"
+    for bound in (True, -1, np.nan, np.inf):
+        with pytest.raises(ValueError):
+            group_difference(data, common, severity_bound=bound)
+
+
+def test_common_works_require_independent_complete_pairs():
+    data, common = common_example()
+    assert group_difference(data, common, assume=False)["status"] == "assumptions_unconfirmed"
+    assert group_difference(data, common.assign(A=np.nan))["status"] == "incomplete_common_pairs"
+    for bad in [common.drop(columns="A"), pd.concat([common, common]),
+                common.assign(id=data.id.iloc[:len(common)]),
+                common.assign(id=data.id.iloc[:len(common)].astype(str)),
+                common.assign(A=True), common.assign(B=3)]:
+        with pytest.raises(ValueError):
+            group_difference(data, bad)
+    with pytest.raises(ValueError):
+        group_difference(data, common, method="legacy")
+    for b, a, reason in [(0, 0, "no_common_information"), (2, 2, "no_common_information"),
+                         (2, 0, "common_separation"), (1, 2, "common_separation")]:
+        q = group_difference(data, common.assign(B=b, A=a))
+        assert q["status"] == reason and q["decision"] == "withheld"
+        assert q["estimate"] is q["lower"] is q["upper"] is None
+    # A tie at the middle score has two other splits at the same total.
+    ties = group_difference(data, common.iloc[:10].assign(B=1, A=1))
+    assert ties["common"]["informative"] == 10
+    assert ties["common"]["severity_difference"] == pytest.approx(0., abs=1e-6)
+
+
+def test_common_score_and_curvature_from_all_nine_pairs():
+    from mfrmpy._common import conditional
+
+    theta = np.array([.1, 2., .9, .2, 1., -.7, -.3])
+    counts = np.arange(1, 10).reshape(3, 3)
+
+    def direct(x):
+        # The same conditional likelihood at any fixed ability.
+        z = 1.9
+        p = np.outer(softmax([0, z-x[6]+x[2], 2*(z-x[6])]), softmax([0, z+x[5], 2*z]))
+        totals = np.add.outer(np.arange(3), np.arange(3))
+        return -sum(counts[i, j]*np.log(p[i, j]/p[totals == i+j].sum())
+                    for i, j in product(range(3), repeat=2))
+
+    loss, gradient, info = conditional(theta, counts)
+    assert loss == pytest.approx(direct(theta))
+    for i, step in enumerate(np.eye(7)*1e-5):
+        assert gradient[i] == pytest.approx((direct(theta+step)-direct(theta-step))/2e-5, abs=1e-8)
+        slopes = conditional(theta+step, counts)[1]-conditional(theta-step, counts)[1]
+        np.testing.assert_allclose(info[:, i], slopes/2e-5, atol=1e-8)
+
+
+def test_precision_forecast_distinguishes_two_sampling_budgets():
+    from mfrmpy._population import fit_groups
+
+    # Expected counts at the generating parameters. Identical steps and
+    # equal severity make every common pair symmetric.
+    groups = 1000*np.stack([synthetic(.5, 1., .5), synthetic(1.1, .9, .5)])
+    p = softmax([0., .5, 0.])
+    common = 200*np.outer(p, p)
+    out = fit_groups(groups, .95, common)
+    link = out["common"]
+    assert out["estimate"] == pytest.approx(-.6, abs=1e-5)
+    for n, k, key in [(2, 1, "se_double_populations"), (1, 2, "se_double_common")]:
+        change = fit_groups(n*groups, .95, k*common)
+        assert change["expected_information_se"] == pytest.approx(link[key], abs=1e-6)
+    # With both steps fixed the severity information in a symmetric
+    # independent pair is E[(B-A)^2]/4.
+    assert link["se_floor"] == pytest.approx(1/np.sqrt(200*p[0]), abs=1e-6)

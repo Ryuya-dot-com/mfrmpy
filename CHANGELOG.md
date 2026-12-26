@@ -2,6 +2,14 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev12
+
+- [Link scoring panels](docs/python_library.md#link-the-two-scoring-panels-with-common-works)
+  with independent common works in `parallel_group_contrast`. The profile
+  interval includes uncertainty in the link. Use `severity_bound` to allow
+  a residual shift without reporting a unique point estimate. Omitting both
+  options retains the dev11 shared-origin analysis.
+
 ### 0.5.0.dev11
 
 - [Parallel group comparisons](docs/python_library.md#parallel-ratings-and-practical-group-differences)

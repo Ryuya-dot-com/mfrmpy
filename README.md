@@ -7,11 +7,14 @@ Both examples use the core library.
 
 ## Development preview on GitHub
 
-This development candidate identifies itself as `0.5.0.dev11`. From a checkout
+This development candidate identifies itself as `0.5.0.dev12`. From a checkout
 of this version in a fresh environment, use `python -m pip install .`. The next
 planned PyPI release is 1.0.0. The installation instructions below are for
 the stable GitHub release.
 
+- [Compare populations scored by different panels](docs/python_library.md#link-the-two-scoring-panels-with-common-works)
+  using independent common works. Check how the decision changes if severity
+  shifts between calibration and population scoring.
 - [Plan sample sizes and costs](docs/python_library.md#plan-a-group-difference-before-collecting-scores)
   and estimate a practical population difference with profile limits.
   Use `method="legacy"` to reproduce the previous moment bounds.

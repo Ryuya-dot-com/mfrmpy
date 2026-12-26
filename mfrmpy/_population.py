@@ -5,6 +5,7 @@ import math
 import numpy as np
 from scipy.linalg import block_diag
 
+from . import _common
 from ._profile import profile
 
 
@@ -61,36 +62,69 @@ def _initial(y):
     return [mu, v, t]
 
 
-def fit_groups(tables, level):
+def fit_groups(tables, level, common=None):
+    extra = {}
+    if common is not None:
+        link = _common.support(common)
+        extra["common"] = link
+        if link["status"] != "supported":
+            return dict(status=link["status"], **extra)
     for y in tables:
         if np.any(y.sum(0)+y.sum(1) == 0):
-            return dict(status="missing_category")
+            return dict(status="missing_category", **extra)
         if y.trace() == y.sum():
-            return dict(status="no_disagreement")
+            return dict(status="no_disagreement", **extra)
     start = np.concatenate([_initial(y) for y in tables])
     counts = np.array(tables).reshape(2, 9)
     totals = counts.sum(1)
     relative = counts/totals[:, None]
     reference = np.where(counts, relative, 1.)
 
+    bounds = (np.tile(_LOW, 2), np.tile(_HIGH, 2))
+    contrast = np.array([1., 0., 0., -1., 0., 0.])
+    if common is not None:
+        start = np.append(start, 0.)
+        bounds = (np.append(bounds[0], -40.), np.append(bounds[1], 40.))
+        # Local locations measure ability minus severity.
+        contrast = np.append(contrast, 1.)
+
     def likelihood(x):
         value, gradients, blocks = 0., [], []
-        for i, theta in enumerate(x.reshape(2, 3)):
+        for i, theta in enumerate(x[:6].reshape(2, 3)):
             p, jac = _patterns(theta)
             value += counts[i] @ np.log(reference[i]/p)
             gradients.append(-(counts[i]/p) @ jac)
             blocks.append(totals[i]*_information(p, jac))
+        if common is not None:
+            cost, score, info = _common.conditional(x, common)
+            score[:6] += np.concatenate(gradients)
+            info[:6, :6] += block_diag(*blocks)
+            return value+cost, score, info
         return value, np.concatenate(gradients), block_diag(*blocks)
 
     try:
-        contrast = np.array([1., 0., 0., -1., 0., 0.])
-        result, points = profile(likelihood, start, (np.tile(_LOW, 2), np.tile(_HIGH, 2)),
-                                 contrast, level)
+        result, points = profile(likelihood, start, bounds, contrast, level)
+        if common is not None:
+            center, lower, upper = points
+            info = likelihood(center)[2]
+            shared = _common.conditional(center, common)[2]
+
+            def forecast(information):
+                return math.sqrt(contrast @ np.linalg.solve(information, contrast))
+
+            result["common"] = dict(
+                link, status="estimated", severity_difference=float(center[6]),
+                local_difference=float(center[0]-center[3]),
+                severity_at_lower=float(lower[6]), severity_at_upper=float(upper[6]),
+                severity_se=math.sqrt(np.linalg.inv(info)[6, 6]),
+                se_floor=1/math.sqrt(info[6, 6]),
+                se_double_populations=forecast(2*info-shared),
+                se_double_common=forecast(info+shared))
         details = []
         for i, n in enumerate(totals):
             fits = []
             for point in points:
-                theta = point.reshape(2, 3)[i]
+                theta = point[:6].reshape(2, 3)[i]
                 p = _patterns(theta)[0]
                 if n*np.max(np.abs(p-_patterns(theta, 2)[0])) > 1e-5:
                     raise ArithmeticError("integration_failure")
@@ -104,6 +138,6 @@ def fit_groups(tables, level):
         return dict(status="estimated", **result, details=details,
                     variance_boundary=any(row["variance_boundary"] for row in details))
     except np.linalg.LinAlgError:
-        return dict(status="weak_information")
+        return dict(status="weak_information", **extra)
     except ArithmeticError as exc:
-        return dict(status=str(exc))
+        return dict(status=str(exc), **extra)

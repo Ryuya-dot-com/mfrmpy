@@ -8,6 +8,8 @@
 
 ## マイルストーン
 
+0.5.0.dev12 では、本採点と独立な[共通作品で採点の厳しさをそろえた母平均差](docs/python_library.md#link-the-two-scoring-panels-with-common-works)を推定できます。厳しさが本採点で変わり得る場合は、変化幅を指定して判断を見直せます。採点の独立性、尺度の単位、段階の安定性は別に確認してください。
+
 0.5.0.dev11 では、等価な二重採点から[母平均差の尤度比区間](docs/python_library.md#parallel-ratings-and-practical-group-differences)を推定し、予算別の人数と検出力を計算できます。多値・複数評価者でも作品の合計点に条件づけて厳しさを比較できます。少標本、分散境界、独立性の破れは別途確認してください。
 
 0.5.0.dev10 では[二重採点の割付と記録](docs/python_library.md#plan-and-audit-independent-double-ratings)、二値の課題差、少数評定の診断、等価な3件法評定による母平均差、再聴の配分、残差主成分の再標本化を利用できます。母平均の比較では共通の尺度と条件付き独立性を仮定し、区間から実質差を判断できないときは保留します。

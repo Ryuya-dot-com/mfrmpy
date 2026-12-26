@@ -1097,10 +1097,12 @@ print(result["status"], result["decision"], result["lower"], result["upper"])
 The target is the first population mean minus the second, in logits.
 Set a scientifically meaningful nonnegative `margin` in advance. Only set
 `assume_parallel=True` for independent people from two normal populations
-on a common scale with the same severity origin. Each must have two
+on a common logit scale. The default assumes the same severity origin.
+See [common works](#link-the-two-scoring-panels-with-common-works) for
+unequal severity and sensitivity analysis. Each person must have two
 conditionally independent equivalent 0/1/2 scores with weights
 `(1, exp(x+t), exp(2x))` at ability minus severity x. The step t may differ
-by group. Copies, different response functions, free group-specific origins
+by group. Copies, different response functions, unlinked free origins
 or selective missingness invalidate this interpretation. The code cannot
 establish independence from the ratings alone.
 
@@ -1148,7 +1150,104 @@ Combine opposite group endpoints. Bounds concern unconditional repeated
 sampling under the model. Holds can be regarded as the whole real line.
 Returned intervals alone have no separate conditional coverage guarantee.
 
+### Link the two scoring panels with common works
+
+Two populations alone cannot separate a mean difference from a severity
+difference. Suppose panel B is stricter by 0.3 logits. Even with infinitely
+many people, identical population means then look 0.3 logits apart on
+the two local scales. When the panels have an established common origin,
+omit `common` to use the dev11 calculation.
+
+Otherwise collect a separate set of works, each scored independently
+once by each panel. Use the same scoring procedure as for the population
+samples. This synthetic example was chosen to illustrate a misleading
+directional decision when the two population means are equal.
+
+```python
+import itertools
+import pandas as pd
+import mfrmpy as mf
+
+def expand(counts):
+    pairs = itertools.product(range(3), repeat=2)
+    return [pair for pair, count in zip(pairs, counts) for _ in range(count)]
+
+b = expand([35, 38, 40, 48, 104, 172, 32, 153, 378])
+a = expand([21, 32, 33, 29, 91, 144, 26, 152, 472])
+data = pd.DataFrame(b + a, columns=["u", "v"])
+data["school"] = ["B"]*len(b) + ["A"]*len(a)
+data["id"] = data.index
+common = pd.DataFrame(expand([28, 36, 15, 28, 20, 27, 10, 16, 20]),
+                      columns=["B", "A"])
+common["id"] = [f"link{i}" for i in common.index]
+options = dict(work="id", group="school", groups=("B", "A"),
+               ratings=("u", "v"), margin=0.1, assume_parallel=True)
+unlinked = mf.parallel_group_contrast(data, **options)
+print(unlinked["estimate"], unlinked["decision"])
+linked = mf.parallel_group_contrast(data, common=common, **options)
+if linked["status"] == "estimated":
+    print(linked["common"]["severity_difference"], linked["estimate"])
+    print(linked["lower"], linked["upper"], linked["decision"])
+sensitivity = mf.parallel_group_contrast(
+    data, common=common, severity_bound=0.3, **options)
+print(sensitivity["lower"], sensitivity["upper"], sensitivity["decision"])
+```
+
+Assuming equal severity gives −0.374 logits and favors A. With the common
+works the fitted severity difference is +0.322 logits. The population
+contrast is −0.016 with a 95% interval of [−0.385, 0.354]. Neither a practical
+difference nor equivalence is established. The local locations also change
+because the common works inform the steps.
+
+Use distinct work IDs across and within samples. Each group name selects
+its column in `common`. Different IDs alone cannot establish independence.
+Require independent people, no reuse of population works, no copying or
+selection based on scores, and the same response unit across panels.
+Each panel must retain its own step and severity from calibration to
+population scoring. Common works need no normal distribution.
+
+Write δ for first minus second severity. Given the total of common
+scores (r, s), each possible split has weight proportional to
+`exp(t1 * I(r=1) + t2 * I(s=1) - δ*r)`. The factor for ability is
+constant at fixed total. The joint fit adds this conditional log likelihood
+to the two population log likelihoods and profiles **first local location
+minus second local location plus δ**. This propagates uncertainty in
+severity and both steps. In `common`, `severity_at_lower` and
+`severity_at_upper` are nuisance values at the population contrast
+endpoints. They do not bound severity. The search requires |δ| below 40.
+
+Inspect `common["pair_counts"]` (rows first, columns second, scores 0–2),
+`by_total` (0–4) and `informative_ids`. Totals 0 and 4 provide no link.
+A (1,1) tie contributes information because (0,2) and (2,0) were possible.
+Missing pairs, no informative works or all first scores at their conditional
+minima or maxima withhold the estimate. Few informative works can make
+the asymptotic approximation unreliable. There is no automatic fallback
+to equal severity. Linking requires `method="profile"`.
+
+At the fitted parameters, `se_double_populations` and `se_double_common`
+in the link results project the contrast SE when doubling both population
+samples or the common sample alone, holding the mix of common totals fixed.
+`se_floor` is the expected-information limit as both populations grow with
+a fixed common sample. These conditional forecasts are local approximations.
+Compare against `expected_information_se` and the costs of each option.
+
+If the severity difference could change by at most b logits between common
+and population works, specify a positive `severity_bound=b` based on external
+evidence. Without common works, b bounds the entire unknown severity gap.
+This expands the reference interval by b on each side and uses that full
+range for decisions. `status="bounded_origin"` leaves `estimate` unset,
+`model_identified` false and the reference results in `at_zero_shift`.
+Fitted parameters and SEs refer to the reference model. This sensitivity
+analysis only covers an additive shift within the specified bound.
+Changes in steps, copying and non-normal populations require separate
+evidence. Without a shared origin, a valid link or a defensible bound,
+withhold the population comparison.
+
 ### Plan a group difference before collecting scores
+
+This planner assumes a known shared origin. It excludes the cost and
+uncertainty of estimating a link. When linking, use pilot data to
+[compare the two ways of increasing sample sizes](#link-the-two-scoring-panels-with-common-works).
 
 ```python
 import mfrmpy as mf

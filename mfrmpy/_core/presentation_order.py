@@ -121,7 +121,9 @@ def _audit(rows, levels, factors):
                 entry["reason"] = f"The {factor} difference cannot be separated from replay and the other effects."
             else:
                 entry["reason"] = None
+    from .._replay import reference_pairs
     return {"presentations": len(rows), "windows": windows,
+            "reference_pairs": reference_pairs(rows, levels),
             "replay_counts": dict(zip(rows.presentation.astype(str), replay.tolist())), "shared_ordinary_units": overlap,
             "position_counts": counts.to_dict("records"), "contrasts": contrasts}
 

@@ -7,11 +7,14 @@ Both examples use the core library.
 
 ## Development preview on GitHub
 
-This development candidate identifies itself as `0.5.0.dev9`. From a checkout
+This development candidate identifies itself as `0.5.0.dev10`. From a checkout
 of this version in a fresh environment, use `python -m pip install .`. The next
 planned PyPI release is 1.0.0. The installation instructions below are for
 the stable GitHub release.
 
+- [Plan and audit independent double ratings](docs/python_library.md#plan-and-audit-independent-double-ratings),
+  test a change in severity, compare parallel group ratings, plan replays
+  or check residual PCA stability under refitting.
 - Ordinary unanchored MML now estimates the overall difficulty through
   the first facet. For the previous centered fit specify
   `noncenter_facet="Person"`. See [model assumptions and changes](CHANGELOG.md#050dev6).

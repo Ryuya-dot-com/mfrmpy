@@ -29,7 +29,9 @@ def test_public_result_methods_have_no_module_aliases():
     functions = {k for k in mf.__all__ if inspect.isfunction(getattr(mf, k))}
     assert functions == {"fit", "load_project", "load_example", "check_design", "check_rater_contrast",
                          "prepare_rater_dff_data", "generate_rating_schedule", "check_rating_schedule",
-                         "compare_rating_schedules", "compare_assumptions", "paired_rater_interval"}
+                         "compare_rating_schedules", "compare_assumptions", "paired_rater_interval",
+                         "allocate_double_ratings", "audit_double_ratings", "paired_task_contrast",
+                         "parallel_group_contrast", "plan_replay", "bootstrap_residual_pca"}
     assert set(mf.__all__) - functions == {"Analysis", "ProjectError", "RatingDesign", "__version__"}
 
 

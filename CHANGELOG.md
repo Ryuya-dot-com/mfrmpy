@@ -2,6 +2,18 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev10
+
+- [Allocate and audit double ratings](docs/python_library.md#plan-and-audit-independent-double-ratings)
+  and invert exact conditional tests of a binary rater-by-task contrast.
+- Inspect retained ratings per person with `check_design()` and compare
+  the binary two-rater conditional and profile JMLE gaps where available.
+- Compare population means under an explicit parallel three-category
+  model with a practical margin and conservative uncertainty bounds.
+- Plan two-window reference budgets and inspect actual reference pairs.
+- Refit person bootstrap samples to assess residual axes and subspaces.
+  These opt-in analyses leave previous estimates and project files intact.
+
 ### 0.5.0.dev9
 
 - Separate location linkage from local evidence for a population mean
@@ -221,6 +233,10 @@ To reproduce intentional exclusions, verify each nonnumeric score against
 the original records and mark confirmed missing entries explicitly before
 fitting. See [checking scores and identifiers](docs/python_library.md#first-analysis).
 Select summary rows by `Field` because their order has changed.
+The [new design checks](docs/python_library.md#plan-and-audit-independent-double-ratings)
+use original rating rows and a separate roster. Reopen old projects
+with `load_project()`. A saved calibration alone cannot recover unlogged
+assignments or establish parallel scoring.
 
 For [one-step prediction](docs/python_library.md#predict-the-next-rating-occasion),
 import `predict_next` from `mfrmpy.drift`. Pass raw ratings strictly before

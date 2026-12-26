@@ -1003,6 +1003,191 @@ effect remains in `estimable_without_replay`.
 a null value means the numerical size limit was reached. Effect sizes and
 uncertainty require scored observations.
 
+## Plan and audit independent double ratings
+
+Use one row per independent work. Fix the two raters, rubric, eligible works,
+task labels, draw size and seed before viewing scores. Save the entire roster
+and record both scores before applying exclusions.
+
+```python
+import pandas as pd
+import mfrmpy as mf
+
+works = pd.DataFrame({"id": range(24), "task": ["X"]*12 + ["Y"]*12})
+plan = mf.allocate_double_ratings(works, work="id", n=10, strata="task", seed=42)
+log = plan.loc[plan.DoubleScore, ["id"]].copy()
+log["A"] = [0]*8 + [1]*2 + [0]*3 + [1]*7
+log["B"] = 1 - log["A"]
+log["saved"] = True
+audit = mf.audit_double_ratings(plan, log, work="id", difference=("A", "B"),
+                                retained="saved")
+print(audit["directions"])
+change = mf.paired_task_contrast(audit["pairs"], work="id", task="task",
+                                 tasks=("X", "Y"), difference=("A", "B"))
+print(change["estimate"], change["lower"], change["upper"], change["p_value"])
+```
+
+The allocation draws exactly `n` without replacement per stratum or overall
+when `strata` is omitted. The roster includes inclusion probabilities. Archive
+it separately from the fit along with the settings and raw log. The audit
+reports off-plan second ratings, missing log rows, incomplete pairs and
+exclusions. Its `pairs` keeps every planned pair and masks excluded or incomplete
+scores. Without a retention flag all logged complete pairs count as retained.
+The audit cannot infer the direction of unrecorded scores or establish
+symmetric retention. For feature-dependent allocation in long data see
+[the prompt audit](#compare-allocation-and-recording-conditions).
+
+### Exact changes in relative severity
+
+The target in logits is (A minus B severity on X) minus (A minus B severity
+on Y). Positive means A is relatively stricter on X. Use independent works,
+one per person, with 0/1 ratings under a common logistic slope and a constant
+rater difference within task. Use distinct string labels. Within each task
+the first-lower to second-lower odds cancel the person effect. Given both
+discordance totals and the total number of first-lower outcomes, the count
+on X has weights proportional to
+
+`choose(mX, j) choose(mY, k-j) exp(j * change)`.
+
+Here mX and mY count discordances and k counts first-lower outcomes. The
+estimate solves the conditional score equation. The interval inverts the
+two inclusive tails and the unadjusted p-value doubles the smaller tail,
+capped at one. Prespecify the comparison and handle multiplicity separately.
+One-sided support yields an infinite endpoint and no finite estimate.
+Fixed margins leave no test or interval. Review `counts` for missing and tied pairs.
+
+The default assumes no differential directional retention. If the two
+directional retention multipliers have a ratio between 1/G and G, use
+`retention_ratio=G` with independent retention across works and constant
+multipliers within task. This expands the endpoints by log G and uses
+worst-case null tails. No adjusted point estimate is implied. Do not
+choose G after inspecting significance. With outcome-dependent recording,
+repeat scoring on a randomized audit sample where possible.
+
+The `jmle_sparsity` entry of `check_design()` counts retained ratings per
+person. A short panel can leave incidental-parameter bias even as more
+persons are sampled. For the ordinary unrestricted binary two-rater design
+the screen shows first-lower and second-lower counts a and b in the stated
+label order. The conditional gap is log(a/b) and the profiled JMLE gap is
+twice that value. Both require positive counts in both directions. These
+are design-specific calculations. The true bias in a data set is unknown.
+Use [the paired interval](#two-raters-on-the-same-works) after checking the
+assumptions. In larger panels compare defensible population models and
+plan more ratings per person. Existing fits retain their requested method.
+
+### Parallel ratings and practical group differences
+
+```python
+import itertools
+import pandas as pd
+import mfrmpy as mf
+
+pairs = list(itertools.product(range(3), repeat=2))
+one = [pair for pair, count in zip(pairs, [30, 20, 30, 20, 100, 120, 30, 120, 530])
+       for _ in range(count)]
+data = pd.DataFrame(one + [(2-a, 2-b) for a, b in one], columns=["u", "v"])
+data["school"] = ["B"]*len(one) + ["A"]*len(one)
+data["id"] = data.index
+result = mf.parallel_group_contrast(
+    data, work="id", group="school", groups=("B", "A"), ratings=("u", "v"),
+    margin=0.1, assume_parallel=True)
+print(result["status"], result["decision"], result["lower"], result["upper"])
+```
+
+The target is the first population mean minus the second, in logits.
+Set a scientifically meaningful nonnegative `margin` in advance. Only set
+`assume_parallel=True` for independent people from two normal populations
+on a common scale with the same severity origin. Each must have two
+conditionally independent equivalent 0/1/2 scores with weights
+`(1, exp(x+t), exp(2x))` at ability minus severity x. The step t may differ
+by group. Copies, different response functions, free group-specific origins
+or selective missingness invalidate this interpretation. The code cannot
+establish independence from the ratings alone.
+
+The ratio of (1,1) to (0,2) probabilities identifies exp(2t). For the
+conditional mean h of the half-score, the mean identifies E[h] and the
+cross-product identifies E[h²]. At equal means, increasing the normal SD
+increases E[h²] strictly because the two increasing transformed quantile
+curves cross once. This establishes global identification under these
+specific assumptions. `model_identified` concerns the model. A particular
+sample may still leave the step or variance unresolved.
+
+The conservative interval combines six simultaneous bounds by Bonferroni.
+In each group use exact conditional binomial limits for the step, a two-sided
+Hoeffding bound for the average half-score and a lower Hoeffding bound
+for the average half-score minus the product of half-scores. The last
+statistic lies in [0, 1/2] and estimates E[h(1-h)]. This expectation is
+largest at zero location and increases with t, giving an upper bound on SD.
+For t up to log 4, the derivative of h is even and decreases on the positive
+half-line, so spreading a normal distribution moves its mean score toward
+the midpoint. Larger steps use the bound |∂h/∂t| ≤ ∂h/∂x for inverse location.
+Combine opposite group endpoints. Bounds concern unconditional repeated
+sampling under the model. Holds can be regarded as the whole real line.
+Returned intervals alone have no separate conditional coverage guarantee.
+
+Inspect `details` for the two moment fits. A decision requires the entire
+interval above the margin, below its negative or inside the equivalence
+region. An inconclusive interval or unresolved fit yields `withheld`.
+This calculation is separate from general group linkage diagnostics.
+
+### Replay planning with two windows
+
+```python
+import mfrmpy as mf
+
+choices = mf.plan_replay(8, within=(.25, .25), across=(.25, .25))
+print(choices.head(2))
+```
+
+Give the number of independent reference recordings, each presented twice,
+and the probabilities of an increase and decrease per binary pair in each
+group. The default represents independent fair binary ratings. For each
+candidate split, pass the integer `first` and `second` budgets to
+`generate_rating_schedule` in that window order. Keep ordinary works in both
+windows. The cyclic panel gives abs(first minus panel size) within-window
+pairs. Check actual `reference_pairs` with `check_rating_schedule` using
+a flag for hearings, including unscored hearings. Count scored pairs
+separately. A third presentation or alternating windows needs another model.
+
+Assume a common additive replay effect and a constant window shift. With
+k pairs and directional probabilities p and q, the probability that both
+directions occur is 1 − (1−p)^k − (1−q)^k + (1−p−q)^k. Multiply the two
+groups' probabilities. The approximate window SE uses the sum of reciprocal
+expected conditional information values, k p q / (p+q) in each group,
+under a square root. These are planning scenarios. Check alternative rates
+and spacing effects before choosing an allocation.
+
+### Refit residual PCA on resampled people
+
+```python
+import mfrmpy as mf
+
+study = mf.bootstrap_residual_pca(
+    mf.load_example(), person="Person", facets=["Rater", "Task", "Criterion"],
+    score="Score", rating_min=0, rating_max=5, axes=(1, 2),
+    replicates=5, seed=73)
+print(study["status"], study["returned"])
+print(study["draws"])
+```
+
+Use complete observed rows, independent people and one rating per person
+and facet combination. The function refits an ordinary unanchored RSM
+with JMLE or default MML. Sampling within identical assignment patterns
+preserves the observed design. Each sampled person gets a new ID. Check
+singleton strata, failed fits and the denominator before interpreting
+results. Five replicates only illustrate the call. Increase the count until
+Monte Carlo uncertainty is adequate for the decision.
+
+Request consecutive one-based axes. Each successful refit reports the
+largest principal angle in degrees and absolute cosines for individually
+resolved axes in the same numerical order. A tie crossing the selected
+boundary withholds that space. Request the whole tied block instead.
+`contributions` gives the diagonal of the orthogonal projector and the
+frequency of largest contribution across valid refits, splitting ties.
+Rows index facet combinations. A stable subspace can have unstable
+individual axes. These exploratory screens do not establish rater bias.
+Save the returned tables separately from the fitted project.
+
 ## Two raters on the same works
 
 Use `paired_rater_interval` for a prespecified pair when both raters use
@@ -3506,8 +3691,9 @@ for title, table, note in joint.tables("joint"):
 ```
 
 Replace the contrast labels with levels that actually occur in your data.
-`bias_requests` holds person estimates, main effects and steps fixed while
-estimating one local shift per observed cell. The displayed `BiasSize`
+`bias_requests` holds the main effects and steps fixed while estimating
+one local shift per observed cell. JMLE uses fixed person estimates.
+MML integrates over the person using that person's joint response pattern. The displayed `BiasSize`
 uses the first facet's sign. For a negatively signed rater facet, a positive
 value indicates stricter scoring and a negative observed-minus-expected
 score residual. The SE and likelihood-ratio statistic are for screening
@@ -4525,7 +4711,7 @@ Both also accept `"intervals"`. The plot list in `analysis.summary()`
 describes the fitted result. If Matplotlib is missing, `PlotRequirement`
 explains how to enable figures. Tables still work with the core install.
 
-The 15 exported names in `mfrmpy.__all__` consist of 11 functions, two
+The 21 exported names in `mfrmpy.__all__` consist of 17 functions, two
 classes (`Analysis` and `RatingDesign`), the `ProjectError` exception and
 `__version__`. The package includes type stubs and `py.typed`. Internal
 modules such as `mfrmpy._core` are outside the supported API.
@@ -4553,6 +4739,11 @@ mapping. When supplied, the additional `allocation` entry is a
 | `load_example()` | Read a fresh copy of the bundled writing ratings |
 | `check_design(data, **settings)` | Check MFRM connectivity, rank and categories or G/D balance. Use `mfrmpy.types.DesignSettings` for typed keyword dictionaries. |
 | `check_rater_contrast(data, **settings)` | Check assignment evidence for a rater or group difference |
+| `allocate_double_ratings()`, `audit_double_ratings()` | [Plan and reconcile double scoring](#plan-and-audit-independent-double-ratings) |
+| `paired_task_contrast()` | [Test a change in relative severity](#exact-changes-in-relative-severity) |
+| `parallel_group_contrast()` | [Assess a practical mean difference](#parallel-ratings-and-practical-group-differences) |
+| `plan_replay()` | [Compare reference budgets](#replay-planning-with-two-windows) |
+| `bootstrap_residual_pca()` | [Check axes and subspaces under refitting](#refit-residual-pca-on-resampled-people) |
 | `paired_rater_interval(data, *, work, difference, level=.95, retention_ratio=1, additional_raters=(), cluster=None, method="conditional")` | [Compare two raters directly](#two-raters-on-the-same-works), [on repeated works](#repeated-works-by-the-same-person), [under selective omissions](#selective-omissions-on-repeated-works) or [through other raters](#a-comparison-through-other-raters) |
 | `prepare_rater_dff_data(data, *, rater, group, cell_facet)` | Copy data with composite rater-by-group levels |
 | `generate_rating_schedule(works, **settings)` | Create a seeded schedule and optional reference presentations |

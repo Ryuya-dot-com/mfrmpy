@@ -1279,6 +1279,20 @@ def _resolve_facet_design(data, settings, *, joint_settings=None):
     settings.update(facet_cols=record["facet_cols"], design=record)
 
 
+def _paired_jmle_screen(screen, persons, raters, scores):
+    """Analytic profile for the two-observation binary, unrestricted-person case."""
+    pairs = pd.DataFrame(dict(p=persons.to_numpy(), r=raters.to_numpy(), y=scores.to_numpy()))
+    if pairs.duplicated(["p", "r"]).any():
+        return
+    panel = pairs.pivot(index="p", columns="r", values="y")
+    x, y = panel.to_numpy().T
+    a, b = int((x < y).sum()), int((x > y).sum())
+    gap = float(np.log(a/b)) if a and b else None
+    screen.update(paired_binary_candidate=True, recommendation="paired_rater_interval",
+                  difference=tuple(panel.columns), first_lower=a, second_lower=b,
+                  conditional_gap=gap, profile_jmle_gap=2*gap if gap is not None else None)
+
+
 def check_design(
     data,
     *,
@@ -1457,6 +1471,7 @@ def check_design(
     summary_ja = str(prev["summary_ja"])
 
     original_data = data
+    sparse_jmle = None
     if can_check_categories:
         f_list = list(f_cols or [])
         data = rating_frame(data, s_col, [p_col, *f_list])
@@ -1466,6 +1481,30 @@ def check_design(
         audit = engine.build_response_data_audit(data, person_col=p_col, facet_cols=f_list, score_col=s_col)
         retained = data.loc[audit["rows"]["IncludedInLikelihood"].to_numpy(dtype=bool)]
         scores = pd.to_numeric(retained[s_col], errors="coerce").dropna().round()
+        if not retained.empty:
+            persons = retained[p_col].astype(str).str.strip()
+            sizes = persons.value_counts()
+            sparse_jmle = dict(persons=len(sizes), ratings_per_person={
+                int(k): int(v) for k, v in sizes.value_counts().sort_index().items()},
+                at_most_two=int(sizes.le(2).sum()), paired_binary_candidate=False,
+                recommendation="review_person_information", bias_assessed=False)
+            if (len(f_list) == 1 and sizes.eq(2).all() and bounds == (0, 1)
+                    and anchors is None and group_anchors is None and not norm_pos
+                    and norm_nc == "Person" and not resolved.get("facet_interactions")
+                    and not resolved.get("dummy_facets") and not prev.get("repeated_cell_rows")):
+                raters = retained[f_list[0]].astype(str).str.strip()
+                raw = pd.to_numeric(retained[s_col], errors="coerce")
+                if raters.nunique() == 2 and raw.isin([0, 1]).all():
+                    _paired_jmle_screen(sparse_jmle, persons, raters, raw)
+            if sparse_jmle["paired_binary_candidate"]:
+                summary_en += (" With only two binary ratings per person, JMLE can overstate severity "
+                               "differences. Consider paired_rater_interval for independent works "
+                               "after checking common scoring and directional retention.")
+                summary_ja += " 二値2評定ではJMLEが厳しさの差を過大に推定し得ます。独立性・共通尺度・保存条件を確認し、paired_rater_interval を検討してください。"
+            elif sizes.le(2).any():
+                summary_en += (" Some persons have at most two ratings. Check incidental-parameter "
+                               "bias before using JMLE contrasts. Compare population assumptions for MML.")
+                summary_ja += " 2評定以下の対象があります。JMLEの偏りとMMLの母集団仮定を確認してください。"
         for col_label, col_name in [("Person", p_col), *[(f, f) for f in f_list]]:
             nunq = scores.groupby(retained[col_name].astype(str).str.strip(), observed=True).nunique()
             ones = sorted(str(lv) for lv, cnt in nunq.items() if int(cnt) == 1)
@@ -1521,6 +1560,7 @@ def check_design(
         workflow="mfrm",
         ok=bool(conn_ok and cat_ok and calibration_ok),
         jmle_calibration=calibration,
+        jmle_sparsity=sparse_jmle,
         connectivity_ok=conn_ok,
         category_support_ok=cat_ok,
         status=status,

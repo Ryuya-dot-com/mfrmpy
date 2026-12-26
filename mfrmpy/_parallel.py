@@ -1,0 +1,156 @@
+"""Two independent groups, two conditionally iid three-category ratings per unit."""
+import math
+
+import numpy as np
+import pandas as pd
+from scipy.integrate import quad
+from scipy.optimize import brentq
+from scipy.special import logit
+from scipy.stats import beta
+
+from ._core.presentation_order import schedule_ids
+from ._double import _columns, _confidence, _ids, _pair
+from ._paired import _number, _score
+
+
+def _expect(mu, sd, t, dispersion=False):
+    # h = E[Y/2 | x]. Reflect negative x to avoid overflow and cancellation.
+    def integrand(z):
+        x = mu+sd*z
+        e = math.exp(-abs(x))
+        h = (e*e + .5*middle*e)/(1+e*e+middle*e)
+        if dispersion:
+            h *= 1-h
+        elif x > 0:
+            h = 1-h
+        return h*math.exp(-.5*z*z)
+    middle = math.exp(t)
+    points = [(v-mu)/sd for v in (-abs(t)-20, -abs(t), 0., abs(t), abs(t)+20)
+              if sd and abs(v-mu) < 12*sd]
+    value, error = quad(integrand, -12, 12, points=points, epsabs=1e-11, epsrel=1e-11)
+    if error > 1e-8 or not math.isfinite(value):
+        raise ArithmeticError
+    return value/math.sqrt(2*math.pi)
+
+
+def _location(mean, sd, t):
+    if mean <= 0 or mean >= 1:
+        return math.copysign(math.inf, mean-.5)
+    if mean == .5:
+        return 0.
+    bound = 12*sd + abs(t)+50
+    return brentq(lambda m: _expect(m, sd, t)-mean, -bound, bound)
+
+
+def _scale(mean, dispersion, t):
+    # At fixed E[h], E[h(1-h)] decreases strictly with scale by single crossing.
+    def residual(s):
+        mu = 0. if mean == .5 else _location(mean, s, t)
+        return _expect(mu, s, t, True)-dispersion
+    upper = 1.
+    while residual(upper) > 0:
+        upper *= 2
+        if upper > 1e6:
+            raise ArithmeticError
+    return brentq(residual, 0., upper)
+
+
+def _group(y, alpha):
+    n = int(y.sum())
+    r = int(y[1, 1])
+    s = int(y[0, 2]+y[2, 0])
+    z = np.arange(3)/2
+    m = float(np.sum(y*(z[:, None]+z))/2/n)
+    g = m - float(np.sum(y*np.outer(z, z)))/n
+    out = dict(n=n, middle_pairs=r, opposite_pairs=s, mean_score=m, dispersion=g)
+    if not r or not s:
+        return dict(**out, status="step_unresolved")
+    if min(g, m*(1-m)-g) <= 1e-12:
+        return dict(**out, status="variance_boundary")
+    t = .5*math.log(2*r/s)
+    try:
+        sd = _scale(m, g, t)
+        mu = _location(m, sd, t)
+        if max(abs(_expect(mu, sd, t)-m), abs(_expect(mu, sd, t, True)-g)) > 1e-8:
+            raise ArithmeticError
+        out.update(step=t, location=mu, sd=sd)
+        # Conditional binomial limits for the step, Hoeffding bounds for
+        # two work-level statistics with ranges [0,1] and [0,1/2].
+        tl = .5*(math.log(2)+logit(beta.ppf(alpha/2, r, s+1)))
+        th = .5*(math.log(2)-logit(beta.ppf(alpha/2, s, r+1)))
+        radius = math.sqrt(math.log(2/alpha)/(2*n))
+        gl = g - .5*math.sqrt(-math.log(alpha)/(2*n))
+        if gl <= 0 or not np.isfinite([tl, th]).all():
+            return dict(**out, status="unbounded_scale")
+        # Dispersion is largest at zero location and increases with t.
+        upper_sd = _scale(.5, gl, th)
+        lo = _outer_location(m-radius, upper_sd, tl, th)
+        hi = -_outer_location(1-m-radius, upper_sd, tl, th)
+        return dict(**out, status="estimated", lower=lo, upper=hi, sd_upper=upper_sd)
+    except (ArithmeticError, ValueError, RuntimeError):
+        return dict(**out, status="numerical_failure")
+
+
+def _outer_location(mean, upper_sd, tl, th):
+    """Lower bound uniform in t and scale, allowing a bimodal response derivative."""
+    if mean <= 0:
+        return -math.inf
+    if mean == .5:
+        return 0.
+    # Pair x and -x. For mu>0 the mean decreases with t. At t<=log(4)
+    # h' is even and nonincreasing on the positive half-line, so increasing
+    # normal scale shrinks the mean toward 1/2. Above that limit, use
+    # |d h/d t| <= d h/d x to bound the shift in inverse location.
+    cutoff = math.log(4)
+    if mean > .5:
+        return _location(mean, 0., min(tl, cutoff))
+    return _location(mean, upper_sd, min(th, cutoff)) - max(0., th-cutoff)
+
+
+def parallel_group_contrast(data: pd.DataFrame, *, work: str, group: str,
+                            groups: tuple[str, str], ratings: tuple[str, str],
+                            margin: float, assume_parallel: bool, level: float = .95) -> dict:
+    """Compare first minus second population mean in logits under a restricted model.
+
+    Require independent normal populations, shared severity and unit, and
+    two conditionally independent equivalent scores per person with probabilities
+    proportional to (1, exp(x+t), exp(2*x)). Steps may differ between groups.
+    Bounds are simultaneous over the two groups, conservative and unconditional.
+    """
+    names, columns = _pair(groups), _pair(ratings)
+    _columns(data, work, group, *columns)
+    _ids(data, work)
+    labels = schedule_ids(data[group])
+    if (not all(isinstance(t, str) and t == t.strip() and t for t in names)
+            or len(set(names)) != 2 or set(labels) != set(names)):
+        raise ValueError("Provide exactly two groups in subtraction order")
+    level = _confidence(level)
+    margin = _number(margin, "margin")
+    if margin < 0 or not isinstance(assume_parallel, bool):
+        raise ValueError("Specify a nonnegative margin and a boolean assumption flag")
+    result = dict(groups=names, level=level, margin=margin, estimate=None, lower=None, upper=None,
+                  decision="withheld", model_identified=False, details={})
+    if not assume_parallel:
+        return dict(result, status="assumptions_unconfirmed")
+    for label in names:
+        table = np.zeros((3, 3), int)
+        for a, b in data.loc[labels == label, list(columns)].itertuples(index=False, name=None):
+            x, y = _score(a), _score(b)
+            if x is None or y is None:
+                return dict(result, status="incomplete_pairs")
+            if x not in range(3) or y not in range(3):
+                raise ValueError("Use 0, 1 or 2 for both parallel ratings")
+            table[x, y] += 1
+        result["details"][label] = _group(table, (1-level)/6)
+    result["model_identified"] = True
+    first, second = result["details"].values()
+    for row in (first, second):
+        if row["status"] != "estimated":
+            return dict(result, status=row["status"])
+    lo, hi = first["lower"]-second["upper"], first["upper"]-second["lower"]
+    estimate = first["location"]-second["location"]
+    if not lo <= estimate <= hi:
+        return dict(result, status="numerical_failure")
+    decision = ("first_higher" if lo > margin else "second_higher" if hi < -margin
+                else "within_margin" if lo >= -margin and hi <= margin else "withheld")
+    return dict(result, status="estimated", decision=decision, estimate=estimate, lower=lo, upper=hi)

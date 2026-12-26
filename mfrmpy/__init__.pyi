@@ -10,6 +10,12 @@ from ._core.project import ProjectError as ProjectError
 from ._rating_design import RatingDesign as RatingDesign
 from ._sensitivity import compare_assumptions as compare_assumptions
 from ._paired import paired_rater_interval as paired_rater_interval
+from ._double import allocate_double_ratings as allocate_double_ratings
+from ._double import audit_double_ratings as audit_double_ratings
+from ._double import paired_task_contrast as paired_task_contrast
+from ._parallel import parallel_group_contrast as parallel_group_contrast
+from ._replay import plan_replay as plan_replay
+from ._resampling import bootstrap_residual_pca as bootstrap_residual_pca
 
 __version__: str
 _Path = str | PathLike[str]

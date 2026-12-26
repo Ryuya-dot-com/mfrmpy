@@ -3,7 +3,7 @@
 Use fit() or load_project() to obtain an Analysis. Inspect or export results
 through its methods. Retained raw values do not override reporting limits.
 """
-__version__ = "0.5.0.dev9"
+__version__ = "0.5.0.dev10"
 
 from importlib.resources import files as _files
 from pathlib import Path as _Path
@@ -23,12 +23,20 @@ from ._rating_design import RatingDesign
 from ._sensitivity import compare_assumptions
 from ._paired import paired_rater_interval
 from .types import AnalysisSettings as _AnalysisSettings
+from ._double import allocate_double_ratings, audit_double_ratings, paired_task_contrast
+from ._parallel import parallel_group_contrast
+from ._replay import plan_replay
+from ._resampling import bootstrap_residual_pca
 
 __all__ = [
     "__version__", "Analysis", "RatingDesign", "ProjectError",
     "fit", "load_project", "load_example", "check_design", "check_rater_contrast",
     "prepare_rater_dff_data", "generate_rating_schedule", "check_rating_schedule",
     "compare_rating_schedules", "compare_assumptions", "paired_rater_interval",
+    "allocate_double_ratings", "audit_double_ratings", "paired_task_contrast",
+    "parallel_group_contrast",
+    "plan_replay",
+    "bootstrap_residual_pca",
 ]
 
 

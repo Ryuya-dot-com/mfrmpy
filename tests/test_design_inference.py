@@ -187,3 +187,101 @@ def test_bootstrap_refits_and_preserves_tied_space():
     pd.testing.assert_frame_equal(ok["draws"], run((2, 3))["draws"])
     with pytest.raises(ValueError):
         mf.bootstrap_residual_pca(pd.concat([d, d]), axes=(1,), **settings)
+
+
+def test_profile_full_patterns_legacy_and_reversal():
+    counts = np.array([[40, 35, 15, 35, 135, 95, 15, 95, 535],
+                       [230, 105, 40, 105, 155, 85, 40, 85, 155]])
+    pairs = np.repeat(list(product(range(3), repeat=2))*2, counts.ravel(), axis=0)
+    df = pd.DataFrame(pairs, columns=["u", "v"]).rename_axis("id").reset_index()
+    df["g"] = np.repeat(["B", "A"], counts.sum(1))
+
+    def run(d=df, groups=("B", "A"), **kw):
+        return mf.parallel_group_contrast(d, groups=groups, group="g", work="id",
+                                          ratings=("u", "v"), margin=.1, assume_parallel=True, **kw)
+
+    q = run()
+    assert q["method"] == "profile" and not q["variance_boundary"]
+    assert q["estimate"] == pytest.approx(2.72434, abs=.0003)  # independent MML fits
+    for side in ("lower", "upper"):
+        x, y = (row["at_"+side] for row in q["details"].values())
+        assert x["location"]-y["location"] == pytest.approx(q[side])
+    r = run(groups=("A", "B"))
+    assert r["lower"] == pytest.approx(-q["upper"], abs=1e-6)
+    assert r["upper"] == pytest.approx(-q["lower"], abs=1e-6)
+    old = run(method="legacy")
+    assert old["lower"] == _group(counts[0].reshape(3, 3), (1-.95)/6)["lower"] - (
+        _group(counts[1].reshape(3, 3), (1-.95)/6)["upper"])
+    assert run(df.assign(u=0, v=1))["status"] == "missing_category"
+    assert run(df.assign(u=df.v))["status"] == "no_disagreement"
+    with pytest.raises(ValueError):
+        run(method="other")
+
+
+def test_marginal_gradient_and_shrinkage():
+    from scipy.integrate import quad_vec
+    from mfrmpy._population import _patterns, fit_groups
+
+    def independent(theta):
+        mu, v, t = theta
+        def kernel(z):
+            x = mu+np.sqrt(v)*z
+            p = softmax([0, x+t, 2*x])
+            return np.outer(p, p).ravel()*np.exp(-z*z/2)/np.sqrt(2*np.pi)
+        return quad_vec(kernel, -12, 12, epsabs=1e-12)[0]
+    for x in [np.array([.2, .02, -.3]), np.array([3.45, 33., 2.8])]:
+        p, jac = _patterns(x)
+        np.testing.assert_allclose(p, independent(x), atol=1e-11)
+        for col, h in enumerate(np.eye(3)*1e-5):
+            np.testing.assert_allclose(jac[:, col], (independent(x+h)-independent(x-h))/2e-5,
+                                       atol=1e-9)
+    tables = np.array([independent([.3, 1., .4]), independent([0., 2., .7])]).reshape(2, 3, 3)
+    widths = []
+    for n in (1000, 4000, 16000):
+        r = fit_groups(n*tables, .95)
+        assert r["estimate"] == pytest.approx(.3, abs=1e-5)
+        widths.append(r["upper"]-r["lower"])
+    np.testing.assert_allclose(np.diff(np.log2(widths)), -1., atol=.02)
+    boundary = fit_groups(np.ones((2, 3, 3))*100, .95)
+    assert boundary["variance_boundary"] and boundary["lower"] < 0 < boundary["upper"]
+
+
+def test_conditional_rating_scale_and_bridges():
+    def fit(rows, k=2, other=("C",)):
+        data = pd.DataFrame(rows, columns=["A", "B", *other]).reset_index()
+        return mf.conditional_rater_contrast(data, work="index", difference=("A", "B"),
+                                             rating_max=k, additional_raters=other)
+    direct = [[0, 1]]*9+[[1, 0]]*2
+    assert fit(direct, 1, ())["estimate"] == pytest.approx(np.log(9/2), abs=1e-5)
+    assert fit([[0, 1]]*5, 1, ())["status"] == "separation"
+    assert fit(direct, 2, ())["status"] == "rank_deficient"
+    bridge = [[0, None, 1]]*8+[[1, None, 0]]*4+[[None, 0, 1]]*3+[[None, 1, 0]]*9
+    assert fit(bridge, 1)["estimate"] == pytest.approx(np.log(6), abs=1e-5)
+    assert fit(bridge[:12], 1)["status"] == "disconnected"
+    rows = list(product(range(3), repeat=3))*4
+    q = fit(rows)
+    assert q["linked_works"] == 100
+    assert q["estimate"] == pytest.approx(0, abs=1e-8)
+    assert q["upper"] == pytest.approx(-q["lower"])
+    assert q["category_offsets"] == pytest.approx([0, 0, 0])
+    with pytest.raises(ValueError):
+        fit([[0, 1, 3]])
+
+
+def test_plan_costs_power_and_equivalence():
+    from scipy.stats import norm
+    def plan(budget, d=.4, margin=.1):
+        return mf.plan_group_contrast(locations=(d, 0.), sds=(1., 2.), steps=(.4, .8),
+                                      margin=margin, costs=(3, 7), budget=budget)
+    q = plan(177)
+    a, b = q["variance_per_person"]
+    assert q["se"]**2 == pytest.approx(min(a/n+b/m for n in range(1, 60) for m in range(1, 26)
+                                            if 3*n+7*m <= 177))
+    assert q["power"] == pytest.approx(norm.cdf(.3/q["se"]-norm.ppf(.975)))
+    for d in (.4, 0., -.3):
+        req = plan(177, d)["required"]
+        assert req["power"] >= .8 and plan(req["spent"]-1, d)["power"] < .8
+    assert plan(177, .1)["required"] is None
+    assert plan(177, 0.)["reject_zero"] == pytest.approx(.05)
+    with pytest.raises(ValueError):
+        plan(9)

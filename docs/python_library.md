@@ -1112,6 +1112,29 @@ curves cross once. This establishes global identification under these
 specific assumptions. `model_identified` concerns the model. A particular
 sample may still leave the step or variance unresolved.
 
+The default `method="profile"` integrates the nine ordered pair
+probabilities over each group's normal distribution. At either endpoint
+the log likelihood drops by half the one-degree-of-freedom chi-squared
+critical value. The contrast is the only quantity fixed there. The common
+location shift, variances and steps can all change. The fitted values in
+`details` include `at_lower` and `at_upper`. The returned
+`expected_information_se` is for planning and comparison.
+
+These are asymptotic limits. Use caution with few works or rare cells.
+`variance_boundary` flags a near-zero SD at the estimate or either endpoint,
+where the usual reference distribution may be inaccurate. Missing score
+categories, perfect agreement, unstable information, a numerical search
+boundary or failed endpoint checks can withhold the interval. The search
+covers absolute locations below 40, SD below 40 and absolute steps below
+25. Do not interpret a search limit as a scientific bound. Check
+`status` and `decision` separately. A decision requires the entire
+interval above the margin, below its negative or inside the equivalence
+region. A precise nonzero effect can still be practically equivalent.
+
+For the previous point estimate, limits and group details, set
+`method="legacy"`. Its outer bounds can remain wide even at arbitrarily
+large sample sizes. Its finite-sample reasoning does not transfer to
+the profile method.
 The conservative interval combines six simultaneous bounds by Bonferroni.
 In each group use exact conditional binomial limits for the step, a two-sided
 Hoeffding bound for the average half-score and a lower Hoeffding bound
@@ -1125,11 +1148,73 @@ Combine opposite group endpoints. Bounds concern unconditional repeated
 sampling under the model. Holds can be regarded as the whole real line.
 Returned intervals alone have no separate conditional coverage guarantee.
 
-Inspect `details` for the two moment fits. A decision requires the entire
-interval above the margin, below its negative or inside the equivalence
-region. An inconclusive interval or unresolved fit yields `withheld`.
-This calculation is separate from general group linkage diagnostics.
+### Plan a group difference before collecting scores
 
+```python
+import mfrmpy as mf
+
+plan = mf.plan_group_contrast(
+    locations=(.4, 0.), sds=(1., 1.), steps=(.5, .5),
+    margin=.1, budget=1000, costs=(2, 2), target_power=.8)
+print(plan["sizes"], plan["expected_width"], plan["power"])
+print(plan["required"])
+```
+
+Supply locations relative to the common severity origin in subtraction
+order. Specify the positive integer cost of one complete pair in each
+group. The default budget unit is one rating. The design compares two
+independent groups with two scores per person. It does not optimize
+different tests, selective double scoring or missing scores.
+
+For group g let v be the location diagonal of the inverse per-person
+expected information with unknown variance and step. Minimize
+v₁/n₁ + v₂/n₂ over affordable positive integer sizes. Within each
+residue class of the first count modulo the second cost divided by
+the costs' greatest common divisor, the unspent amount is constant.
+Compare the neighbors of the continuous optimum in each class.
+`required` gives the minimum budget and its allocation for the target
+using a monotone search. Its `spent` includes both groups.
+
+`power` is the normal approximation to a correct directional decision
+outside the margin or a correct equivalence decision inside. At the
+exact margin this and `required` are undefined. `reject_zero` separately
+gives two-sided rejection probability. Width is twice the normal critical
+value times the planned SE. Recalculate for plausible SDs, steps and
+locations. The approximation ignores fit failures and boundary effects.
+Check small or weakly identified designs by simulation.
+
+### Conditional severity with several raters
+
+```python
+import pandas as pd
+import mfrmpy as mf
+
+ratings = pd.DataFrame([[0, 1, 2], [2, 1, 0], [1, 1, 1], [1, 0, 2],
+                        [1, 2, 0], [2, 0, 1], [0, 2, 1]] * 20,
+                       columns=["A", "B", "C"]).reset_index()
+fit = mf.conditional_rater_contrast(
+    ratings, work="index", difference=("A", "B"),
+    additional_raters=("C",), rating_max=2)
+print(fit["status"], fit["estimate"], fit["lower"], fit["upper"])
+```
+
+Use independent works with one common 0-based rating scale, locally
+independent scores and ignorable assignment and retention. Leave
+unassigned cells missing. For each work, conditioning on its total
+removes its location. Enumerate every response pattern with that total,
+including alternatives to interior ties. The log weight adds common
+category offsets and subtracts each score times rater severity.
+The second rater and both end offsets are fixed to zero. The estimate
+is first minus second severity in logits. Profile the other connected
+raters and category offsets for an asymptotic likelihood-ratio interval.
+Check `status` for disconnection, insufficient rank, separation or
+numerical limits. No automatic substitution changes a JMLE fit.
+
+Enumeration supports at most 100,000 patterns per panel and five
+million design entries across panels. Use `paired_rater_interval` for
+exact inference on the unordered assignments where supported.
+Those exact limits and the total-conditioned profile limits address
+different conditional experiments.
 ### Replay planning with two windows
 
 ```python
@@ -4711,7 +4796,7 @@ Both also accept `"intervals"`. The plot list in `analysis.summary()`
 describes the fitted result. If Matplotlib is missing, `PlotRequirement`
 explains how to enable figures. Tables still work with the core install.
 
-The 21 exported names in `mfrmpy.__all__` consist of 17 functions, two
+The 23 exported names in `mfrmpy.__all__` consist of 19 functions, two
 classes (`Analysis` and `RatingDesign`), the `ProjectError` exception and
 `__version__`. The package includes type stubs and `py.typed`. Internal
 modules such as `mfrmpy._core` are outside the supported API.
@@ -4741,6 +4826,8 @@ mapping. When supplied, the additional `allocation` entry is a
 | `check_rater_contrast(data, **settings)` | Check assignment evidence for a rater or group difference |
 | `allocate_double_ratings()`, `audit_double_ratings()` | [Plan and reconcile double scoring](#plan-and-audit-independent-double-ratings) |
 | `paired_task_contrast()` | [Test a change in relative severity](#exact-changes-in-relative-severity) |
+| `plan_group_contrast()` | [Plan precision, power and allocation](#plan-a-group-difference-before-collecting-scores) |
+| `conditional_rater_contrast()` | [Condition on work totals](#conditional-severity-with-several-raters) |
 | `parallel_group_contrast()` | [Assess a practical mean difference](#parallel-ratings-and-practical-group-differences) |
 | `plan_replay()` | [Compare reference budgets](#replay-planning-with-two-windows) |
 | `bootstrap_residual_pca()` | [Check axes and subspaces under refitting](#refit-residual-pca-on-resampled-people) |

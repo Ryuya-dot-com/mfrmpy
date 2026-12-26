@@ -1488,14 +1488,18 @@ def check_design(
                 int(k): int(v) for k, v in sizes.value_counts().sort_index().items()},
                 at_most_two=int(sizes.le(2).sum()), paired_binary_candidate=False,
                 recommendation="review_person_information", bias_assessed=False)
-            if (len(f_list) == 1 and sizes.eq(2).all() and bounds == (0, 1)
+            if (len(f_list) == 1 and sizes.ge(2).any() and bounds is not None and bounds[0] == 0
                     and anchors is None and group_anchors is None and not norm_pos
                     and norm_nc == "Person" and not resolved.get("facet_interactions")
                     and not resolved.get("dummy_facets") and not prev.get("repeated_cell_rows")):
                 raters = retained[f_list[0]].astype(str).str.strip()
                 raw = pd.to_numeric(retained[s_col], errors="coerce")
-                if raters.nunique() == 2 and raw.isin([0, 1]).all():
+                if (bounds == (0, 1) and sizes.eq(2).all()
+                        and raters.nunique() == 2 and raw.isin([0, 1]).all()):
                     _paired_jmle_screen(sparse_jmle, persons, raters, raw)
+                elif (raters.nunique() >= 2 and raw.between(0, bounds[1]).all()
+                      and raw.eq(raw.round()).all()):
+                    sparse_jmle["recommendation"] = "conditional_rater_contrast"
             if sparse_jmle["paired_binary_candidate"]:
                 summary_en += (" With only two binary ratings per person, JMLE can overstate severity "
                                "differences. Consider paired_rater_interval for independent works "

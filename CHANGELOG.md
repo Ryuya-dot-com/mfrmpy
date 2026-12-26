@@ -2,6 +2,16 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev11
+
+- [Parallel group comparisons](docs/python_library.md#parallel-ratings-and-practical-group-differences)
+  now use the full marginal likelihood and asymptotic profile limits by default.
+  Point estimates, limits, group details and decisions can change. Use
+  `method="legacy"` to recover the earlier moment calculation.
+- Plan power, width, minimum costs and allocation with `plan_group_contrast`.
+  Estimate severity with `conditional_rater_contrast` on incomplete panels.
+  The design screen can suggest this option. Existing JMLE fits are unchanged.
+
 ### 0.5.0.dev10
 
 - [Allocate and audit double ratings](docs/python_library.md#plan-and-audit-independent-double-ratings)

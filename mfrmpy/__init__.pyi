@@ -13,6 +13,8 @@ from ._paired import paired_rater_interval as paired_rater_interval
 from ._double import allocate_double_ratings as allocate_double_ratings
 from ._double import audit_double_ratings as audit_double_ratings
 from ._double import paired_task_contrast as paired_task_contrast
+from ._planning import plan_group_contrast as plan_group_contrast
+from ._conditional import conditional_rater_contrast as conditional_rater_contrast
 from ._parallel import parallel_group_contrast as parallel_group_contrast
 from ._replay import plan_replay as plan_replay
 from ._resampling import bootstrap_residual_pca as bootstrap_residual_pca

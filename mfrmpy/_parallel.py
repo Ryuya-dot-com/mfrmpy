@@ -109,14 +109,18 @@ def _outer_location(mean, upper_sd, tl, th):
 
 def parallel_group_contrast(data: pd.DataFrame, *, work: str, group: str,
                             groups: tuple[str, str], ratings: tuple[str, str],
-                            margin: float, assume_parallel: bool, level: float = .95) -> dict:
+                            margin: float, assume_parallel: bool, level: float = .95,
+                            method: str = "profile") -> dict:
     """Compare first minus second population mean in logits under a restricted model.
 
     Require independent normal populations, shared severity and unit, and
     two conditionally independent equivalent scores per person with probabilities
     proportional to (1, exp(x+t), exp(2*x)). Steps may differ between groups.
-    Bounds are simultaneous over the two groups, conservative and unconditional.
+    Profile limits are asymptotic. Use method="legacy" for the original
+    simultaneous moment bounds. Neither method checks the design assumptions.
     """
+    if method not in ("profile", "legacy"):
+        raise ValueError("Use profile or legacy")
     names, columns = _pair(groups), _pair(ratings)
     _columns(data, work, group, *columns)
     _ids(data, work)
@@ -128,10 +132,11 @@ def parallel_group_contrast(data: pd.DataFrame, *, work: str, group: str,
     margin = _number(margin, "margin")
     if margin < 0 or not isinstance(assume_parallel, bool):
         raise ValueError("Specify a nonnegative margin and a boolean assumption flag")
-    result = dict(groups=names, level=level, margin=margin, estimate=None, lower=None, upper=None,
+    result = dict(method=method, groups=names, level=level, margin=margin, estimate=None, lower=None, upper=None,
                   decision="withheld", model_identified=False, details={})
     if not assume_parallel:
         return dict(result, status="assumptions_unconfirmed")
+    tables = []
     for label in names:
         table = np.zeros((3, 3), int)
         for a, b in data.loc[labels == label, list(columns)].itertuples(index=False, name=None):
@@ -141,14 +146,25 @@ def parallel_group_contrast(data: pd.DataFrame, *, work: str, group: str,
             if x not in range(3) or y not in range(3):
                 raise ValueError("Use 0, 1 or 2 for both parallel ratings")
             table[x, y] += 1
-        result["details"][label] = _group(table, (1-level)/6)
+        tables.append(table)
     result["model_identified"] = True
-    first, second = result["details"].values()
-    for row in (first, second):
-        if row["status"] != "estimated":
-            return dict(result, status=row["status"])
-    lo, hi = first["lower"]-second["upper"], first["upper"]-second["lower"]
-    estimate = first["location"]-second["location"]
+    if method == "profile":
+        from ._population import fit_groups
+
+        fit = fit_groups(tables, level)
+        if fit["status"] != "estimated":
+            return dict(result, status=fit["status"])
+        fit["details"] = dict(zip(names, fit["details"], strict=True))
+        result.update(fit)
+        lo, hi, estimate = fit["lower"], fit["upper"], fit["estimate"]
+    else:
+        result["details"] = {k: _group(t, (1-level)/6) for k, t in zip(names, tables, strict=True)}
+        first, second = result["details"].values()
+        for row in (first, second):
+            if row["status"] != "estimated":
+                return dict(result, status=row["status"])
+        lo, hi = first["lower"]-second["upper"], first["upper"]-second["lower"]
+        estimate = first["location"]-second["location"]
     if not lo <= estimate <= hi:
         return dict(result, status="numerical_failure")
     decision = ("first_higher" if lo > margin else "second_higher" if hi < -margin

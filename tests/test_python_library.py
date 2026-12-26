@@ -1414,7 +1414,7 @@ def test_audit_size_limit_rank_deficiency_and_non_convergence_are_separated(tmp_
     from mfrmpy._core import basic_analysis, output_qualification, project
 
     # 1) Connected JMLE where dense SVD hit audit_size_limit: unverified dense rank,
-    #    yet screening_only conditional SEs remain visible with SupportsFormalInference=False.
+    #    keep conditional errors separate and withhold joint facet intervals.
     base = mfrmpy.fit(ratings(), outputs="standard", **settings("RSM", "JMLE"))
     size_limited = deepcopy(base)
     size_limited["result"]["identifiability"]["status"] = "audit_size_limit"

@@ -149,10 +149,13 @@ class GroupScale:
         slope = X[:, :, :groups]
         units = m._first_unit_index
         used = np.flatnonzero(slope.any(axis=(1, 2)))
-        order = used[np.argsort(units[used], kind="stable")]
-        _, first, counts = np.unique(units[order], return_index=True, return_counts=True)
-        idx = first[counts >= 2]
-        left, right = order[idx], order[idx+1]
+        # Average over all distinct pairs within a unit. Selecting only the
+        # first two ratings would make the audit depend on input row order.
+        counts = np.bincount(units[used])
+        repeated = used[counts[units[used]] >= 2]
+        _, pair_ids, sizes = np.unique(units[repeated], return_inverse=True, return_counts=True)
+        pair_ids = pair_ids.ravel()
+        pairs = sizes.astype(float) * (sizes - 1) / 2
         categories = np.arange(k+1)
         checks = []
         rng = np.random.default_rng(5713)
@@ -162,7 +165,7 @@ class GroupScale:
             sd = rng.uniform(.45, .95, groups)
             base = offset + X[:, :, 1:] @ beta
             single = np.zeros((len(m.y), k, width))
-            pair = np.zeros((len(left), width))
+            pair = np.zeros((len(pairs), width))
             for z, weight in zip(nodes, weights / weights.sum()):
                 eta = base + z * (slope @ sd)
                 prob = softmax(np.pad(np.cumsum(eta, axis=1), ((0, 0), (1, 0))), axis=1)
@@ -170,10 +173,11 @@ class GroupScale:
                 dx = np.concatenate((X[:, :, 1:], z * slope), axis=2).cumsum(axis=1)
                 dp = prob[:, 1:, None] * (dx - (prob[:, 1:, None] * dx).sum(axis=1, keepdims=True))
                 single += weight * dp
-                if len(left):
-                    mean = prob @ categories
-                    grad = np.einsum("k,nkd->nd", categories[1:], dp)
-                    pair += weight * (grad[left]*mean[right, None] + grad[right]*mean[left, None])
+                if len(pairs):
+                    mean = prob[repeated] @ categories
+                    grad = np.einsum("k,nkd->nd", categories[1:], dp[repeated])
+                    others = np.bincount(pair_ids, weights=mean)[pair_ids] - mean
+                    np.add.at(pair, pair_ids, grad * (weight * others / pairs[pair_ids])[:, None])
             J = np.vstack((single.reshape(-1, width), pair))
             if not np.isfinite(J).all():
                 return None

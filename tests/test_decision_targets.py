@@ -34,6 +34,9 @@ def test_linked_ordinal_singletons_do_not_establish_mean_order(shared):
     assert summary.iloc[0].marginal_support == "unverified"
     two = scale(pd.concat([data, data.assign(judge="D")], ignore_index=True))
     assert two.report("B").iloc[0].marginal_support == "local_only"
+    three = pd.concat([data.assign(judge=j) for j in "CDE"], ignore_index=True)
+    for frame in (three, three.sample(frac=1., random_state=37)):
+        assert scale(frame).report("B").iloc[0].marginal_support == "local_only"
 
 
 def test_joint_measure_precision_on_a_sparse_chain(tmp_path):

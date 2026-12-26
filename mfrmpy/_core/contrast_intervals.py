@@ -202,7 +202,8 @@ def point_check(prep, config, params):
 def jmle_level_errors(result):
     """Diagonal of the constrained joint covariance in fitted facet coordinates."""
     fitted = result["config"]
-    if (fitted.get("identifiability_status") != "eta_identified"
+    if (output_qualification.identifiability_audit_state(result) != "eta_identified"
+            or fitted.get("identifiability_status") != "eta_identified"
             or boundary.retained_point_check(result) != "provided"):
         return {}
     data, cfg, loss, equal, blocks, expansion, space = _jmle_design(result["prep"], fitted)

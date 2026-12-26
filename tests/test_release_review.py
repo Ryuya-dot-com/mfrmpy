@@ -903,12 +903,19 @@ class TestIntervalSummary:
             if options.get("reltol") == 1e-6:
                 assert row.Status == "stationarity_unverified" and "reltol=1e-11" in row.Reason
                 assert "convergence" in summary.IntervalHoldReason and "reltol=1e-11" in summary.IntervalHoldReason
-        # General, conditional bands can survive a hold on the joint comparison.
+        # A joint stationarity hold affects facet intervals and leaves person errors conditional.
         measures = saved.tables("measures")[0][1]
         scaled = saved.tables("rescaled")[0][1]
         assert scaled.CIUse.tolist() == measures.CIUse.tolist()
         cols = ["ScaledSE", "ScaledRealSE", "ScaledLower", "ScaledUpper"]
-        assert scaled[cols].eq("").eq(summary.ScreeningBlockReason != "none").all().all()
+        if options.get("reltol") == 1e-6:
+            persons = measures.Facet.eq("Person")
+            assert scaled.loc[persons, cols].ne("").all().all()
+            assert scaled.loc[~persons, cols].eq("").all().all()
+            assert measures.loc[~persons, "CIUse"].eq("withheld").all()
+            assert measures.loc[~persons, "ConditionalSE"].gt(0).all()
+        else:
+            assert scaled[cols].eq("").eq(summary.ScreeningBlockReason != "none").all().all()
         if summary.ScreeningBlockReason != "none":
             assert saved.tables("fair_average")[0][1][["FairM", "FairZ"]].isna().all().all()
 

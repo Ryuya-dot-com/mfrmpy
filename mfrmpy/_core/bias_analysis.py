@@ -1367,6 +1367,10 @@ def _bias_block(result, facets=()):
     if reason := _output_qualification.general_uncertainty_block_reason(result):
         return reason
     if result.get("config", {}).get("method") == "MML":
+        orders = (result.get("numerical_review") or {}).get("points") or ()
+        if len(orders) != 2:
+            from .numerical_qualification import REASON
+            return REASON
         audit = _output_qualification.audit_boundary_and_support(result)
         if audit["active"] and audit["disconnected_facets"].intersection(facets):
             return _output_qualification.MML_DISCONNECTED_HOLD_REASON

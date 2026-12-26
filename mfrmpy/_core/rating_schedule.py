@@ -43,8 +43,9 @@ def generate_rating_schedule(works, *, window_sizes, unit="Unit", work="Work",
     window_sizes gives ordinary work counts in presentation-window order.
     reference_budget is an additional total, or counts keyed by window.
     A shuffled reference panel cycles across the requested slots. Reference
-    exposure stays at one. Replay counts previous presentations of the same work. Input row order and seed determine the resulting
-    DataFrame. Other inventory columns are retained as metadata.
+    exposure stays at one. Replay counts previous presentations of the
+    same work. Input row order and seed determine the resulting DataFrame.
+    Other inventory columns are retained as metadata.
     """
     roles = [unit, work] if task is None else [unit, work, task]
     if len(set(roles)) != len(roles):
@@ -106,5 +107,6 @@ def generate_rating_schedule(works, *, window_sizes, unit="Unit", work="Work",
     regular_mask = ~result["Reference"]
     units = ids[unit].iloc[indices].reset_index(drop=True)[regular_mask]
     result.loc[regular_mask, "Exposure"] = units.groupby(units, sort=False).cumcount() + 1
-    result["Replay"] = result.groupby(work, sort=False, observed=True).cumcount()
+    works_in_order = ids[work].iloc[indices].reset_index(drop=True)
+    result["Replay"] = works_in_order.groupby(works_in_order, sort=False).cumcount()
     return result

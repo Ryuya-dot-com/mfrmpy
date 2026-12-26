@@ -2200,7 +2200,15 @@ def test_cross_engine_parity_with_mfrmr_030_and_tam_4325():
     rel_tbl = mml.tables("reliability")[0][1]
     r_rel = rel_tbl.loc[(rel_tbl["Facet"] == "Rater") & (rel_tbl["SEMode"] == "model") & (rel_tbl["DistributionBasis"] == "sample")].iloc[0]
     p_rel = rel_tbl.loc[(rel_tbl["Facet"] == "Person") & (rel_tbl["SEMode"] == "model") & (rel_tbl["DistributionBasis"] == "population")].iloc[0]
-    assert float(r_rel["Reliability"]) == pytest.approx(0.94417929, abs=5e-4)  # public table rounded to 3 dp: 0.944
+    # Keep the historical mean-squared-SE check. For these four sum-zero
+    # raters the covariance already lies in the centered subspace, so the
+    # expected error sum of squares is the sum of the four marginal variances.
+    levels = qm.loc[qm.Facet.eq("Rater")]
+    assert len(levels) == 4 and abs(levels.Estimate.sum()) < 1e-10
+    legacy = 1 - (levels.ModelSE**2).mean() / levels.Estimate.var()
+    assert legacy == pytest.approx(0.94417929, abs=5e-4)
+    centered = 1 - (levels.ModelSE**2).sum() / (levels.Estimate**2).sum()
+    assert float(r_rel["Reliability"]) == pytest.approx(centered, abs=5e-4)
     assert float(p_rel["Reliability"]) == pytest.approx(0.86098196, abs=5e-4)  # TAM 4.3.25 EAP.rel = 0.86098196
 
     int_rec = pd.DataFrame(mml["interval_analyses"][0]["record"]["table"]).set_index("Target").loc["R1"]

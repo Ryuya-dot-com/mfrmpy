@@ -375,6 +375,7 @@ def test_symbolic_scales_and_unmarked_draws_cannot_certify_location():
         report = cc.report(draws)
         assert report["fixed_scale_support"] == "observed" and report["estimable"] is None
         assert report["location_support"] == "scale_unverified"
+        assert report["scale_spec"] == ("stochastic" if metadata is info else "legacy")
         args = dict(target="severity_difference", difference=("R3", "R1"))
         saved = compare_assumptions(rows, {"one": m}, **args, traces={"one": draws})["summary"]
         restored = compare_assumptions(rows, {"one": m}, **args, saved=saved)["summary"]
@@ -382,3 +383,9 @@ def test_symbolic_scales_and_unmarked_draws_cannot_certify_location():
         assert saved.loc[0, "mean"] == restored.loc[0, "mean"]
     fixed = m.pymc_model(log_scale=np.arange(len(m.raters)) / 10)
     assert bytes(fixed["rating_scale_spec"].get_value().tolist()).startswith(b"fixed-")
+
+    common = m.pymc_model(log_scale=np.full(len(m.raters), .3))
+    assert bytes(common["rating_scale_spec"].get_value().tolist()).startswith(b"common-")
+    with pm.Model() as custom:
+        m.pymc_model(model=custom, log_scale=pm.Data("external_scale", np.ones(len(m.raters))))
+    assert bytes(custom["rating_scale_spec"].get_value().tolist()) == b"external"

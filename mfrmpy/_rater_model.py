@@ -155,12 +155,13 @@ def _scale_spec(log_scale, size):
             raise ValueError("Rater scales must be finite and positive")
         if not fixed.any():
             return "unit"
-        return "fixed-" + hashlib.sha256(fixed.tobytes()).hexdigest()
+        kind = "common-" if np.all(fixed == fixed[0]) else "fixed-"
+        return kind + hashlib.sha256(fixed.tobytes()).hexdigest()
     return "external"
 
 
 def _fixed_scale(spec):
-    return spec == "unit" or re.fullmatch("fixed-[0-9a-f]{64}", spec) is not None
+    return spec == "unit" or re.fullmatch("(?:fixed|common)-[0-9a-f]{64}", spec) is not None
 
 
 class RaterModel(_RaterAllocation):
@@ -266,6 +267,10 @@ class RaterModel(_RaterAllocation):
             raise ValueError(f"Unknown effects; expected dimensions {self._dimensions}")
         scale_spec = _scale_spec(log_scale, len(self.raters))
         with (pm.Model() if model is None else model) as model:
+            if scale_spec == "external":
+                from pytensor.graph import ancestors
+                if set(model.free_RVs).intersection(ancestors([pt.as_tensor_variable(log_scale)])):
+                    scale_spec = "stochastic"
             model.add_coord("severity_cell", self._cell_labels)
             effects = dict(effects or {})
             for i, d in enumerate(self._dimensions):

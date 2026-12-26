@@ -665,7 +665,7 @@ def current_tables(analysis, *, extended: bool = False, include=None, _validated
         from . import facets_scoring
         if include(facets_scoring.TITLE):
             tables.append(facets_scoring.table(result, qualification_snapshot(result)))
-    if include("MML Quadrature Review") and result.get("numerical_review", {}).get("attempts"):
+    if include("MML Quadrature Review") and (result.get("numerical_review") or {}).get("attempts"):
         from . import numerical_qualification
         record = numerical_qualification.retained_record(result)
         if record:

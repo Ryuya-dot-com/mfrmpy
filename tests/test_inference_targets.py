@@ -85,3 +85,16 @@ def test_conditional_pair_marginals_match_full_enumeration():
             p = softmax(logw[np.arange(4), x].sum(axis=1))
             expected += n * p[x[:, i] == x[:, j]].sum()
         assert mass == pytest.approx(expected, abs=1e-12)
+
+
+def test_missing_or_damaged_review_cannot_supply_a_profile_or_precision():
+    from mfrmpy._core import numerical_qualification, reliability
+
+    a = fit([70, 35, 25, 70], q=51)
+    result = a["result"]
+    record = result["numerical_review"]
+    for evidence in [None, {}, dict(record, covariance=[[1., 0.], [0., 1.]])]:
+        damaged = dict(result, numerical_review=evidence)
+        assert numerical_qualification.prediction_hold(damaged)
+        series = reliability.calculate_reliability_series(a["diagnostics"]["measures"], damaged)
+        assert series.loc[series.Facet.eq("Rater"), "Reliability"].isna().all()

@@ -136,7 +136,7 @@ def table_overview(analysis):
     if "computed_outputs" in analysis:
         project.validate_analysis(analysis)
         available = ["design", "categories", "steps"]
-        if analysis["result"].get("numerical_review", {}).get("attempts"):
+        if (analysis["result"].get("numerical_review") or {}).get("attempts"):
             available.append("quadrature")
         done = analysis["computed_outputs"]
         if "interactions" in analysis["result"]:

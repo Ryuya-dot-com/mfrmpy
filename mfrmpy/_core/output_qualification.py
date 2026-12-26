@@ -647,7 +647,7 @@ def run_qualification_state(result) -> dict[str, object]:
                          "and posterior-score check. No conditional-SE fallback is reported. "
                          "Inspect numerical_review; explicitly refit with tighter reltol / more quad_points "
                          "or mml_engine='Direct', then repeat the check. Numerical checks do not establish coverage. "
-                         + str(result.get("numerical_review", {}).get("reason", "No numerical evidence was saved.")))
+                         + str((result.get("numerical_review") or {}).get("reason", "No numerical evidence was saved.")))
     else:
         block_message = _screening_block_message(result, block_reason)
     config = result.get("config", {}) if isinstance(result.get("config"), dict) else {}

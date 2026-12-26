@@ -588,6 +588,10 @@ def calibration_screening_block_reason(result) -> str:
         return b_reason
     if estimated_sd_at_bound(config):
         return MML_SD_BOUND_HOLD_REASON
+    if config.get("estimate_population_sd") and "prep" in result and "numerical_review" in result:
+        from .mml_support import sd_hold
+        if reason := sd_hold(result):
+            return reason
     if repeated_cells(result):
         return REPEATED_CELLS
     return "" if optimizer_termination_established(result) else OPTIMIZER_TERMINATION_HOLD_REASON
@@ -598,6 +602,9 @@ def calibration_screening_block_message(result) -> str:
 
 
 def _screening_block_message(result, reason) -> str:
+    from .mml_support import MESSAGES
+    if reason in MESSAGES:
+        return MESSAGES[reason]
     if not reason:
         return ""
     if reason == REPEATED_CELLS:
@@ -657,6 +664,10 @@ def run_qualification_state(result) -> dict[str, object]:
         state = "unresolved_repeated_ratings"
     elif block_reason == MML_SD_BOUND_HOLD_REASON:
         state = "estimated_sd_at_bound"
+    elif block_reason == "stat.mml.unidentified_population_sd":
+        state = "unidentifiable"
+    elif block_reason == "stat.mml.joint_information_unverified":
+        state = "mml_numerical_review_withheld"
     elif block_reason in {
         CATEGORY_UNSUPPORTED_HOLD_REASON,
         UNOBSERVED_BOUNDARY_CATEGORY_HOLD_REASON,

@@ -2924,7 +2924,8 @@ to `R1` uses the same estimated value twice, with its full covariance; these
 are not independent calibration estimates. Source and receiving rater signs
 and rating scales must agree. Other source facets must have matching names
 and signs in the receiving model. The source must be an unanchored fixed-SD
-RSM/MML; an explicit mapping permits a noncentered source rater facet.
+RSM/MML. Use centered calibration or matching noncentered origins for
+direct links. An explicit mapping also permits a different source rater facet.
 The fixed values must match the source's unrounded native logit estimates.
 
 The optional `occasion` column identifies the distinct occasions of the two
@@ -3296,7 +3297,7 @@ The table lists its MFRM settings.
 | `population_sd` | Ordinary MML uses `"fixed"` by default. Use `"estimate"` to fit the population SD. |
 | `mml_engine`, `population_mean` | Ordinary MML uses EM with fixed SD, Hybrid with estimated SD, and Direct by default for automatic or adaptive quadrature. The default mean setting (`"auto"`) fixes the mean at zero for unanchored models. |
 | `quad_points`, `population_prior_sd` | Use 31 points by default or 61 when estimating SD. Choose `"auto"` to check and refine a common grid or `"adaptive"` to start with 15 points per person. Fixed population SD defaults to 1.0. |
-| `noncenter_facet`, `positive_facets` | Non-centered reference facet (default `"Person"`) and optional list of facets given additive `+1` leniency/easiness orientation |
+| `noncenter_facet`, `positive_facets` | Non-centered reference facet (first facet for ordinary unanchored MML with automatic mean, Person for JMLE) and optional list of facets given additive `+1` leniency/easiness orientation |
 | `design` | Optional formula-style facet specification string, e.g. `"Rater + Task + Rater:Group"`; an alternative to `facet_cols` / `facet_interactions` / `dummy_facets` (specify the facet design once) |
 | `facet_interactions`, `dummy_facets` | Optional two-way interaction pairs fitted inside the JMLE model, and facets whose main effect is fixed at zero |
 | `anchors`, `group_anchors` | Fixed-level / group-mean anchor records under the existing identification rules |
@@ -3535,6 +3536,54 @@ standard errors and requested intervals. An earlier quadrature table may
 show `accepted` at fitting time. `CurrentHoldReason` identifies the
 current restriction. With a fixed SD the specified scale is a model
 assumption. It needs its own justification and numerical checks.
+
+#### Location and scale in MML
+
+With the automatic mean setting and no anchors, dummy facets or joint
+interaction request, MML fixes the population mean at zero and leaves the
+first structural facet uncentered. This lets the observed score distribution
+inform the overall difficulty. The other structural facets and each step ladder
+sum to zero. Choose the free facet explicitly when matching another engine.
+Changing which facet carries the free location re-expresses the same predictors.
+Setting `noncenter_facet="Person"` instead fixes the overall location as well.
+That extra restriction can change the size and sign of a contrast when exposure
+is unbalanced. Explicit `population_mean="fixed_zero"` without a facet retains
+the earlier all-centered specification for replay. The new automatic origin uses
+`reltol=1e-11` unless supplied. Loading a project never changes its model.
+
+A connected person network does not ensure independent facet estimates.
+The signed profile rows and constraint rows must span the requested location.
+The check includes fixed and group anchors and the fitted population intercept.
+With aliased locations, a profile may still have a unique predictor. In that
+case `category_design()` returns the combined `Logit` and probabilities while
+leaving the corresponding coefficient cells blank. Unsupported profiles have
+a nonempty `withheld_reason`. A size-limited audit cannot certify a profile.
+
+With a single binary observation per person and one free location per distinct
+profile, each fitted success probability can be matched at any population SD.
+More people with the same assignment do not resolve this. Use linked repeat
+ratings or justify a fixed SD. Check `PopulationSDHold` in the summary. A
+failed joint information check can also withhold estimates without proving
+structural nonidentification. The optimizer record is retained for audit.
+
+#### Two binary ratings per work
+
+For an unanchored additive JMLE difference or named contrast between two
+levels, each person must have one rating at each level with all other facets
+unchanged. With independent works, local independence and equal retention
+if the scores are exchanged, conditioning on the unordered pair eliminates
+ability. For severity A minus B the conditional log odds are the log of the
+number of A-lower pairs divided by the number of B-lower pairs. Ties give
+no information. The interval inverts exact binomial tails on the requested
+scale. One-sided samples give an infinite endpoint.
+
+Use `ConditionalEstimate`, `ConditionalLower`, `ConditionalUpper` and
+`DiscordantPairs` in the interval table. With 26 versus 14 discordant works,
+the conditional estimate is 0.619 and its 95% interval includes zero.
+JMLE estimates a person location from two ratings. Its 1.238 estimate and
+exploratory interval exclude zero. The original columns retain the JMLE result.
+Use `paired_rater_interval()` for sensitivity to unequal retention. These
+conditional results do not justify other comparisons or population claims.
 
 Use `quad_points="auto"` for ordinary unanchored RSM or PCM fits with a
 fixed zero population mean. This option defaults to `mml_engine="Direct"`
@@ -4670,7 +4719,13 @@ Each distinct combination of facet levels gets its own residual column.
 When joining labels with underscores would give the same name to two
 columns, the loadings show tuples of levels. If a saved matrix merged
 columns, rerun the analysis to obtain the corrected overall PCA.
-The percentages use all retained eigenvalues, including those beyond the
+Pairwise correlations must be defined and jointly positive semidefinite.
+An original minimum eigenvalue below minus 64 times the matrix dimension
+times machine epsilon triggers a hold, including on reopening. A technical
+sensitivity calculation shrinks off-diagonals uniformly toward zero just
+enough to preserve a positive semidefinite matrix with unit diagonal. It
+cannot recover missing correlations. Check overlap before interpreting
+loadings. The percentages use all retained eigenvalues, including those beyond the
 15 displayed bars. `plot("pca_loadings", top_n=10)` draws a correlation
 circle inspired by [FactoMineR variable maps](https://rdrr.io/cran/FactoMineR/man/plot.PCA.html).
 The axes are the first two components of the fitted residual matrix.

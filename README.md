@@ -7,11 +7,14 @@ Both examples use the core library.
 
 ## Development preview on GitHub
 
-This development candidate identifies itself as `0.5.0.dev5`. From a checkout
+This development candidate identifies itself as `0.5.0.dev6`. From a checkout
 of this version in a fresh environment, use `python -m pip install .`. The next
 planned PyPI release is 1.0.0. The installation instructions below are for
 the stable GitHub release.
 
+- Ordinary unanchored MML now estimates the overall difficulty through
+  the first facet. For the previous centered fit specify
+  `noncenter_facet="Person"`. See [model assumptions and changes](CHANGELOG.md#050dev6).
 - Before fitting, select the required columns and reset the row index.
   The [project save check](docs/python_library.md#choose-what-goes-into-a-project)
   also flags unused categorical labels. Ratings and IDs are still retained.

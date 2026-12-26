@@ -2,7 +2,7 @@
 
 import numpy as np
 import pandas as pd
-from mfrmpy._core import jmle_boundary, output_qualification
+from mfrmpy._core import jmle_boundary, mml_support, output_qualification
 from .measure_reporting import MeasureReport
 
 
@@ -149,7 +149,9 @@ def recorded_method_details(result: dict) -> str:
         if config.get("quad_points") is not None:
             rule = "person-specific adaptive" if config.get("adaptive_quadrature") else "common"
             sentences.append(f"MML used {config['quad_points']} nodes on a {rule} quadrature grid.")
-        if config.get("estimate_population_sd"):
+        if sd_reason := mml_support.sd_hold(result):
+            sentences.append(mml_support.MESSAGES[sd_reason])
+        elif config.get("estimate_population_sd"):
             sentences.append("The person population SD was estimated; its recorded terminal value was "
                              f"{config.get('estimated_population_sd', 'not recorded')}.")
         elif config.get("population_prior_sd") is not None:
@@ -390,9 +392,12 @@ def measure_table(report: MeasureReport, *, fit_note: str, extended: bool) -> tu
         fit_guard_note += " Levels with ObservedCategories = 1 used only a single score category (zero raw score variance)."
 
     reason_set = set(qualified.get("StatusReason", pd.Series(dtype=str)).astype(str))
+    if "LocationHold" in qualified:
+        out["LocationHold"] = qualified["LocationHold"].fillna("")
+        reason_set.update(out["LocationHold"])
     if separation := output_qualification.jmle_location_hold(result):
         reason_set.add(separation)
-    hold_detail = ""
+    hold_detail = "".join(" " + msg for code, msg in mml_support.MESSAGES.items() if code in reason_set)
     if output_qualification.OPTIMIZER_TERMINATION_HOLD_REASON in reason_set:
         hold_detail += " Hold cause: non-converged optimizer (stat.estimation.optimizer_termination_unverified)."
     if output_qualification.JMLE_RANK_DEFICIENT_HOLD_REASON in reason_set:

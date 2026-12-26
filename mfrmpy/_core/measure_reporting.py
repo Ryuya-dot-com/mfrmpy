@@ -4,16 +4,23 @@ from functools import cached_property
 import numpy as np
 import pandas as pd
 
-from . import engine, jmle_boundary, numerical_qualification, output_qualification
+from . import engine, jmle_boundary, mml_support, numerical_qualification, output_qualification
 
 
-def location_holds(result):
+def location_holds(result, *, design=None):
     """Point eligibility shared by tables, derived scales and location plots."""
     if not result or "prep" not in result:
         return set()
     cfg = result["config"]
     if cfg.get("method") == "MML":
-        return {("Person", person) for person in numerical_qualification.unverified_people(result)}
+        design = design or mml_support.Locations(result)
+        if mml_support.sd_hold(result):
+            people = result["prep"]["levels"]["Person"]
+            facets = set(design.labels) - engine._fixed_level_lookup(result)
+        else:
+            people = numerical_qualification.unverified_people(result)
+            facets = design.holds() - engine._fixed_level_lookup(result)
+        return facets | {("Person", str(person)) for person in people}
     if cfg.get("method") != "JMLE":
         return set()
     if (cfg.get("jmle_facet_boundary_review")
@@ -45,16 +52,27 @@ class MeasureReport:
         q = engine.qualify_measures_for_reporting(
             self.diagnostics.get("measures"), self.result, obs_df=self.diagnostics.get("obs")
         )
-        if not q.empty and not self.identifier_hold and (holds := location_holds(self.result)):
+        if q.empty or self.identifier_hold:
+            return q
+        design = (mml_support.Locations(self.result)
+                  if self.result["config"]["method"] == "MML" else None)
+        if holds := location_holds(self.result, design=design):
             mask = pd.MultiIndex.from_frame(q[["Facet", "Level"]].astype(str)).isin(holds)
             q.loc[mask, "Estimate"] = np.nan
             q.loc[mask, ["SEUse", "CIUse"]] = "withheld"
             q.loc[mask, "Basis"] = "Withheld"
             if self.result["config"]["method"] == "MML":
                 # Keep independent cohort, support or optimizer warnings.
-                q["EAPHeld"] = mask
+                q["EAPHeld"] = mask & q.Facet.eq("Person")
                 reason = q.StatusReason.eq(numerical_qualification.REASON)
-                q.loc[mask & reason, "StatusReason"] = "stat.mml.eap_unverified"
+                q.loc[q.EAPHeld & reason, "StatusReason"] = "stat.mml.eap_unverified"
+                affected = mask & ~q.EAPHeld
+                if affected.any():
+                    code = mml_support.sd_hold(self.result) or design.reason
+                    q.loc[affected, "LocationHold"] = code
+                    q.loc[affected & reason, "StatusReason"] = code
+                if "SavedEstimate" in q:
+                    q.loc[mask, "SavedEstimate"] = np.nan
         return q
 
     @cached_property
@@ -222,7 +240,7 @@ def person_score_table(report, scores):
     data["PopulationSD"] = "estimated" if cfg.get("estimate_population_sd") else "fixed"
     if cfg.get("estimate_population_sd"):
         est_sd = cfg.get("estimated_population_sd")
-        data["Sigma"] = float(est_sd) if est_sd is not None else np.nan
+        data["Sigma"] = float(est_sd) if est_sd is not None and not mml_support.sd_hold(report.result) else np.nan
     else:
         data["Sigma"] = cfg["population_prior_sd"]
     data["ReviewPassed"] = passed

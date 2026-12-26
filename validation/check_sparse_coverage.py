@@ -70,7 +70,7 @@ def check_one(name, reference):
     data = study["STUDY"]["ratings"](case, 1)
     check_scores(case, 1, data)
     a = mfrmpy.fit(data, person="Person", facets=["Rater"], score="Score", rating_min=0,
-                   rating_max=3, method="MML", population_sd="estimate", mml_engine="Direct",
+                   rating_max=3, method="MML", noncenter_facet="Person", population_sd="estimate", mml_engine="Direct",
                    quad_points="adaptive", reltol=1e-11,
                    interval_requests=[dict(facet="Rater", difference=("R01", "R00"), level=.95)])
     estimate, se, lo, hi, reason = study["STUDY"]["interval"](a)

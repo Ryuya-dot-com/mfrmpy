@@ -6,7 +6,7 @@ import pandas as pd
 
 from ._category_design import category_design as _category_design
 from ._core import anchor_sensitivity, basic_analysis, desktop_analysis, jmle_boundary, output_qualification, project, rater_dff
-from ._core import interval_reporting, measure_reporting, plot_selection, table_selection
+from ._core import interval_reporting, measure_reporting, mml_support, plot_selection, table_selection
 from ._core.figure_presentation import DEFAULT_PRESENTATION as _DEFAULT_PRESENTATION
 
 
@@ -41,6 +41,8 @@ class Analysis(dict):
         lines = [f"{cfg['model']} · {cfg['method']} · {cfg['n_person']} persons · "
                  f"{len(result['prep']['data'])} ratings",
                  ", ".join(f"{f} ({len(cfg['facet_levels'][f])})" for f in cfg["facet_names"])]
+        if cfg["method"] == "MML" and (reason := mml_support.Locations(result).reason):
+            lines.append(mml_support.MESSAGES[reason])
         gap = ""
         detail = state["screening_block_message"].split(". ")[0] if state["screening_block_reason"] else ""
         if self.get("interval_analyses") or "jmle_contrasts" in self:
@@ -264,6 +266,8 @@ class Analysis(dict):
             ("reltol", "RelativeTolerance"),
         ) if cfg.get(key) is not None]
         if cfg["method"] == "MML":
+            if reason := mml_support.Locations(result).reason:
+                controls.append(("LocationHold", mml_support.MESSAGES[reason]))
             iterations = getattr(result.get("opt"), "nit", None)
             if iterations is not None:
                 controls.append(("IterationsUsed", str(iterations)))
@@ -271,7 +275,9 @@ class Analysis(dict):
                 ("MMLEngine", self["fit_settings"]["mml_engine"]),
                 ("PopulationSDMode", "estimated" if cfg.get("estimate_population_sd") else "fixed"),
             ])
-            if cfg.get("estimate_population_sd") and cfg.get("estimated_population_sd") is not None:
+            if sd_reason := mml_support.sd_hold(result):
+                controls.append(("PopulationSDHold", mml_support.MESSAGES[sd_reason]))
+            elif cfg.get("estimate_population_sd") and cfg.get("estimated_population_sd") is not None:
                 controls.append(("EstimatedPopulationSD", str(cfg["estimated_population_sd"])))
             if cfg.get("quad_points") is not None:
                 controls.extend([

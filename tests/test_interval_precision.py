@@ -36,7 +36,7 @@ def ratings():
 @pytest.fixture(scope="module")
 def fitted(ratings):
     return mf.fit(ratings, person="Person", facets=["Rater"], score="Score",
-                  rating_min=0, rating_max=3, method="MML", population_sd="estimate",
+                  rating_min=0, rating_max=3, method="MML", population_sd="estimate", noncenter_facet="Person",
                   quad_points="adaptive", maxit=400)
 
 
@@ -433,7 +433,7 @@ def test_missing_pcm_score_names_the_affected_level_and_preserves_codes(sd, tmp_
                              Rater=np.repeat(list(combinations(["R0", "R1", "R2", "R3"], 2)), 8, axis=0).ravel(),
                              Score=np.array(list(map(int, scores))) + 1))
     a = mf.fit(data, person="Person", facets=["Rater"], score="Score", rating_min=1, rating_max=4,
-               model="PCM", step_facet="Rater", method="MML", population_sd=sd, quad_points="adaptive",
+               model="PCM", step_facet="Rater", method="MML", noncenter_facet="Person", population_sd=sd, quad_points="adaptive",
                reltol=1e-11, maxit=400,
                interval_requests=[dict(facet="Rater", difference=("R1", "R0")),
                                   dict(facet="Rater", contrasts={"Gap": {"R1": 1, "R0": -1}})])

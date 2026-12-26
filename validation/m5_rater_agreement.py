@@ -55,7 +55,7 @@ def fit_panel(observed):
     rows = pd.DataFrame(dict(Recording=np.repeat(WORK_IDS, len(RATERS)), Rater=np.tile(RATERS, N_WORKS),
                              Score=observed.ravel()))
     return mfrmpy.fit(rows, outputs="standard", person="Recording", score="Score", facets=["Rater"],
-                          model="RSM", method="MML", rating_min=1, rating_max=5,
+                          model="RSM", method="MML", noncenter_facet="Person", rating_min=1, rating_max=5,
                           quad_points=61, reltol=1e-12)
 
 

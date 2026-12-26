@@ -7,10 +7,10 @@ import numpy as np
 import pandas as pd
 from scipy.special import softmax
 
-from mfrmpy._core import desktop_analysis, engine, joint_interaction, output_qualification, project, reporting_facts
+from mfrmpy._core import desktop_analysis, engine, joint_interaction, mml_support, output_qualification, project, reporting_facts
 
 
-def _baseline_values(analysis, profile, step_facet, interaction_pairs):
+def _baseline_values(analysis, profile, step_facet, interaction_pairs, masked):
     result = analysis["result"]
     cfg, params = result["config"], result["params"]
     # Follow the public point-estimate masks, then read eligible values at
@@ -19,9 +19,14 @@ def _baseline_values(analysis, profile, step_facet, interaction_pairs):
     if measures.empty:
         return [], note or "Facet measures unavailable; run diagnose(analysis, outputs=['measures'])"
     allowed = pd.to_numeric(measures.set_index(["Facet", "Level"])["Estimate"], errors="coerce")
+    if cfg["method"] == "MML":
+        design = mml_support.Locations(result)
+        if not design.supports(profile):
+            return [], mml_support.MESSAGES[design.reason]
+        masked.update(design.holds())
     values = []
     for facet, level in profile.items():
-        if not np.isfinite(allowed.get((facet, level), np.nan)):
+        if (facet, level) not in masked and not np.isfinite(allowed.get((facet, level), np.nan)):
             return [], f"Facet estimate withheld for {facet} / {level}"
         values.append(params["facets"][facet][cfg["facet_levels"][facet].index(level)])
     if interaction_pairs:
@@ -97,6 +102,10 @@ def category_design(analysis, *, levels, theta=0.0, joint=False):
     # Conditional point probabilities do not claim SE accuracy. Numerical
     # uncertainty holds remain in the returned qualification state.
     hold = output_qualification.calibration_screening_block_reason(result)
+    masked = set()
+    sd_reason = mml_support.sd_hold(result)
+    if sd_reason:
+        hold = mml_support.MESSAGES[sd_reason]
     joint_interval_reason = None
     values = []
     if joint:
@@ -111,7 +120,7 @@ def category_design(analysis, *, levels, theta=0.0, joint=False):
         hold = "" if record["optimizer_success"] else "Joint optimizer termination unverified"
         joint_interval_reason = cell.Reason
     elif not hold:
-        values, hold = _baseline_values(analysis, profile, step_facet, interaction_pairs)
+        values, hold = _baseline_values(analysis, profile, step_facet, interaction_pairs, masked)
 
     first = int(result["prep"]["rating_min"])
     for step in range(1, n):
@@ -129,6 +138,11 @@ def category_design(analysis, *, levels, theta=0.0, joint=False):
         if not np.isfinite(logits).all():
             raise ValueError("Nonfinite category logits for the supplied ability and coefficients")
         categories["Probability"] = softmax(logits.to_numpy())
+        if masked:
+            categories["Logit"] = logits
+            for i, pair in enumerate(profile.items()):
+                if pair in masked:
+                    terms.loc[i, "Estimate"] = np.nan
 
     origins = {}
     for facet, spec in {"Person": cfg["theta_spec"], **cfg["facet_specs"]}.items():
@@ -138,7 +152,7 @@ def category_design(analysis, *, levels, theta=0.0, joint=False):
         origins["Person"] = "normal_population"
         population = dict(mean=float(result["params"].get("population", [0.0])[0])
                           if cfg.get("population_formula") else 0.0,
-                          sd=engine.get_population_prior_sd(cfg))
+                          sd=None if sd_reason else engine.get_population_prior_sd(cfg))
     settings = analysis["fit_settings"]
     return dict(A=A, categories=categories, terms=terms, theta=float(theta), analysis_id=analysis["analysis_id"],
                 model=cfg["model"], method=cfg["method"], calibration="joint" if joint else "baseline",

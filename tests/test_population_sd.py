@@ -313,10 +313,12 @@ def test_joint_interactions_require_fixed_standard_normal(population):
     assert phases == []
 
 
+# The reference gradients and the failure at GH31 below use the original
+# sum-zero rater coordinates (R3 is derived). Keep this calibration fixed.
 # ------------------------------------------------------------ qualification
 
 def test_review_covers_sigma_and_releases_screening_ses():
-    analysis = fit(0.6, 888, population_sd="estimate", mml_engine="Direct")
+    analysis = fit(0.6, 888, population_sd="estimate", mml_engine="Direct", noncenter_facet="Person")
     record = analysis["result"]["numerical_review"]
     assert record["passed"] is True
     checks = {row["check"] for row in record["checks"]}
@@ -350,7 +352,7 @@ def test_review_covers_sigma_and_releases_screening_ses():
 
 
 def test_estimated_sd_intervals_use_joint_covariance_without_refitting(tmp_path, monkeypatch):
-    a = fit(0.6, 888, population_sd="estimate", mml_engine="Direct")
+    a = fit(0.6, 888, population_sd="estimate", mml_engine="Direct", noncenter_facet="Person")
     joint = np.asarray(a["result"]["numerical_review"]["joint_information"])
     # R3 is the negative sum of the three free coefficients.
     g = np.array([-2., -1., -1.])
@@ -372,7 +374,7 @@ def test_estimated_sd_intervals_use_joint_covariance_without_refitting(tmp_path,
 
 
 def test_review_withholds_when_quadrature_cannot_cover_sigma():
-    analysis = fit(1.5, 555, population_sd="estimate", mml_engine="Direct")
+    analysis = fit(1.5, 555, population_sd="estimate", mml_engine="Direct", noncenter_facet="Person")
     record = analysis["result"]["numerical_review"]
     # At GH31 on SD-1.5 data the doubled rule moves the log-SD score beyond
     # the retained limits, so the review fails closed and SEs stay withheld.

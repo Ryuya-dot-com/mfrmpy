@@ -41,7 +41,7 @@ def dataset(name, rep):
 
 def fit(data):
     return mfrmpy.fit(data, person="Person", facets=["Rater"], score="Score", rating_min=0,
-                      rating_max=1, method="MML", population_sd="fixed", population_prior_sd=1.,
+                      rating_max=1, method="MML", noncenter_facet="Person", population_sd="fixed", population_prior_sd=1.,
                       quad_points="auto", mml_engine="Direct", reltol=1e-11,
                       interval_requests=[dict(facet="Rater", difference=("R01", "R00"), level=.95)])
 

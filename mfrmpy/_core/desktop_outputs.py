@@ -455,6 +455,9 @@ def _contrast_figure(analysis, entry, view, presentation):
                    .66 if row.Use == "Withheld" or row.Target in notices else 0.)
                for label, row in zip(labels, frame.itertuples())]
     y = np.cumsum(heights) - np.asarray(heights)/2
+    if "ConditionalStatus" in frame:
+        for row in frame.itertuples():
+            note += f" {row.Target} · {interval_reporting.conditional_text(row)}."
     caption = textwrap.fill(note, 100, break_on_hyphens=False)
     height = 1.29 + sum(heights)  # Two header lines at manuscript width.
     if presentation == "explained":
@@ -1694,7 +1697,8 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
         # The qualified cell table carries the calibration hold and the pair identity.
         return _bias_figure(analysis, kind, index, view, top_n)
     result = analysis.get('result', {})
-    if (kind == "pca" or (kind == "pca_loadings" and facet is None)) and (hold := saved_pca_hold(analysis)):
+    if kind in ("pca", "pca_loadings") and (
+            hold := saved_pca_hold(analysis, facet if kind == "pca_loadings" else None)):
         fig = Figure(figsize=(9, 3), layout='constrained')
         _empty(fig.subplots(), hold)
         return maps.style_figure(fig)

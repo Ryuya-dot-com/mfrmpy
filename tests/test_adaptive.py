@@ -81,7 +81,7 @@ def test_adaptive_increases_person_specific_order():
                              Score=np.repeat([0, 1, 1, 0], 50)))
     data.loc[::5, "Score"] = 1-data.loc[::5, "Score"]
     a = mfrmpy.fit(data, person="Person", facets=["Rater"], score="Score", rating_min=0,
-                   rating_max=1, method="MML", population_prior_sd=10., quad_points="adaptive")
+                   rating_max=1, method="MML", population_prior_sd=10., quad_points="adaptive", noncenter_facet="Person")
     review = a.tables("quadrature")[0][1]
     assert review.Action.tolist() == ["refit", "accepted"]
     assert review.Points.tolist() == [15, 29]

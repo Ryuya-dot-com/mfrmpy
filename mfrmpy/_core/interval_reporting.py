@@ -54,6 +54,64 @@ def missing_score_message(scores, key=None, n=0, *, count=None):
     return message
 
 
+def _paired_comparison(analysis, settings, table):
+    """Exact binary comparison conditional on each work's unordered scores."""
+    from scipy.special import logit
+    from scipy.stats import binomtest
+
+    result = analysis["result"]
+    cfg, fit = result["config"], analysis["fit_settings"]
+    facet = settings["facet"]
+    if (cfg["method"] != "JMLE" or cfg["n_cat"] != 2 or len(cfg["facet_levels"][facet]) != 2
+            or any(fit.get(k) for k in ("anchors", "group_anchors", "dummy_facets", "facet_interactions"))
+            or cfg.get("interaction_specs")):
+        return ""
+    data = result["prep"]["data"]
+    if (not data.Weight.eq(1).all() or data.duplicated(["Person", facet]).any()
+            or len(data) != 2 * data.Person.nunique()):
+        return ""
+    for other in cfg["facet_names"]:
+        if other != facet and data.groupby("Person")[other].nunique().gt(1).any():
+            return ""
+    a, b = cfg["facet_levels"][facet]
+    pairs = data.pivot(index="Person", columns=facet, values="score_k")
+    n = int(pairs[a].ne(pairs[b]).sum())
+    wins = int(pairs[a].lt(pairs[b]).sum())
+    table["DiscordantPairs"] = n
+    if n == 0:
+        table["ConditionalStatus"] = "no_discordance"
+        return " No discordant pairs identify the conditional difference."
+    # Under common additive effects the nuisance person and shared facet
+    # terms cancel. Invert the two binomial tails, including one-sided data.
+    ci = binomtest(wins, n).proportion_ci(confidence_level=settings["level"], method="exact")
+    estimate = float(logit(wins / n))
+    lo, hi = logit([ci.low, ci.high])
+    for index, target in table.Target.items():
+        if "contrasts" in settings:
+            scale = settings["contrasts"][target].get(a, 0.)
+        else:
+            scale = -cfg["facet_signs"][facet] * (1 if settings["difference"][0] == a else -1)
+        limits = sorted([scale * lo, scale * hi])
+        table.loc[index, ["ConditionalEstimate", "ConditionalLower", "ConditionalUpper"]] = [
+            scale * estimate, *limits]
+    table["ConditionalStatus"] = "finite" if np.isfinite(estimate) else "one_sided"
+    return (" With two binary ratings per work, JMLE can exaggerate the contrast. "
+            "Conditional columns use exact binomial limits for discordant pairs on the requested scale. "
+            "They assume independent works, local independence and equal retention under score exchange.")
+
+
+def conditional_text(row):
+    status = getattr(row, "ConditionalStatus", "")
+    if not status:
+        return ""
+    if status == "no_discordance":
+        return "Conditional comparison unavailable without discordant pairs."
+    estimate = brief_number(row.ConditionalEstimate) if status == "finite" else "no finite estimate"
+    limits = interval_text(row.ConditionalLower, row.ConditionalUpper)
+    return (f"Conditional ({row.DiscordantPairs} discordant) = {estimate} logits · "
+            f"{interval_percent(row.IntervalLevel)}% exact interval {limits}")
+
+
 def interval_table(analysis, entry, *, extended=False, display=False, common_gap=""):
     if entry["status"] == "derived":
         table, note = contrast_intervals.table(analysis, entry["settings"])
@@ -115,6 +173,7 @@ def interval_table(analysis, entry, *, extended=False, display=False, common_gap
                 table.loc[release, "CIUse"] = "withheld"
             table.loc[release, "CIEligible"] = False
         note += " " + output_qualification.REPEATED_MESSAGE
+    note += _paired_comparison(analysis, entry["settings"], table)
     note += contrast_intervals.assignment_support(analysis["result"], entry["settings"], table)
     if entry["settings"].get("difference"):
         facet = entry["settings"]["facet"]
@@ -188,6 +247,7 @@ def interval_overview(analysis, frames=None):
     labels = {"Withheld": "withheld", "Approximate": "exploratory", "Fixed": "fixed"}
     counts = dict.fromkeys(labels, 0)
     reasons, cautions, details = set(), set(), []
+    comparisons = []
     for entry, table in zip(entries, frames, strict=True):
         settings = entry["settings"]
         facet = settings["facet"]
@@ -203,6 +263,8 @@ def interval_overview(analysis, frames=None):
                 point = "retained" if pd.notna(row.get("Estimate")) else "withheld"
                 details.append(("IntervalPointEstimate", point))
         for row in requested.itertuples():
+            if companion := conditional_text(row):
+                comparisons.append(f"{facet} · {row.Target} · {companion}")
             counts[row.Use] += 1
             if row.Use == "Withheld":
                 reasons.add(row.Reason)
@@ -211,6 +273,10 @@ def interval_overview(analysis, frames=None):
         for item in interval_precision.notices(analysis["result"], entry, requested):
             cautions.add(interval_precision.warning(item))
     description = ", ".join(f"{count} {labels[key]}" for key, count in counts.items() if count)
+    if comparisons:
+        details.append(("ConditionalComparison", " / ".join(comparisons)))
+        cautions.add("Two-rating JMLE can exaggerate differences. Conditional comparisons assume "
+                     "independent works, local independence and equal retention under score exchange.")
     rows = [("RequestedIntervals", description), *details]
     if reasons:
         reason = (brief_hold(analysis, next(iter(reasons))) if len(reasons) == 1
@@ -266,6 +332,11 @@ def contrast_summary(analysis, *, common_gap=""):
                 sensitive += int(row.Target in notices)
                 continue
             label = f"{prefix} · {contrast_label(analysis, settings, row.Target)}"
+            if companion := conditional_text(row):
+                lines.append(f"{label} · {companion}")
+                lines.append("Assumes independent works and ratings given ability, with equal retention under "
+                             "score exchange. Two-rating JMLE can exaggerate differences.")
+                label += " · JMLE"
             if row.CIEligible:
                 bounds = brief_interval(row)
                 pct = interval_percent(row.IntervalLevel)

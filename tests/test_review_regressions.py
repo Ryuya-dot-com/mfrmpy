@@ -246,7 +246,7 @@ def test_small_gd_interval_is_not_formal_inference(tmp_path):
 @pytest.fixture(scope='module')
 def example_fits():
     cfg = dict(person='Person', facets=['Rater','Task','Criterion'], score='Score',
-               rating_min=0, rating_max=5, method='MML')
+               rating_min=0, rating_max=5, method='MML', noncenter_facet='Person')
     data = mfrmpy.load_example()
     return (mfrmpy.fit(data, **cfg),
             mfrmpy.fit(data, **cfg, quad_points=121, reltol=1e-12, maxit=1000))

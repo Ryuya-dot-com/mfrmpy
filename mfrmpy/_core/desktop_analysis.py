@@ -772,6 +772,7 @@ def _step_thresholds_table(analysis) -> tuple[str, pd.DataFrame, str] | None:
     block_reason = output_qualification.general_uncertainty_block_reason(result)
     formal_reason = output_qualification.calibration_inference_hold_reason(result)
     cat_hold = block_reason in {
+        "stat.mml.unidentified_population_sd", "stat.mml.joint_information_unverified",
         *output_qualification.JMLE_SEPARATION_HOLDS,
         output_qualification.CATEGORY_UNSUPPORTED_HOLD_REASON,
         output_qualification.UNOBSERVED_BOUNDARY_CATEGORY_HOLD_REASON,
@@ -925,16 +926,39 @@ def _step_thresholds_table(analysis) -> tuple[str, pd.DataFrame, str] | None:
     return ("Step Thresholds", out, note)
 
 
-def saved_pca_hold(analysis):
-    """Detect combined columns in a legacy residual matrix without refitting."""
+def saved_pca_hold(analysis, facet=None):
+    """Apply the same correlation checks to retained and newly computed PCAs."""
     diagnostics = analysis.get("diagnostics", {})
     obs = diagnostics.get("obs")
-    matrix = (diagnostics.get("pca") or {}).get("residual_matrix")
-    if isinstance(matrix, pd.DataFrame) and isinstance(obs, pd.DataFrame):
+    pca = (diagnostics.get("pca") if facet is None else
+           (diagnostics.get("pca_by_facet") or {}).get(str(facet))) or {}
+    matrix = pca.get("residual_matrix")
+    if facet is None and isinstance(matrix, pd.DataFrame) and isinstance(obs, pd.DataFrame):
         facets = analysis["result"]["config"]["facet_names"]
         if matrix.shape[1] != len(obs[facets].drop_duplicates()):
             return ("Saved residual columns do not match the observed facet combinations. "
                     "Run a new analysis with residual PCA.")
+    ev = np.asarray(pca.get("eigenvalues", ()), dtype=float)
+    if not ev.size:
+        return ""
+    tol = 64 * len(ev) * np.finfo(float).eps
+    minimum = pca.get("minimum_original_eigenvalue")
+    undefined = pca.get("undefined_correlations")
+    if minimum is None and isinstance(matrix, pd.DataFrame):
+        raw = matrix.dropna(axis=1, how="all").corr()
+        undefined = int(np.triu(raw.isna().to_numpy()).sum())
+        if len(raw) and not undefined:
+            minimum = np.linalg.eigvalsh(raw.to_numpy())[0]
+    if undefined:
+        return (f"Residual PCA withheld. {undefined} correlations are undefined. "
+                "Check shared observations and within-pair variance.")
+    if minimum is not None and minimum < -tol:
+        return (f"Residual PCA withheld. Pairwise correlations are not positive semidefinite "
+                f"(minimum eigenvalue {minimum:.4g}). Review overlap before interpreting components.")
+    cor = pca.get("cor_matrix")
+    if (not np.isfinite(ev).all() or ev.min() < -tol or abs(ev.sum() - len(ev)) > tol
+            or (cor is not None and not np.allclose(np.diag(cor), 1., rtol=0, atol=tol))):
+        return "Residual PCA withheld. Saved components do not have unit correlation scaling."
     return ""
 
 

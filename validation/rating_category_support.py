@@ -43,7 +43,7 @@ def fit_mfrmpy(path):
     for label, owner, quadrature in cases:
         data = pd.read_csv(path / f"{label}.csv")
         fit = mfrmpy.fit(data, outputs="standard", person="Person", facets=["Item", "Rater"], score="Score", model="PCM" if owner else "RSM",
-            step_facet=owner, method="MML", rating_min=1, rating_max=5, reltol=1e-10, quad_points=quadrature,
+            step_facet=owner, method="MML", noncenter_facet="Person", rating_min=1, rating_max=5, reltol=1e-10, quad_points=quadrature,
             interval_requests=[dict(facet="Rater", difference=("R4", "R1"))])
         result = fit["result"]
         entry, = fit["interval_analyses"]

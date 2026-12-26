@@ -26,7 +26,7 @@ def example():
     ratings = mf.load_example()
     fit = mf.fit(ratings, person="Person", facets=["Rater", "Task", "Criterion"],
                  score="Score", rating_min=0, rating_max=5, method="MML",
-                 population_sd="estimate", quad_points="adaptive", outputs="measures")
+                 noncenter_facet="Person", population_sd="estimate", quad_points="adaptive", outputs="measures")
     # Assign labels by ID, independently of the estimates and all rating values.
     roster = pd.DataFrame({
         "Person": [f"E{i+1:02d}" for i in range(30)],

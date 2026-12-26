@@ -543,7 +543,7 @@ class TestPrecision:
     def test_fixed_sd_named_does_not_release_person_precision(self, tmp_path):
         # This grid stabilizes the structural target before all posterior SDs.
         fit = mf.fit(mf.load_example(), **EXAMPLE, facets=["Rater", "Task", "Criterion"],
-                     outputs="measures", method="MML", mml_engine="Direct", quad_points=113,
+                     outputs="measures", method="MML", noncenter_facet="Person", mml_engine="Direct", quad_points=113,
                      reltol=1e-11, interval_requests=[
                          dict(facet="Rater", contrasts={"gap": {"R1": 1, "R2": -1}})])
         saved = restore(fit, tmp_path)

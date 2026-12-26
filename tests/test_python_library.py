@@ -1786,7 +1786,7 @@ def test_boundary_scenarios_all_ones_category_gaps_disconnected_mml_and_zero_df(
         rating_min=1,
         rating_max=4,
         model="RSM",
-        method="MML",
+        method="MML", noncenter_facet="Person",
         quad_points=15,
     )
     mb_mf = table_map(ep_mml_case_b)["Measures and Fit"][0].set_index(["Facet", "Level"])
@@ -2184,7 +2184,7 @@ def test_cross_engine_parity_with_mfrmr_030_and_tam_4325():
 
     mml = mfrmpy.fit(
         df, outputs="standard", person="Person", facets=["Rater", "Task"], score="Score",
-        rating_min=0, rating_max=3, model="RSM", method="MML", quad_points=81, maxit=1000, reltol=1e-12,
+        rating_min=0, rating_max=3, model="RSM", method="MML", noncenter_facet="Person", quad_points=81, maxit=1000, reltol=1e-12,
         interval_requests=[{"facet": "Rater"}],
     )
     # Matches both mfrmr 0.3.0 (-424.1575682751) and TAM 4.3.25 (-424.1575684631)

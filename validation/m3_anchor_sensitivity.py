@@ -25,7 +25,7 @@ def run(archive):
             for label, anchors, groups in [("drop_R1", [r2], []), ("drop_R2", [r1], []), ("mean_R1_R2", [], group)]:
                 audit = mfrmpy.check_rater_contrast(data, **settings, rater="Rater", difference=("R3", "R1"),
                                                    anchors=anchors, group_anchors=groups)
-                result = mfrmpy.fit(data, outputs="standard", **settings, rating_min=0, rating_max=3, method="MML",
+                result = mfrmpy.fit(data, outputs="standard", **settings, rating_min=0, rating_max=3, method="MML", noncenter_facet="Person",
                                         anchors=anchors, group_anchors=groups)["result"]
                 expected = result["config"]["facet_levels"]["Rater"]
                 raters = dict(zip(expected, result["params"]["facets"]["Rater"], strict=True))

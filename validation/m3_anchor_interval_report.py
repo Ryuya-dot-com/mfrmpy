@@ -11,7 +11,7 @@ from validation.m3_facet_sd import PROFILES, calibration, validation_designs
 
 PROFILE = "person_high"
 EVIDENCE = Path(__file__).with_name("evidence") / "m3_facet_sd.csv.gz"
-SETTINGS = dict(person="Person", facets=["Item", "Rater"], score="Score", method="MML",
+SETTINGS = dict(person="Person", facets=["Item", "Rater"], score="Score", method="MML", noncenter_facet="Person",
                 rating_min=0, rating_max=3, quad_points=61, reltol=1e-12)
 
 

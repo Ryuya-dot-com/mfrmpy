@@ -2,6 +2,24 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev6
+
+- Ordinary unanchored MML with the automatic mean setting now leaves the first
+  selected facet uncentered. The normal mean remains zero. This changes the
+  model and can reverse differences in unbalanced designs. For that new default
+  the relative tolerance is 1e-11. To reproduce dev5 pass
+  `noncenter_facet="Person"` with the original numerical settings.
+  Existing projects retain their calibration. Check [location constraints](docs/python_library.md#location-and-scale-in-mml).
+- Withhold aliased locations. Report conditional probabilities only where the
+  profile is identified. Withhold a free population SD and dependent estimates
+  when binary singletons cannot identify it or joint information is unverified.
+- Preserve unit variances in residual PCA. Withhold plots and tables if
+  the input correlations are indefinite beyond roundoff or undefined.
+- Show an exact conditional comparison with eligible two-rating binary JMLE
+  requests. The original JMLE columns and their exploratory status remain.
+  The additional columns require independent works, conditional independence
+  and exchange-symmetric retention. See [the comparison](docs/python_library.md#two-binary-ratings-per-work).
+
 ### 0.5.0.dev5
 
 - Check finite, identified, unpenalized JMLE point estimates against the

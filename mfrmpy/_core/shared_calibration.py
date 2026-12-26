@@ -77,8 +77,9 @@ def source_settings(source, target, fixed, rater, rating_id, *, facet=None, leve
                        or src["facet_signs"][name] != dst["facet_signs"][name] for name in other)):
             raise ValueError("Mapped rater orientation and remaining source facet names/signs must match")
     else:
-        if src["noncenter_facet"] != "Person" or src["facet_signs"] != dst["facet_signs"]:
-            raise ValueError("Use centered calibration with matching facet signs, or specify facet and level_map explicitly")
+        if (src["noncenter_facet"] not in ("Person", dst["noncenter_facet"])
+                or src["facet_signs"] != dst["facet_signs"]):
+            raise ValueError("Use centered calibration or matching origins with matching facet signs, or specify facet and level_map explicitly")
         level_map = {level: level for level in dst["facet_levels"][rater]}
     values = dict(zip(src["facet_levels"][source_facet], source["result"]["params"]["facets"][source_facet], strict=True))
     for row in fixed:

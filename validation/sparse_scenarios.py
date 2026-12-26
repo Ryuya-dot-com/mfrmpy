@@ -249,7 +249,7 @@ def assess(case, data):
     dff = case.family == "dff"
     facets = ["Rater", "Task"] if "Task" in data else ["Rater"]
     request = dict(facet="Rater", difference=PAIR, level=.95)
-    options = {}
+    options = {"noncenter_facet": "Person"}
     if dff:
         roles = dict(rater="Rater", group="Group", cell_facet="RG")
         data = mfrmpy.prepare_rater_dff_data(data, **roles)

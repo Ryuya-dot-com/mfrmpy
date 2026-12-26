@@ -18,7 +18,7 @@ TRUTH = 1.2
 DESIGNS = dict(balanced6=(2, 2, 2), balanced24=(8, 8, 8), chain24=(12, 0, 12), balanced60=(20, 20, 20))
 SETTINGS = dict(default=1e-6, tight=1e-10)
 FIT = dict(person="Person", facets=["Item", "Rater"], score="Score", rating_min=0, rating_max=3,
-           model="RSM", method="MML", population_prior_sd=1., quad_points=31,
+           model="RSM", method="MML", noncenter_facet="Person", population_prior_sd=1., quad_points=31,
            interval_requests=[dict(facet="Rater", difference=("R3", "R1"), level=.95)])
 PAIR = np.array([[0, 1], [0, 2], [1, 2]])
 ITEM_DIFFICULTY = np.array([-.75, -.25, .25, .75])

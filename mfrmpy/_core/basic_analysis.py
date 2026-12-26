@@ -384,13 +384,16 @@ def require_fixed_population(sd, *, estimate_sd, estimate_mean):
         raise ValueError("Joint interactions require a fixed N(0,1) population")
 
 
+_DEFAULT_TOLERANCE = object()
+
+
 @jmle_boundary.reuse_calibration_rank
 def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, rating_max,
-                       maxit=400, reltol=1e-6, model="RSM", method="JMLE", step_facet=None, facets_xtreme=None,
+                       maxit=400, reltol=_DEFAULT_TOLERANCE, model="RSM", method="JMLE", step_facet=None, facets_xtreme=None,
                        quad_points=None, population_prior_sd=1.0, keep_original=True,
                        estimate_population_sd=False, mml_engine=None, population_mean="auto",
                        population_sd="fixed", mml_engine_defaulted=None, quad_points_defaulted=None,
-                       noncenter_facet="Person", positive_facets=None,
+                       noncenter_facet=None, positive_facets=None,
                        anchors=None, group_anchors=None, design=None,
                        facet_interactions=None, dummy_facets=None,
                        compute_pca=False, umean=0.0, uscale=1.0, progress=None, outputs=None,
@@ -421,6 +424,9 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
     if not _is_int(rating_min) or not _is_int(rating_max) or int(rating_min) >= int(rating_max):
         raise ValueError("Specify integer minimum/maximum scores with minimum < maximum")
     rating_min, rating_max = int(rating_min), int(rating_max)
+    default_tolerance = reltol is _DEFAULT_TOLERANCE
+    if default_tolerance:
+        reltol = 1e-6
     if not _is_int(maxit) or int(maxit) < 1 or isinstance(reltol, (bool, np.bool_)) or not np.isfinite(reltol) or float(reltol) <= 0:
         raise ValueError("Invalid iteration limit or stopping tolerance")
     maxit, reltol = int(maxit), float(reltol)
@@ -532,6 +538,14 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
     if method == "MML":
         if norm_interactions:
             raise ValueError(INTERACTION_METHOD_NOTE)
+        # Fixing both the latent origin and every facet mean would remove
+        # the common item location. Retain explicitly specified constraints.
+        if (noncenter_facet is None and mean_mode == "auto" and not anchored_facets
+                and not norm_dummy and not _joint_requested):
+            norm_noncenter = facet_cols[0]
+            if default_tolerance:
+                # EM moves slowly along the newly free common location.
+                reltol = 1e-11
         if mean_mode == "auto":
             mean_mode = "estimate" if anchored_facets else "fixed_zero"
         if auto and (mean_mode != "fixed_zero" or norm_anchors or norm_groups or norm_dummy

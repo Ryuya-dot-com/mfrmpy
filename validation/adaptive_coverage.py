@@ -70,7 +70,7 @@ def fit(name, data):
     options = (dict(facets=["Rater", "Criterion"], model="PCM", step_facet="Criterion")
                if name == "pcm" else dict(facets=["Rater"]))
     return mfrmpy.fit(data, person="Person", score="Score", rating_min=0,
-                      rating_max=1 if name in BINARY else 3, method="MML",
+                      rating_max=1 if name in BINARY else 3, method="MML", noncenter_facet="Person",
                       mml_engine="Direct", reltol=1e-11, quad_points="adaptive",
                       population_sd=mode, population_prior_sd=sd if mode == "fixed" else 1.,
                       interval_requests=[dict(facet="Rater", difference=("R01", "R00"), level=.95)],

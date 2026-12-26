@@ -57,7 +57,7 @@ def test_sparse_review_beyond_old_person_cell_and_score_arrays():
 
 
 @pytest.mark.parametrize("options,orders", [
-    (dict(model="PCM", step_facet="Task"), [31, 61, 121]),
+    (dict(model="PCM", step_facet="Task", noncenter_facet="Person"), [31, 61, 121]),
     (dict(population_sd="estimate"), [61, 121, 241]),
 ])
 def test_auto_refines_and_reopens_without_refitting(options, orders, tmp_path, monkeypatch):
@@ -247,7 +247,7 @@ def test_auto_stops_on_initial_success_or_optimizer_failure():
 
 def test_auto_limit_does_not_release_unstable_intervals():
     a = mfrmpy.fit(mfrmpy.load_example(), **WRITING, quad_points="auto",
-                   population_prior_sd=2.5, interval_requests=CONTRAST)
+                   noncenter_facet="Person", population_prior_sd=2.5, interval_requests=CONTRAST)
     end = a.tables("quadrature")[0][1].iloc[-1]
     assert end.Points == 241 and not end.Passed and "order_limit" in end.Reason
     assert a["result"]["numerical_review"]["covariance"] is None

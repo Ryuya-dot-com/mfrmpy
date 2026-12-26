@@ -4520,6 +4520,11 @@ def qualified_estimation_summary(result) -> pd.DataFrame:
         config = result.get("config", {})
         config = config if isinstance(config, dict) else {}
         method = str(config.get("method", out.iloc[0].get("Method", ""))).upper()
+        if method == "MML" and "numerical_review" in result and config.get("estimate_population_sd"):
+            from .mml_support import sd_hold
+            if reason := sd_hold(result):
+                out["EstimatedPopulationSD"] = np.nan
+                out["PopulationSDHold"] = reason
         n_bic = _summary_metric(out, "Persons" if method == "MML" else "N")
         if method == "MML" and (not np.isfinite(n_bic) or n_bic <= 0 or not n_bic.is_integer()):
             n_bic = np.nan
@@ -9956,14 +9961,16 @@ def compute_marginal_fit_diagnostics(
     }
 
 
-def ensure_positive_definite(mat, eps=1e-6):
-    mat = np.array(mat, dtype=float, copy=True)
+def _correlation_sensitivity(mat):
+    """Smallest uniform shrinkage toward I giving a PSD correlation matrix.
+
+    This is a sensitivity calculation, not recovery of missing correlations.
+    A singular correlation matrix is a valid PCA input.
+    """
     mat = (mat + mat.T) / 2
-    eigvals = np.linalg.eigvalsh(mat)
-    min_eig = np.min(eigvals)
-    if min_eig < eps:
-        mat += np.eye(mat.shape[0]) * (eps - min_eig)
-    return mat
+    minimum = float(np.linalg.eigvalsh(mat)[0])
+    shift = max(0., -minimum)
+    return (mat + shift * np.eye(len(mat))) / (1 + shift), minimum
 
 
 def _pca_core_from_residual_matrix(residual_matrix: pd.DataFrame | None) -> dict | None:
@@ -9974,11 +9981,12 @@ def _pca_core_from_residual_matrix(residual_matrix: pd.DataFrame | None) -> dict
     if residual_matrix_clean.shape[1] < 2:
         return None
     cor_df = residual_matrix_clean.corr(min_periods=2)
+    undefined = int(np.triu(cor_df.isna().to_numpy()).sum())
     cor_df = cor_df.fillna(0)
     cor_arr = cor_df.to_numpy(copy=True)
     np.fill_diagonal(cor_arr, 1)
 
-    cor_pd = ensure_positive_definite(cor_arr)
+    cor_pd, minimum = _correlation_sensitivity(cor_arr)
     cor_pd_df = pd.DataFrame(cor_pd, index=cor_df.index, columns=cor_df.columns)
 
     eigvals, eigvecs = np.linalg.eigh(cor_pd)
@@ -10000,6 +10008,9 @@ def _pca_core_from_residual_matrix(residual_matrix: pd.DataFrame | None) -> dict
         "loadings": loadings_df,
         "cor_matrix": cor_pd_df,
         "residual_matrix_clean": residual_matrix_clean,
+        "minimum_original_eigenvalue": minimum,
+        "undefined_correlations": undefined,
+        "correlation_adjustment": float(np.max(np.abs(cor_arr - cor_pd))),
     }
 
 
@@ -10076,7 +10087,7 @@ def _pairwise_corr_matrix_numpy(mat: np.ndarray) -> np.ndarray:
 
 
 def _pc1_ev1_and_loadings_from_cor(cor_arr: np.ndarray) -> tuple[float, np.ndarray]:
-    cor_pd = ensure_positive_definite(cor_arr)
+    cor_pd, _ = _correlation_sensitivity(cor_arr)
     eigvals, eigvecs = np.linalg.eigh(cor_pd)
     top_idx = int(np.argsort(eigvals)[::-1][0])
     ev1 = float(eigvals[top_idx])
@@ -10334,6 +10345,9 @@ def compute_pca_bundle(residual_matrix_wide):
         "variance_pct": var_pct,
         "loadings": loadings_df,
         "cor_matrix": cor_pd_df,
+        "minimum_original_eigenvalue": core["minimum_original_eigenvalue"],
+        "undefined_correlations": core["undefined_correlations"],
+        "correlation_adjustment": core["correlation_adjustment"],
         "residual_matrix": residual_matrix_wide,
         "stability": stability_table.iloc[0].to_dict(),
         "stability_table": stability_table,

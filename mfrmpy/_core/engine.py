@@ -51,13 +51,7 @@ PCA_STABILITY_MAX_MISSING_SHARE = 0.50
 PCA_STABILITY_MIN_PAIRWISE_N = 10
 
 
-PCA_STABILITY_LOO_MAX_COLUMNS = 40
-
-
 PCA_STABILITY_BOOTSTRAP_REPS = 40
-
-
-PCA_STABILITY_BOOTSTRAP_MAX_COLUMNS = 40
 
 
 PCA_STABILITY_BOOTSTRAP_SEED = 20260513
@@ -10148,7 +10142,6 @@ def _pca_leave_one_column_stability(
     raw_cor_full = _pairwise_corr_matrix_numpy(mat_full)
     full_pc1_aligned = pd.to_numeric(full_loadings["PC1"].reindex(clean_df.columns), errors="coerce").to_numpy(dtype=float)
 
-    n_eval = min(n_total_cols, int(PCA_STABILITY_LOO_MAX_COLUMNS))
     ev1_values: list[float] = []
     ev1_shares: list[float] = []
     loading_corrs: list[float] = []
@@ -10156,7 +10149,7 @@ def _pca_leave_one_column_stability(
     full_ev1_share = float(full_ev1 / residual_matrix_clean.shape[1]) if residual_matrix_clean.shape[1] else np.nan
     all_idx = np.arange(n_total_cols)
 
-    for drop_j in range(n_eval):
+    for drop_j in range(n_total_cols):
         keep_idx = all_idx[all_idx != drop_j]
         if keep_idx.size < 2:
             continue
@@ -10210,8 +10203,6 @@ def _pca_row_bootstrap_stability(
             "BootstrapEV1ThresholdCrossing": False,
         }
     work = residual_matrix_clean
-    if work.shape[1] > PCA_STABILITY_BOOTSTRAP_MAX_COLUMNS:
-        work = work.iloc[:, :PCA_STABILITY_BOOTSTRAP_MAX_COLUMNS]
     work_arr = work.to_numpy(dtype=float)
     full_pc1_arr = pd.to_numeric(full_loadings["PC1"].reindex(work.columns), errors="coerce").to_numpy(dtype=float)
     rng = np.random.default_rng(PCA_STABILITY_BOOTSTRAP_SEED)
@@ -10222,13 +10213,12 @@ def _pca_row_bootstrap_stability(
         b_idx = rng.integers(0, n_rows, size=n_rows)
         sample = work_arr[b_idx]
         nonempty_cols = np.any(np.isfinite(sample), axis=0)
-        if int(np.sum(nonempty_cols)) < 2:
+        if not nonempty_cols.all():
             continue
-        sample_sub = sample[:, nonempty_cols]
-        cor_boot = _pairwise_corr_matrix_numpy(sample_sub)
+        cor_boot = _pairwise_corr_matrix_numpy(sample)
         ev1, pc1 = _pc1_ev1_and_loadings_from_cor(cor_boot)
         ev1_values.append(ev1)
-        corr = _abs_loading_corr_arrays(full_pc1_arr[nonempty_cols], pc1)
+        corr = _abs_loading_corr_arrays(full_pc1_arr, pc1)
         if np.isfinite(corr):
             loading_corrs.append(float(corr))
     ev_arr = np.asarray(ev1_values, dtype=float)
@@ -10303,6 +10293,8 @@ def compute_pca_bundle(residual_matrix_wide):
     loo = _pca_leave_one_column_stability(residual_matrix_clean, eigvals, loadings_df)
     boot = _pca_row_bootstrap_stability(residual_matrix_clean, eigvals, loadings_df)
     sensitivity_flags: list[str] = []
+    if n_persons >= 4 and boot["BootstrapReplicates"] < PCA_STABILITY_BOOTSTRAP_REPS:
+        sensitivity_flags.append("incomplete all-column bootstrap")
     loo_share_delta = float(loo.get("LOOEV1ShareMaxAbsDelta", np.nan))
     loo_corr = float(loo.get("LOOPC1MinAbsLoadingCorrelation", np.nan))
     boot_cv = float(boot.get("BootstrapEV1CV", np.nan))
@@ -10327,6 +10319,7 @@ def compute_pca_bundle(residual_matrix_wide):
     )
     stability_row = {
         "PCAStabilityStatus": stability_status,
+        "BootstrapColumns": int(n_columns),
         "Persons": int(n_persons),
         "ResidualColumns": int(n_columns),
         "MissingShare": missing_share,

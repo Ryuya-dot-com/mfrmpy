@@ -8,7 +8,9 @@ import pandas as pd
 from scipy.integrate import quad_vec
 from scipy.special import betaincinv
 
-from ._calibrated_score import assumptions, battery, kernel, score_spec
+from ._calibrated_score import assumptions, battery, kernel
+from ._calibrated_interval import interval_design, intervals
+from ._calibration_check import SCREEN_ALPHA, check_patterns
 from ._core.presentation_order import schedule_ids
 from ._discrete_mml import grids, sensitivity
 from ._double import _columns, _confidence, _ids, _integer, _pair
@@ -32,8 +34,9 @@ def calibrated_group_contrast(
     location in location_bounds. At most the stated fraction in each group
     can follow an arbitrary distribution on ability_bounds.
 
-    The interval includes a deterministic bias allowance and a two-sample
-    Hoeffding or Bernstein bound. The score is fixed without using the observed ratings.
+    Invert simultaneous mean-score bounds for known-SD normal populations.
+    For mixtures include the calibrated score's worst-case bias. Hold on
+    a conditional pattern conflict or an empty feasible interval.
     Optional discrete MML fits on prespecified grids are sensitivity analyses.
     Their equal-fit ranges are not confidence intervals.
     """
@@ -57,24 +60,35 @@ def calibrated_group_contrast(
                   discrete_fits=[])
     if not assume_calibrated:
         return dict(result, status="assumptions_unconfirmed")
-    totals = np.zeros(len(data), dtype=np.int64)
-    for col in tasks:
+    scores = np.empty((len(tasks), len(data)), dtype=np.int8)
+    for j, col in enumerate(tasks):
         for i, v in enumerate(data[col]):
             score = _score(v)
             if score is None:
                 return dict(result, status="incomplete_battery")
             if score not in (0, 1, 2):
                 raise ValueError("Use task scores 0, 1 or 2")
-            totals[i] += score
+            scores[j, i] = score
+    totals = scores.sum(axis=0)
     hist = [np.bincount(totals[labels == name], minlength=2*len(tasks)+1) for name in names]
     sizes = tuple(int(y.sum()) for y in hist)
-    spec = score_spec(params, model, sizes, level)
-    center = float((hist[0]/sizes[0]-hist[1]/sizes[1])@spec["score"])
-    lo, hi = center-spec["half_width"], center+spec["half_width"]
-    result.update(spec, score_difference=center, sizes=sizes,
+    spec = interval_design(params, model, sizes, level)
+    audit = check_patterns(scores, result["tasks"], labels.to_numpy(), names)
+    first, second = (y/n for y, n in zip(hist, sizes))
+    lo, hi = intervals(params, model, spec, first, second)
+    result.update(spec, sizes=sizes, calibration_check=audit,
                   counts={name: y.tolist() for name, y in zip(names, hist)},
-                  discrete_fits=sensitivity(hist, names, params, nodes, maxiter))
-    return dict(result, status="bounded", lower=lo, upper=hi, decision=_decision(lo, hi, margin))
+                  discrete_fits=sensitivity(hist, names, params, nodes, maxiter, margin))
+    result["design_half_width"] = result.pop("half_width")
+    if "score" in spec:
+        result["score_difference"] = float((first-second)@spec["score"])
+    result["empty_intersection"] = bool(lo > hi)
+    if audit["status"] == "conflict":
+        return dict(result, status="calibration_conflict", half_width=None)
+    if lo > hi:
+        return dict(result, status="model_conflict", half_width=None)
+    return dict(result, status="bounded", lower=float(lo), upper=float(hi),
+                half_width=float((hi-lo)/2), decision=_decision(lo, hi, margin))
 
 
 def _population(parts, model):
@@ -121,27 +135,38 @@ def _law(tasks, pop):
     return out/out.sum()
 
 
-def _trial(pair, tasks, n, spec, margin, reps, rng, tail):
+def _trial(pair, tasks, model, n, spec, margin, reps, rng, tail):
     (a, ok_a), (b, ok_b) = pair
     truth = math.fsum(w*x for w, x, _ in a)-math.fsum(w*x for w, x, _ in b)
-    half, score = spec["half_width"], spec["score"]
     p, q = _law(tasks, a), _law(tasks, b)
-    success = wrong = covered = 0
+    success = wrong = covered = returned = reject = 0
+    width = 0.
     for i in range(0, reps, 4096):
         size = min(reps-i, 4096)
-        delta = (rng.multinomial(n, p, size)-rng.multinomial(n, q, size))@score/n
-        lo, hi = delta-half, delta+half
-        first, second = lo > margin, hi < -margin
-        equivalent = (lo >= -margin) & (hi <= margin)
+        lo, hi = intervals(tasks, model, spec, rng.multinomial(n, p, size)/n,
+                           rng.multinomial(n, q, size)/n)
+        valid = lo <= hi
+        first, second = valid & (lo > margin), valid & (hi < -margin)
+        equivalent = valid & (lo >= -margin) & (hi <= margin)
         hit = first if truth > margin else second if truth < -margin else equivalent
         success += int(hit.sum())
         wrong += int(((first | second | equivalent) & ~hit).sum())
         covered += int(((lo <= truth) & (truth <= hi)).sum())
+        reject += int((valid & ((lo > 0) | (hi < 0))).sum())
+        returned += int(valid.sum())
+        width += float((hi[valid]-lo[valid]).sum())
     lower = float(betaincinv(success, reps-success+1, tail)) if success else 0.
-    return dict(difference=truth, in_model=ok_a and ok_b,
-                score_bias=float((p-q)@score)-truth, coverage=covered/reps,
+    # Simulating total scores alone omits conditional pattern checks.
+    # A union bound accounts for holds without independence assumptions.
+    debit = SCREEN_ALPHA if len(tasks) > 1 else 0.
+    bias = float((p-q)@spec["score"])-truth if "score" in spec else None
+    return dict(difference=truth, in_model=ok_a and ok_b, score_bias=bias,
+                coverage=covered/reps, returned=returned,
+                coverage_if_returned=covered/returned if returned else None,
+                mean_width=width/returned if returned else None, reject_zero=reject/reps,
                 correct=success, wrong=wrong, withheld=reps-success-wrong,
-                power=success/reps, simultaneous_power_lower=lower)
+                power=success/reps, pattern_hold_allowance=debit,
+                simultaneous_power_lower=max(0., lower-debit))
 
 
 def plan_calibrated_contrast(
@@ -158,7 +183,8 @@ def plan_calibrated_contrast(
     denoting an atom. Allocate equal numbers of complete people per group.
     Select by worst simultaneous 95% lower bound on practical success over
     the supplied in-model scenarios. Out-of-model stress tests are reported
-    separately. The result applies to these scenarios only.
+    separately. Raw rates describe the total-score interval before screening.
+    Selection subtracts the familywise bound on additional pattern holds.
     """
     model, level, margin = assumptions(ability_bounds, normal_sd, location_bounds,
                                        contamination, level, margin)
@@ -181,10 +207,10 @@ def plan_calibrated_contrast(
         n = budget//(2*len(tasks))
         if not n:
             raise ValueError("Budget must allow at least one person per group for every design")
-        spec = score_spec(tasks, model, (n, n), level)
+        spec = interval_design(tasks, model, (n, n), level)
         # Reuse random streams for identical batteries, irrespective of labels.
         rng = np.random.default_rng(seed)
-        tests = {k: _trial(v, tasks, n, spec, margin, reps, rng, tail) for k, v in pairs.items()}
+        tests = {k: _trial(v, tasks, model, n, spec, margin, reps, rng, tail) for k, v in pairs.items()}
         valid = [r["simultaneous_power_lower"] for r in tests.values() if r["in_model"]]
         floor = min(valid) if valid else None
         rows[label] = dict(spec, tasks=dict(zip(designs[label], tasks)), per_group=n,

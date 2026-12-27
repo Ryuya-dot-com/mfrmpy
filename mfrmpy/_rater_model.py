@@ -230,9 +230,14 @@ class RaterModel(_RaterAllocation):
             raise ValueError(f"The contrast needs observed ratings for raters {raters} in the requested groups {groups}")
         return SeverityContrast(self, raters, groups, cells)
 
-    def group_scale(self, *, reference: str, invariant_raters: Sequence[str] = ()) -> GroupScale:
-        """Compare group distributions for one trait with units nested within groups."""
-        return GroupScale(self, reference, invariant_raters)
+    def group_scale(self, *, reference: str, invariant_raters: Sequence[str] = (),
+                    origin: str = "auto") -> GroupScale:
+        """Compare groups on a fixed Q scale. Auto chooses free or centered means.
+
+        Use origin="reference" only to impose a zero mean or replay the
+        earlier prior. This can change the response law on anchored scales.
+        """
+        return GroupScale(self, reference, invariant_raters, origin)
 
     def pymc_logits(self, *, effects, severity, coefficients=None, log_scale=None):
         """Build category logits with PyTensor vectors on the documented axes."""

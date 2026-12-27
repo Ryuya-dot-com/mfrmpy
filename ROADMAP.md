@@ -8,6 +8,8 @@
 
 ## マイルストーン
 
+0.5.0.dev16 では[外部較正した課題の群比較](docs/python_library.md#compare-populations-using-calibrated-tasks)で、標準偏差が既知の正規分布について期待得点を反転した区間を使います。較正や許容範囲に矛盾があれば判定を保留します。階層モデルの原点、残差主成分の安定性、離散分布の数値感度についても[変更点と再現方法](CHANGELOG.md#050dev16)を確認してください。
+
 0.5.0.dev15 では、[外部較正した課題による母平均差と採点計画](docs/python_library.md#compare-populations-using-calibrated-tasks)を扱います。離散分布の支持点・初期値の感度、正規分布からの逸脱を許容した区間、同一予算での課題構成別の識別・被覆率・判断率を確認できます。事前に共通尺度で較正した課題を全員に実施する設計が対象です。較正の不確実性は含みません。
 
 0.5.0.dev14 では[母平均差での評定の対称性と分布の仮定](docs/python_library.md#check-the-two-raters-and-the-population-distribution)を確認できます。固定された評価者対の厳しさを推定する方法と、能力範囲を事前に指定して分布形を固定せずに平均差を囲む方法を選びます。[評価者差](docs/python_library.md#conditional-severity-with-several-raters)では正確区間と多値評定の段階度数による条件付け、[人数計画](docs/python_library.md#plan-a-group-difference-before-collecting-scores)では予算内の判断確率と精度を別々に確認します。

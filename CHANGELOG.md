@@ -2,6 +2,20 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev16
+
+- [Calibrated group comparisons](docs/python_library.md#compare-populations-using-calibrated-tasks)
+  invert the expected score for a normal population with known SD and
+  no contamination. Check the method and actual width. Linear-score
+  fields now apply only to mixtures. Pattern conflicts and empty model
+  intersections withhold decisions. Planning accounts for possible holds.
+- Discrete grid sensitivity adds outer numerical bounds and a two-node solver.
+- Group models choose free or centered means from the observed design.
+  Use `group_scale(..., origin="reference")` for earlier priors and traces.
+- Residual PCA checks every column. Recompute stability above 40 columns.
+  To reproduce earlier calibrated intervals and diagnostics, use dev15
+  with the original data and settings.
+
 ### 0.5.0.dev15
 
 - [Calibrated task batteries](docs/python_library.md#compare-populations-using-calibrated-tasks)

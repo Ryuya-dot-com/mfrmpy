@@ -1290,8 +1290,9 @@ for name, row in plan["designs"].items():
     print(name, row["per_group"], row["half_width"], row["worst_lower"])
 ```
 
-Each design reports the bias allowance, sampling allowance, interval
-half-width and a population identification check. With any unrestricted
+Each design reports its interval method, a pre-data upper bound on
+half-width and a population identification check. For bounded scores it
+also reports the bias and sampling allowances. With any unrestricted
 fraction on a nontrivial interval, finitely many three-category tasks do
 not identify the mean globally. `identification["ambiguity_bound"]` bounds
 the possible difference between two **single-population** means that
@@ -1308,13 +1309,25 @@ both attempts on the primary score raises an arithmetic error.
 
 Under a single normal with known SD, expected total
 is strictly increasing in its location and there is no such ambiguity.
+The default in this case is now `normal_inverse`. For this method the
+actual interval width depends on the observed scores. Inspect
+`mean_width` by scenario and `half_width` on the observed comparison.
+The planning `half_width` bounds all possible half-widths over the
+prespecified location range. Fields for a fixed linear score apply
+only to `bounded_score`.
 
 `coverage` is the simulated fraction of intervals containing the true
 difference. `power` is the fraction making the correct practical decision,
 including withheld decisions in the denominator. The whole interval must
 be above the margin, below its negative or inside the equivalence region.
-The reported `simultaneous_power_lower` uses one-sided exact binomial limits
-with 5% error shared across all design–scenario pairs. Eligible designs
+The rates describe total-score intervals before the pattern screen below.
+`returned` counts nonempty intervals, `coverage_if_returned` conditions on
+these, and `reject_zero` uses all simulations as its denominator. The
+reported `simultaneous_power_lower` uses one-sided exact binomial limits
+with 5% error shared across all design–scenario pairs. For two or more
+tasks it then deducts 0.01 for possible additional pattern holds. This
+conservative allowance requires no independence between screening and
+estimation. It assumes valid calibration and does not simulate task drift. Eligible designs
 reach the target on this lower limit for every scenario marked
 `in_model`. The recommendation maximizes the worst of those limits, with
 ties broken by narrower intervals then name. If none qualifies, expect
@@ -1349,13 +1362,32 @@ out = mf.calibrated_group_contrast(
     support_grids=[np.linspace(-6, 6, k).tolist() for k in (13, 25)])
 print(out["status"], out["lower"], out["upper"], out["decision"])
 for fit in out["discrete_fits"]:
+    print(fit["numerical_status"], fit["numerical_difference_range"])
     print(fit["all_converged"], fit["same_fit_difference_range"])
 ```
 
+Before interpreting the interval check `status`. A `model_conflict`
+means the interval and allowed population means have no intersection.
+A `calibration_conflict` indicates a discrepancy in the conditional
+response patterns. Both withhold the interval and decision. Investigate
+calibration transfer, dependence, or model restrictions before proceeding.
+
+Under the stated model, conditioning on the pair total removes ability.
+For each pair of tasks within each group, `calibration_check` evaluates
+10 versus 01, 20 versus 02, 21 versus 12, and 11 versus the combined
+20 and 02 patterns using the known category weights. These are exact
+two-sided equal-tail binomial checks with Bonferroni control across
+all four comparisons, pairs and groups at 1%. A single task or an
+uninformative pattern cannot establish invariance. A common shift of
+every difficulty can mimic a population difference. Non-rejection does
+not validate calibration. Coverage guarantees for the underlying interval
+are unconditional and do not transfer to the subset passing these checks.
+
 The total is sufficient with these fixed calibrations. On each supplied
 grid the discrete marginal likelihood estimates all mixing weights. The
-three starts use standard normal weights, normal weights with SD 2, and
-uniform weights. The optimizer checks the largest improving direction
+three starts use normal weights centered at the grid midpoint with SD 1
+and SD 2, and uniform weights. Two-node grids use the endpoint derivatives
+and a bracketed score root, independently of starting weights. The optimizer checks the largest improving direction
 toward any node. A successful run needs solver convergence and a bound
 of 0.000001 on remaining average log likelihood gain. `runs` records the
 weights, means, convergence and gap per person. Deviance is relative to
@@ -1369,8 +1401,32 @@ describe equivalent fitted response probabilities. They do not account
 for sampling uncertainty or possible abilities off the selected grid.
 They never replace the interval or determine its decision.
 
+Inspect `numerical_difference_range` first. It is an outer bound on the
+range of differences within 0.000001 of the optimum per person in each
+group, using the simplex tangent and a lower bound on the logarithmic
+remainder. It can be wider than the actual range. With
+`numerical_status="margin_sensitive"` the bound cannot certify a
+single practical conclusion. With `unresolved`, convergence or range
+checks are incomplete. Even `stable_at_margin` describes numerical
+sensitivity on that grid only. A near-flat likelihood can make mean
+estimates unreliable despite convergence of the objective.
+
 #### How the calibrated interval is calculated
 
+For `contamination=0`, form a simultaneous confidence rectangle for the
+two expected scores per task using independent people, each contributing
+an average in [0, 2]. Divide the error probability among four tails.
+Choose the tighter of Hoeffding and Bernstein radii before seeing the
+scores. Bound the variance by a centered second moment on each location
+grid cell, with the interpolation allowance described below. Invert
+the monotone response curve separately within each group's declared
+range and subtract opposite endpoints. Integration uses composite
+Gauss–Legendre quadrature and piecewise Chebyshev interpolation,
+with outward rounding in the inversion. This removes the fixed linear
+approximation bias. Precision can still be poor at a floor or ceiling.
+
+For any positive allowed contamination, intersect the resulting
+bounded-score interval with the differences compatible with the model.
 A linear program selects one bounded transformation W of the total
 using only the calibration, model restrictions, sample sizes and level.
 It minimizes a bound on the span of E[W] − E[x] plus a Hoeffding sampling
@@ -3264,8 +3320,26 @@ print(scale.report("B", difference=("R3", "R1"), trace=trace))
 ```
 
 This hierarchy accepts one fixed Q dimension and observed trait units nested in
-one group each. The fit fixes the reference mean at zero. The location audit leaves all group origins free so that choosing a reference contributes no evidence of a link. Other group means have independent
-Normal(0, 2) priors, and **all** group SDs have HalfNormal(1.5) priors. Each unit
+one group each. With `origin="auto"`, the reference sets the reported
+contrast. A design check tests whether the free item coefficients and
+pooled severities can absorb a common shift of all population means.
+
+- If they cannot, `origin` in the report is `free`. All means have
+  independent Normal(0, 2) priors, including the reference mean.
+- If they can, it is `centered`. Subtract the group average from
+  independent Normal(0, √2) variables, giving exchangeable means and
+  a prior SD of 2 for each pairwise difference.
+- If the check is unavailable, automatic model construction stops.
+  The location and marginal audits assess contrasts before imposing
+  priors or a choice of origin.
+
+For earlier traces or an intentional zero reference mean, specify
+`origin="reference"` on `group_scale`. This fixes the reference at
+zero and puts independent Normal(0, 2) priors on the remaining means.
+On an externally anchored scale this can change fitted probabilities.
+The archived two-school example explicitly retains this earlier prior.
+Refit when changing the origin rule. All group SDs have HalfNormal(1.5)
+priors. Each unit
 has one standard normal deviation shared by its repeated ratings. Fixed loadings
 and the unit observation scale determine the measurement unit. Free A and
 severity coefficients have the priors of the enclosing rater model. The A matrix
@@ -5537,6 +5611,9 @@ warning without refitting.
 
 **Residual PCA.** With `compute_pca=True`, `plot("pca")` shows a scree plot.
 Each distinct combination of facet levels gets its own residual column.
+Stability now evaluates every column for deletion and uses all columns
+in each row bootstrap. Recompute older analyses with more than 40 columns
+before interpreting stability. These screens do not establish unidimensionality.
 When joining labels with underscores would give the same name to two
 columns, the loadings show tuples of levels. If a saved matrix merged
 columns, rerun the analysis to obtain the corrected overall PCA.

@@ -158,7 +158,7 @@ def test_group_scale_pymc_likelihood_and_trace_identity():
 
     rows = ratings()
     m = model(rows, group="school", units={"ability": ("school", "work")})
-    scale = m.group_scale(reference="B", invariant_raters=["R1"])
+    scale = m.group_scale(reference="B", invariant_raters=["R1"], origin="reference")
     graph = scale.pymc_model()
     point = graph.initial_point()
     # Free severity order follows observed cells, pooling the second R1 with the first.
@@ -245,7 +245,7 @@ def test_group_scale_shared_axis_pymc_likelihood():
     rows = pd.DataFrame(dict(work=["b", "a"], judge=["judge_only", "b"],
                              school=["B", "A"], item=["Task"] * 2, score=[1, 3]))
     bound = model(rows, group="school", units={"ability": "work"}, shared_ids=[("judge", "work")])
-    graph = bound.group_scale(reference="A").pymc_model()
+    graph = bound.group_scale(reference="A", origin="reference").pymc_model()
     point = graph.initial_point()
     assert point["unit_z"].shape == (2,)
     point.update(free_population_mean=np.array([.7]), population_sd_log__=np.log([.5, 1.2]),
@@ -389,3 +389,35 @@ def test_symbolic_scales_and_unmarked_draws_cannot_certify_location():
     with pm.Model() as custom:
         m.pymc_model(model=custom, log_scale=pm.Data("external_scale", np.ones(len(m.raters))))
     assert bytes(custom["rating_scale_spec"].get_value().tolist()) == b"external"
+
+
+@pytest.mark.parametrize("loading,origin", [(2., "free"), (1., "centered")])
+def test_population_origin_follows_design_not_report_reference(loading, origin):
+    pytest.importorskip("pymc", minversion="6.4")
+    items = ["i","j"]
+    index = pd.MultiIndex.from_product([items,[0,1]], names=["item","score"])
+    a = pd.DataFrame({"i1":[0,-1,0,0], "i2":[0,0,0,-1]}, index=index)
+    q = pd.DataFrame({"ability":[1.,loading]}, index=pd.Index(items,name="item"))
+    rows = pd.DataFrame([(g,str(i),item,"r",y) for g in ("A","B")
+                         for i,pair in enumerate([(0,0),(1,0),(0,1),(1,1)])
+                         for item,y in zip(items,pair)], columns=["g","id","item","r","y"])
+    fitted = RatingDesign(q_matrix=q,a_matrix=a).rater_model(rows,person="id",score="y",rater="r",
+                group="g",units={"ability":("g","id")},fixed={"i1":0., "i2":0.})
+    with pytest.raises(ValueError, match="origin"):
+        fitted.group_scale(reference="A",origin="unknown")
+    def logp(ref):
+        scale = fitted.group_scale(reference=ref,invariant_raters=["r"])
+        old = fitted.group_scale(reference=ref,invariant_raters=["r"],origin="reference")
+        assert scale.origin == origin and not np.array_equal(old._id, scale._id)
+        assert scale.report(scale.groups[1]).iloc[0].origin == origin
+        graph = scale.pymc_model()
+        point = graph.initial_point()
+        loc = {"A":.3,"B":.7}
+        point.update(free_population_mean=np.array([loc[g] for g in scale.groups]),
+                     population_sd_log__=np.zeros(2),unit_z=np.zeros(8),severity_parameter=np.array([.2]))
+        values, = graph.compile_logp(vars=[graph["rating"]],sum=False)(point)
+        mu = rows.g.map(loc).to_numpy()-(.5 if loading==1 else 0.)
+        eta = mu*rows.item.map({"i":1.,"j":loading}).to_numpy()-.2
+        np.testing.assert_allclose(values,rows.y.to_numpy()*eta-np.logaddexp(0.,eta),atol=1e-12)
+        return graph.compile_logp()(point)
+    assert logp("A") == pytest.approx(logp("B"), abs=1.e-10)

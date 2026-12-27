@@ -956,6 +956,8 @@ def saved_pca_hold(analysis, facet=None):
     ev = np.asarray(pca.get("eigenvalues", ()), dtype=float)
     if not ev.size:
         return ""
+    if len(ev) > 40 and (pca.get("stability") or {}).get("BootstrapColumns") != len(ev):
+        return "Saved PCA stability did not verify all columns. Recompute residual PCA."
     tol = 64 * len(ev) * np.finfo(float).eps
     minimum = pca.get("minimum_original_eigenvalue")
     undefined = pca.get("undefined_correlations")

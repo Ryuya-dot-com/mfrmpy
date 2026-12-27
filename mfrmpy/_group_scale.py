@@ -62,9 +62,12 @@ def _support(space, target):
 
 
 class GroupScale:
-    """One-trait normal populations on a common fixed-logit unit, reference mean zero."""
+    """One-trait normal populations on a common fixed-logit unit."""
 
-    def __init__(self, model, reference, invariant_raters):
+    def __init__(self, model, reference, invariant_raters, origin="auto"):
+        if origin not in ("auto", "reference"):
+            raise ValueError("Choose auto or reference for origin")
+        self._origin = origin
         if model.group is None or len(model._dimensions) != 1:
             raise ValueError("group_scale needs a group column and exactly one Q dimension")
         self._model = model
@@ -96,9 +99,29 @@ class GroupScale:
         self._n_severity = len(levels)
 
     @cached_property
+    def origin(self):
+        if self._origin == "reference":
+            return "reference"
+        # Can a common change in all group means be absorbed by the
+        # FREE coefficients and the pooled severities? Collapse the
+        # group columns so only this one shift, not a contrast, is tested.
+        x = self._designs[1]
+        n = len(self.groups)
+        shift = sparse.csr_matrix(x[:, :n].sum(axis=1))
+        design = sparse.hstack([shift, x[:, n:]], format="csr")
+        target = np.zeros(design.shape[1])
+        target[0] = 1.
+        fixed = _support(_location_space(design, 1), target)
+        if fixed is None:
+            return "unverified"
+        return "free" if fixed else "centered"
+
+    @cached_property
     def _id(self):
         h = hashlib.sha256(self._model._id.tobytes())
         h.update(json.dumps([self.groups, self.invariant_raters, self._unit_group.tolist()]).encode())
+        if self.origin != "reference":
+            h.update(self.origin.encode())
         return np.frombuffer(h.digest(), dtype=np.uint8).astype("int32")
 
     @cached_property
@@ -136,8 +159,8 @@ class GroupScale:
         m = self._model
         design = self._designs[1]
         groups, k = len(self.groups), len(m.scores) - 1
-        # The reference mean is fixed in the fitted hierarchy.
-        width = design.shape[1] - 1 + groups
+        # Probe contrasts before adding any constraint or prior.
+        width = design.shape[1] + groups
         if (design.shape[0] + len(m.y) // 2) * width > MAX_DENSE_CELLS:
             return None
         scale = abs(design).max(axis=0).toarray().ravel()
@@ -161,16 +184,16 @@ class GroupScale:
         rng = np.random.default_rng(5713)
         for order in (41, 81):
             nodes, weights = roots_hermitenorm(order)
-            beta = rng.normal(0., .35, design.shape[1]-1)
+            beta = rng.normal(0., .35, design.shape[1])
             sd = rng.uniform(.45, .95, groups)
-            base = offset + X[:, :, 1:] @ beta
+            base = offset + X @ beta
             single = np.zeros((len(m.y), k, width))
             pair = np.zeros((len(pairs), width))
             for z, weight in zip(nodes, weights / weights.sum()):
                 eta = base + z * (slope @ sd)
                 prob = softmax(np.pad(np.cumsum(eta, axis=1), ((0, 0), (1, 0))), axis=1)
                 # Differentiate the softmax of cumulative logits.
-                dx = np.concatenate((X[:, :, 1:], z * slope), axis=2).cumsum(axis=1)
+                dx = np.concatenate((X, z * slope), axis=2).cumsum(axis=1)
                 dp = prob[:, 1:, None] * (dx - (prob[:, 1:, None] * dx).sum(axis=1, keepdims=True))
                 single += weight * dp
                 if len(pairs):
@@ -186,7 +209,11 @@ class GroupScale:
             except np.linalg.LinAlgError:
                 return None
             basis = v[s > s[0] * 1.e-8]
-            target = np.eye(groups-1, width)
+            target = np.eye(groups, width)[1:]
+            target[:, 0] = -1.
+            # A unit difference on the original, unstandardized Q scale.
+            target[:, :groups] /= scale[:groups]
+            target /= np.max(np.abs(target), axis=1, keepdims=True)
             checks.append(np.linalg.norm(target - (target @ basis.T) @ basis, axis=1) < 1.e-8)
         return np.logical_and(*checks)
 
@@ -198,10 +225,19 @@ class GroupScale:
         m = self._model
         with (pm.Model() if model is None else model) as graph:
             graph.add_coord("population_group", self.groups)
-            graph.add_coord("nonreference_group", self.groups[1:])
-            mu_free = pm.Normal("free_population_mean", 0., 2., dims="nonreference_group")
-            mu = pm.Deterministic("population_mean", pt.concatenate([pt.zeros(1), mu_free]),
-                                  dims="population_group")
+            if self.origin == "unverified":
+                raise ValueError("Cannot verify the population origin for this design")
+            if self.origin == "reference":
+                graph.add_coord("nonreference_group", self.groups[1:])
+                free = pm.Normal("free_population_mean", 0., 2., dims="nonreference_group")
+                location = pt.concatenate([pt.zeros(1), free])
+            elif self.origin == "centered":
+                # Exchangeable prior, SD 2 for every pairwise contrast.
+                free = pm.Normal("free_population_mean", 0., np.sqrt(2.), dims="population_group")
+                location = free - pt.mean(free)
+            else:
+                location = pm.Normal("free_population_mean", 0., 2., dims="population_group")
+            mu = pm.Deterministic("population_mean", location, dims="population_group")
             sd = pm.HalfNormal("population_sd", 1.5, dims="population_group")
             z = pm.Normal("unit_z", 0., 1., shape=len(self._unit_group))
             ability = mu[self._unit_group] + sd[self._unit_group] * z
@@ -266,5 +302,5 @@ class GroupScale:
                 draws.append(draw)
             for row, sample in zip(rows, draws, strict=True):
                 row.update(variance_ratio_summary(other, baseline) if sample is None else posterior_summary(sample))
-        return pd.DataFrame(rows).assign(group=group, reference=ref, n_ratings=len(m.y),
+        return pd.DataFrame(rows).assign(group=group, reference=ref, origin=self.origin, n_ratings=len(m.y),
                                          invariant_raters=[self.invariant_raters] * len(rows))

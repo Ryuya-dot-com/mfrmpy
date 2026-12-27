@@ -23,7 +23,7 @@ def cases(rows):
         design = measurement(item_drift=item_drift, step_drift=step_drift)
         model = design.rater_model(data, person="Person", score="Score", rater="Rater", group="School",
                                    units={"ability": ("School", "Person")})
-        yield name, model.group_scale(reference="A", invariant_raters=anchors)
+        yield name, model.group_scale(reference="A", invariant_raters=anchors, origin="reference")
 
 
 def main():

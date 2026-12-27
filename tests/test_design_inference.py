@@ -1003,3 +1003,113 @@ def test_calibrated_wide_core_ambiguity_and_solver_recovery(monkeypatch):
     with pytest.raises(ArithmeticError):
         scoring.score_spec(pair,model,(998,998),.95)
     scoring.transform.cache_clear()
+
+
+def test_calibrated_inverse_shrinks_and_checks_each_group():
+    model = dict(tasks={"u": (0., .5)}, location_bounds=(-3.,3.), normal_sd=1., contamination=0.)
+    lengths = []
+    for n in (1000, 10000):
+        data = _pair_frame([n]*9, [n]*9)
+        q = _calibrated_example(data, **model)
+        assert q["method"] == "normal_inverse"
+        assert q["calibration_check"]["status"] == "single_task"
+        assert q["lower"] == pytest.approx(-q["upper"])
+        assert q["half_width"] <= q["design_half_width"]
+        lengths.append(q["half_width"])
+    assert lengths[1] < .1 < lengths[0] and lengths[1] < lengths[0]/3
+    # Even identical groups can contradict both absolute location bounds.
+    bad = _calibrated_example(data.assign(u=2), **model)
+    assert bad["empty_intersection"] and bad["status"] == "model_conflict"
+    assert bad["decision"] == "withheld" and bad["lower"] is bad["upper"] is None
+
+
+def test_calibrated_inverse_agrees_with_independent_integration():
+    from scipy.integrate import quad
+    from mfrmpy._calibrated_interval import _curve, _expected, _variance_bound
+    tasks = ((-4., .5), (2., -2.), (1., 2.))
+    for sd in (.05, 1., 5.):
+        core = (-6., 5.7, sd)
+        nodes = np.array([-6., -2.37, 0., 1.01, 5.7])
+        expected = _expected(_curve(tasks, core), core, nodes)
+        for m, actual in zip(nodes, expected):
+            def moment(z, power):
+                law = np.ones(1)
+                for b, t in tasks:
+                    x = m-b+sd*z
+                    law = np.convolve(law, softmax([0., x+t, 2*x]))
+                return (law @ (np.arange(7)/3)**power)*np.exp(-z*z/2)/np.sqrt(2*np.pi)
+            mu, second = [quad(moment, -11, 11, args=(k,), epsabs=1e-12,
+                               epsrel=1e-12)[0] for k in (1, 2)]
+            assert abs(mu-actual) < 1e-10
+            assert second-mu**2 <= _variance_bound(tasks, core)
+
+
+def test_calibration_patterns_same_totals_different_evidence():
+    data = _pair_frame([100]*9, [100]*9)
+    tasks = {"u": (0., 0.), "v": (0., 0.)}
+    ok = _calibrated_example(data, tasks=tasks)
+    assert ok["status"] == "bounded"
+    changed = data.copy()
+    changed.loc[(data.g == "A") & (data.u == 2) & (data.v == 0), ["u","v"]] = [0,2]
+    bad = _calibrated_example(changed, tasks=tasks)
+    assert bad["counts"] == ok["counts"] and bad["status"] == "calibration_conflict"
+    assert bad["lower"] is None and bad["decision"] == "withheld"
+    assert len(bad["calibration_check"]["tests"]) == 8
+    # A displacement of the intermediate category can preserve exchangeability.
+    other = _calibrated_example(_pair_frame([0,0,100,0,0,0,100,0,0], [100]*9), tasks=tasks)
+    assert other["status"] == "calibration_conflict"
+
+
+def test_calibrated_robust_interval_intersection_and_conditional_power():
+    data = _pair_frame([0,0,0,0,0,0,0,0,10000],[10000]+[0]*8)
+    q = _calibrated_example(data, ability_bounds=(-.2,.2))
+    assert q["status"] == "model_conflict" and q["lower"] is None
+    pop = [(1.,0.,1.)]
+    plan = mf.plan_calibrated_contrast(designs={"one":{"u":(0.,.5)}, "pair":{"u":(0.,.5),"v":(.5,.5)}},
+        scenarios={"zero":(pop,pop),"outside":([(1.,2.,1.)],pop)}, budget=400000,
+        ability_bounds=(-4,4), normal_sd=1., location_bounds=(-1.,1.), contamination=0.,
+        margin=.1, replicates=100, seed=4)
+    for name,row in plan["designs"].items():
+        a,b = row["scenarios"]["zero"], row["scenarios"]["outside"]
+        assert b["returned"] == 0 and b["coverage_if_returned"] is None
+        assert b["wrong"] == 0 and b["withheld"] == 100
+        assert a["power"] > .95 and a["pattern_hold_allowance"] == (0 if name=="one" else .01)
+        assert a["simultaneous_power_lower"] <= a["power"]-a["pattern_hold_allowance"]
+
+
+def test_discrete_mml_ceiling_and_location_invariance():
+    from mfrmpy._discrete_mml import sensitivity
+    counts = [np.array([0,0,1000000]), np.array([0,1,999999])]
+    for shift in (0.,-6.):
+        fit, = sensitivity(counts, ("A","B"), ((-6.+shift,-6.),),
+                           [(4.+shift,6.+shift)], 1000, .1)
+        assert fit["all_converged"] and fit["same_fit_difference_range"] == pytest.approx((2.,2.))
+        assert fit["numerical_status"] == "margin_sensitive"
+        assert fit["numerical_difference_range"] == pytest.approx((-2.,2.))
+    fits = [sensitivity(counts, ("A","B"), ((-6.+s,-6.),),
+                        [(4.+s,5.+s,6.+s)], 1000, .1)[0] for s in (0.,-6.)]
+    assert fits[0]["numerical_difference_range"] == pytest.approx(fits[1]["numerical_difference_range"])
+
+
+@pytest.mark.parametrize("columns", [40,41,48])
+def test_all_column_pca_stability_is_permutation_invariant(columns):
+    from mfrmpy._core.engine import compute_pca_bundle
+    from mfrmpy._core.desktop_analysis import saved_pca_hold
+    rng = np.random.default_rng(152)
+    x = rng.normal(size=(220,columns))
+    x[:, -7:] += rng.normal(size=(220,1))*np.array([4,-4,4,-4,4,-4,4])
+    if columns==41:
+        x[::9,::3] = np.nan
+    p, q = [compute_pca_bundle(pd.DataFrame(y)) for y in (x,x[:,::-1])]
+    a, b = p["stability"], q["stability"]
+    assert a["LOOColumnsEvaluated"] == a["BootstrapColumns"] == columns
+    assert a["PCAStabilityStatus"] == b["PCAStabilityStatus"]
+    for key in ["FullEV1","LOOEV1Min","LOOEV1Max","BootstrapEV1P05","BootstrapEV1P95"]:
+        assert a[key] == pytest.approx(b[key], abs=1.e-8)
+    if columns==48:
+        rng = np.random.default_rng(20260513)
+        independent = [np.linalg.eigvalsh(np.corrcoef(x[rng.integers(len(x), size=len(x))], rowvar=False))[-1]
+                       for _ in range(40)]
+        np.testing.assert_allclose(np.percentile(independent,[5,95]),[a["BootstrapEV1P05"],a["BootstrapEV1P95"]])
+        a.pop("BootstrapColumns")
+        assert "all columns" in saved_pca_hold({"diagnostics":{"pca":p}})

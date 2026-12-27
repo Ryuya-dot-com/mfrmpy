@@ -1174,6 +1174,18 @@ within each pair and a common unit. Independently justify the shared
 midpoint or specify a residual `severity_bound`. Rotating unidentified
 raters or rater-specific category functions can violate this model.
 
+For profiles without common works, inspect each group's
+`response_fit` in `details`. This compares observed and fitted counts,
+in order 00, 01, 02, 11, 12, 22 after pooling directions for equivalent
+ratings, or row-major order for two fixed raters. The deviance has an
+approximate chi-square reference with 2 or 4 degrees of freedom,
+respectively. `approximate_p` is omitted (None) at a variance boundary
+or when any expected count is below five. These are separate descriptive
+checks per group without multiplicity adjustment. A large discrepancy
+calls the model-based interval into question even when `decision` gives
+a direction. Agreement cannot confirm normality. Different distributions
+can give identical counts.
+
 For **unknown distribution shapes**, two scores identify only a few
 integrals of the response probabilities. Even the sign of a latent
 mean difference can depend on the normality assumption. If each
@@ -1198,9 +1210,10 @@ print(fixed_pair["status"], fixed_pair["details"])
 The bounded method retains equivalent independent ratings. It uses six
 unordered cell probabilities and the conditional split of total 2 per
 group. Simultaneous exact binomial limits allocate the error probability
-across all 14 quantities. Over each of 512 subintervals, bounds on the
-response probabilities allow continuous and discrete mixing laws. Linear
-programs bound each mean with the full bin endpoints. The outer limits
+across all 14 quantities. Over at least 512 subintervals,
+linear interpolation preserves each mean. An explicit curvature bound
+widens the cell probabilities to cover the interpolation error for any
+continuous or discrete mixing law. Linear programs bound each mean. The outer limits
 can be conservative even with large samples. `bounded_distribution`
 returns no point estimate and `model_identified=False`. An unresolved
 step, incompatible bounds or a failed numerical check withholds the

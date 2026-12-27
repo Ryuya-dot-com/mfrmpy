@@ -722,14 +722,36 @@ def test_distribution_bounds_cover_opposite_means_and_can_decide():
 
 def test_continuous_bounds_contain_interior_probabilities():
     from mfrmpy._population_bounds import _envelope
-    edges = np.linspace(-8, 8, 41)
+    edges = np.linspace(-8, 8, 641)
     low, high = _envelope(edges, (-.6, 1.))
     for t, fraction in product([-.6,.2,1.], [0.,.33,1.]):
         x = edges[:-1] + fraction*np.diff(edges)
         p = softmax(np.stack([0*x, x+t, 2*x]), axis=0)
         i, j = np.triu_indices(3)
         cells = p[i]*p[j]*(1+(i!=j))[:,None]
-        assert (low-1e-13 <= cells).all() and (cells <= high+1e-13).all()
+        def interpolate(values):
+            return (1-fraction)*values[:,:-1] + fraction*values[:,1:]
+        assert (interpolate(low)-1e-13 <= cells).all()
+        assert (cells <= interpolate(high)+1e-13).all()
+
+
+def test_observable_lack_of_fit_and_distribution_sensitivity():
+    a = np.array([[4561,4797,2612],[4797,7101,6319],[2612,6319,10882]])
+    b = np.array([[7506,5631,2641],[5631,7180,5631],[2641,5631,7506]])
+    from mfrmpy._population import fit_groups, _response_fit
+    from mfrmpy._population_bounds import population_bounds
+    for centered in (False, True):
+        q = fit_groups([a,b], .95, centered=centered)
+        first, second = (v["response_fit"] for v in q["details"])
+        assert first["df"] == (4 if centered else 2)
+        assert first["approximate_p"] < 1e-12 and second["approximate_p"] > .99
+        assert sum(first["observed"]) == a.sum() == pytest.approx(sum(first["expected"]))
+        assert q["upper"] < .4
+    assert _response_fit(np.ones((3,3)),np.ones(9)/9,False,False)["approximate_p"] is None
+    assert _response_fit(a,a.ravel()/a.sum(),False,True)["approximate_p"] is None
+    x,y = population_bounds([a,b],(-6,6),.95)
+    assert x["lower"]-y["upper"] < .4 < x["upper"]-y["lower"]
+    assert (x["upper"]-y["lower"])-(x["lower"]-y["upper"]) < 1.15
 
 
 def test_small_binary_exact_tails_direct_indirect_and_separation():

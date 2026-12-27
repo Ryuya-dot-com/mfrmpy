@@ -6,7 +6,8 @@
 
 - [Group comparisons](docs/python_library.md#check-the-two-raters-and-the-population-distribution)
   now check directional disagreement. Strong asymmetry can withhold an
-  earlier result. For two fixed raters, a new normal profile estimates
+  earlier result. Profiles without common works include a comparison
+  of fitted and observed response frequencies. For two fixed raters, a new normal profile estimates
   opposite offsets around an assumed common midpoint. With equivalent
   ratings, arbitrary latent distributions on a stated bounded interval
   have a separate conservative analysis.

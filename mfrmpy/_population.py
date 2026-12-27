@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 from scipy.linalg import block_diag
+from scipy.special import gammaincc, rel_entr
 
 from . import _common
 from ._profile import profile
@@ -74,6 +75,25 @@ def _initial(y):
     cov = (y[1, 1]+2*(y[1, 2]+y[2, 1])+4*y[2, 2])/y.sum()-(b+2*c)**2
     v = np.clip(cov/max(var*(var-cov), .01), .05, 16.)
     return [mu, v, t]
+
+
+def _response_fit(table, probabilities, centered, boundary):
+    """Descriptive lack of fit to the observable cells, not a normality test."""
+    y = table.ravel()
+    expected = probabilities*y.sum()
+    if not centered:
+        # Directions are checked separately. The parallel likelihood for
+        # model parameters depends only on the six unordered counts.
+        def pooled(a):
+            m = a.reshape(3, 3)
+            return (m+np.triu(m.T, 1))[np.triu_indices(3)]
+        y, expected = pooled(y), pooled(expected)
+    df = len(y)-1-(4 if centered else 3)
+    deviance = max(0., 2*float(rel_entr(y, expected).sum()))
+    usable = not boundary and expected.min() >= 5
+    return dict(deviance=deviance, df=df, min_expected=float(expected.min()),
+                observed=y.tolist(), expected=expected.tolist(),
+                approximate_p=float(gammaincc(df/2, deviance/2)) if usable else None)
 
 
 def fit_groups(tables, level, common=None, *, centered=False):
@@ -171,6 +191,8 @@ def fit_groups(tables, level, common=None, *, centered=False):
                 p = _patterns(theta)[0]
                 if n*np.max(np.abs(p-_patterns(theta, 2)[0])) > 1e-5:
                     raise ArithmeticError("integration_failure")
+                if not fits:
+                    fitted = p
                 fits.append(dict(location=float(theta[0]), sd=math.sqrt(theta[1]),
                                  step=float(theta[2])))
                 if centered:
@@ -180,6 +202,9 @@ def fit_groups(tables, level, common=None, *, centered=False):
                                 middle_pairs=int(y[1, 1]), opposite_pairs=int(y[0, 2]+y[2, 0]),
                                 variance_boundary=any(f["sd"] < 1e-4 for f in fits),
                                 at_lower=fits[1], at_upper=fits[2]))
+            if common is None:
+                details[-1]["response_fit"] = _response_fit(
+                    y, fitted, centered, details[-1]["variance_boundary"])
         return dict(status="estimated", **result, details=details,
                     variance_boundary=any(row["variance_boundary"] for row in details))
     except np.linalg.LinAlgError:

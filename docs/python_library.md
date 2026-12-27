@@ -5612,8 +5612,9 @@ warning without refitting.
 **Residual PCA.** With `compute_pca=True`, `plot("pca")` shows a scree plot.
 Each distinct combination of facet levels gets its own residual column.
 Stability now evaluates every column for deletion and uses all columns
-in each row bootstrap. Recompute older analyses with more than 40 columns
-before interpreting stability. These screens do not establish unidimensionality.
+in each row bootstrap. Rerun older analyses with more than 40 columns
+from the original ratings before interpreting stability. Calling
+`diagnose()` can reuse an already computed PCA. These screens do not establish unidimensionality.
 When joining labels with underscores would give the same name to two
 columns, the loadings show tuples of levels. If a saved matrix merged
 columns, rerun the analysis to obtain the corrected overall PCA.

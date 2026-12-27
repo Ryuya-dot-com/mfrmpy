@@ -47,7 +47,7 @@ def _expected(coeff, core, mu):
     lo, hi, _ = core
     x = ((mu-lo)/(hi-lo))*len(coeff)
     i = np.clip(x.astype(int), 0, len(coeff)-1)
-    return np.polynomial.chebyshev.chebval(2*(x-i)-1, coeff[i].T, tensor=False)
+    return np.polynomial.chebyshev.chebval(2*(x-i)-1, np.moveaxis(coeff[i], -1, 0), tensor=False)
 
 
 def _invert(tasks, core, targets, upper):

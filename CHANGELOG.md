@@ -13,6 +13,10 @@
 - Group models choose free or centered means from the observed design.
   Use `group_scale(..., origin="reference")` for earlier priors and traces.
 - Residual PCA checks every column. Recompute stability above 40 columns.
+  Because the PCA implementation shares a source file with MML, saved
+  fixed-SD comparisons may need a [repeat of the original interval
+  request](docs/python_library.md#recheck-a-saved-fixed-sd-interval).
+  This reuses the saved calibration. Keep the original file.
   To reproduce earlier calibrated intervals and diagnostics, use dev15
   with the original data and settings.
 

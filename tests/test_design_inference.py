@@ -1113,3 +1113,23 @@ def test_all_column_pca_stability_is_permutation_invariant(columns):
         np.testing.assert_allclose(np.percentile(independent,[5,95]),[a["BootstrapEV1P05"],a["BootstrapEV1P95"]])
         a.pop("BootstrapColumns")
         assert "all columns" in saved_pca_hold({"diagnostics":{"pca":p}})
+
+
+def test_inverse_all_two_group_score_sums_and_empty_intersections():
+    from mfrmpy._calibrated_interval import interval_design, intervals
+    tasks = ((0.,.5),)
+    model = ((-6.,6.), (-1.,1.,1.), 0.)
+    spec = interval_design(tasks, model, (80,100), .95)
+    def hist(n):
+        # Only the empirical mean enters. Enumerate every possible sum.
+        t = np.arange(2*n+1)
+        return np.column_stack([n-t//2-t%2, t%2, t//2])/n
+    a,b = hist(80),hist(100)
+    lo, hi = intervals(tasks,model,spec,a[:,None,:],b[None,:,:])
+    assert lo.shape == hi.shape == (161,201)
+    assert lo[0,0] > hi[0,0] and lo[-1,-1] > hi[-1,-1]
+    assert lo[80,100] == pytest.approx(-hi[80,100])
+    assert np.max(hi-lo) <= 2*spec["half_width"]+1e-10
+    for i,j in [(27,96),(65,105),(120,132)]:
+        expected = intervals(tasks,model,spec,a[i],b[j])
+        np.testing.assert_allclose([lo[i,j],hi[i,j]],expected)

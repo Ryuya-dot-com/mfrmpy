@@ -971,3 +971,35 @@ def test_calibrated_input_and_calibration_confirmation():
     for frame in (data.assign(id=1),data.assign(u=True),data.assign(u=3)):
         with pytest.raises(ValueError):
             _calibrated_example(frame)
+
+
+def test_calibrated_wide_core_ambiguity_and_solver_recovery(monkeypatch):
+    from types import SimpleNamespace
+    import mfrmpy._calibrated_score as scoring
+    params = tuple((b+.5,.5) for b in range(-5,5))
+    model = ((-5.713,5.827),(-1.017,1.183,3.),.75)
+    r = scoring.score_spec(params, model, (27000,27000), .95)
+    assert r["identification"]["ambiguity_bound"] == pytest.approx(.03007844,abs=1e-5)
+    assert r["identification"]["bound_source"] in ("highs","highs-ipm")
+    real = scoring.linprog
+    calls = []
+
+    def first_fails(cost, **kwargs):
+        calls.append(kwargs["method"])
+        # Fail both paths only for the auxiliary optimization.
+        if kwargs["method"] == "highs" or cost[5] == 0:
+            return SimpleNamespace(success=False)
+        assert not kwargs["options"]["presolve"]
+        return real(cost, **kwargs)
+
+    monkeypatch.setattr(scoring,"linprog",first_fails)
+    pair = ((0.,.5),)*2
+    x = scoring.score_spec(pair,model,(999,998),.95)
+    assert calls == ["highs","highs-ipm"]*2
+    assert x["solver"] == "highs-ipm"
+    assert x["identification"]["bound_source"] == "score_bias"
+    assert x["identification"]["ambiguity_bound"] == x["bias_bound"] <= x["half_width"]
+    monkeypatch.setattr(scoring,"linprog",lambda *a, **k: SimpleNamespace(success=False))
+    with pytest.raises(ArithmeticError):
+        scoring.score_spec(pair,model,(998,998),.95)
+    scoring.transform.cache_clear()

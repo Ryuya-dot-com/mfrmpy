@@ -1300,7 +1300,13 @@ identified set. `example`, when numerically available, gives two lists
 of (ability, probability) pairs for the exceptional fraction. The same
 normal core is added to both when necessary. `mean_gap` includes the
 fraction. Neither the example nor the upper bound describes a sampling
-confidence interval. Under a single normal with known SD, expected total
+confidence interval. The optimizer retries a numerical failure using an
+interior-point method without presolving. If only the separate ambiguity
+optimization fails, the score's bias span is still a valid upper bound
+and the output marks this with `bound_source="score_bias"`. Failure of
+both attempts on the primary score raises an arithmetic error.
+
+Under a single normal with known SD, expected total
 is strictly increasing in its location and there is no such ambiguity.
 
 `coverage` is the simulated fraction of intervals containing the true

@@ -129,10 +129,16 @@ def _optimize(components, eps, sampling):
         rhs.append(np.zeros(2))
     cost = np.zeros(count)
     cost[k], cost[-2], cost[-1] = sampling, -1., 1.
-    fit = linprog(cost, A_ub=np.vstack(matrix), b_ub=np.concatenate(rhs),
-                  bounds=[(0, None)]*(k+1)+[(None, None)]*(count-k-1), method="highs")
-    if not fit.success or not np.isfinite(fit.x).all():
-        raise ArithmeticError("Could not optimize the calibrated score")
+    constraints = dict(A_ub=np.vstack(matrix), b_ub=np.concatenate(rhs),
+                       bounds=[(0, None)]*(k+1)+[(None, None)]*(count-k-1))
+    # Nearly coincident constraints can leave HiGHS without a solution
+    # status. Retry the same problem using an alternative numerical path.
+    for method, options in (("highs", {}), ("highs-ipm", {"presolve": False})):
+        fit = linprog(cost, **constraints, method=method, options=options)
+        if fit.success and np.isfinite(fit.x).all():
+            break
+    else:
+        return None
     # Recompute the actual bias envelope. Solver feasibility tolerances
     # can affect the choice of weights, never the reported envelope.
     score = fit.x[:k]-fit.x[:k].min()
@@ -144,7 +150,7 @@ def _optimize(components, eps, sampling):
         ranges.append([bias.min()-pad, bias.max()+pad])
     endpoints = np.array(mix)@np.array(ranges)
     lo, hi = float(endpoints[:, 0].min()), float(endpoints[:, 1].max())
-    return tuple(map(float, score)), hi-lo, sampling*width
+    return tuple(map(float, score)), hi-lo, sampling*width, method
 
 
 @lru_cache(maxsize=64)
@@ -156,8 +162,14 @@ def transform(tasks, model, sizes, level):
     if eps:
         components.append(_family(tasks, bounds))
     factor = math.sqrt(.5*math.log(2/(1-level))*sum(1/n for n in sizes))
-    score, bias, hoeffding = _optimize(components, eps, factor)
-    ambiguity = _optimize(components, eps, 0.)[1] if eps else 0.
+    primary = _optimize(components, eps, factor)
+    if primary is None:
+        raise ArithmeticError("Could not optimize the calibrated score")
+    score, bias, hoeffding, solver = primary
+    # Any score bounds ambiguity by its bias span. Secondary optimization
+    # only tightens this diagnostic, which is not used to form the interval.
+    auxiliary = _optimize(components, eps, 0.) if eps else None
+    ambiguity, source = (auxiliary[1], auxiliary[3]) if auxiliary else (bias, "score_bias")
     # Var(W) <= E[(W-c)^2] for every fixed c. Interpolate the squared
     # statistic with the same response kernels and curvature allowance.
     span = max(score)
@@ -170,14 +182,15 @@ def transform(tasks, model, sizes, level):
     t = math.log(2/(1-level))
     linear = t*span/(3*min(sizes))
     bernstein = linear+math.sqrt(linear**2+2*t*variance*sum(1/n for n in sizes))
-    return score, bias, hoeffding, bernstein, variance, ambiguity
+    return score, bias, hoeffding, bernstein, variance, ambiguity, solver, source
 
 
-def _identification(tasks, model, ambiguity):
+def _identification(tasks, model, ambiguity, source):
     bounds, core, eps = model
     if not eps:
         # At known SD the expected raw score increases strictly in location.
-        return dict(point_identified=True, ambiguity_bound=0., example=None)
+        return dict(point_identified=True, ambiguity_bound=0., example=None,
+                    bound_source="monotone_normal_location")
     # With J tasks, every probability is a polynomial of degree <= 2J
     # in z=exp(x), divided by D=1/P(total=0). Divided differences of
     # order 2J+1 annihilate those polynomials. Split the signed weights
@@ -197,13 +210,16 @@ def _identification(tasks, model, ambiguity):
                            second=list(zip(nodes[1::2].tolist(), b.tolist())),
                            common_core_location=None if core is None else (core[0]+core[1])/2,
                            max_probability_error=error, mean_gap=gap)
-    return dict(point_identified=False, ambiguity_bound=ambiguity, example=example)
+    return dict(point_identified=False, ambiguity_bound=ambiguity, example=example,
+                bound_source=source)
 
 
 def score_spec(tasks, model, sizes, level):
-    score, bias, hoeffding, bernstein, variance, ambiguity = transform(tasks, model, sizes, level)
+    score, bias, hoeffding, bernstein, variance, ambiguity, solver, source = transform(
+        tasks, model, sizes, level)
     noise = min(hoeffding, bernstein)
     return dict(score=score, bias_bound=bias, sampling_bound=noise,
                 variance_bound=variance, hoeffding_bound=hoeffding, bernstein_bound=bernstein,
                 concentration="hoeffding" if hoeffding <= bernstein else "bernstein",
-                half_width=bias+noise, identification=_identification(tasks, model, ambiguity))
+                half_width=bias+noise, solver=solver,
+                identification=_identification(tasks, model, ambiguity, source))

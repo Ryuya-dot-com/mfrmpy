@@ -1226,6 +1226,169 @@ via `common` is currently available only with the parallel normal profile.
 Use `distribution` and `rating_model` to document the assumptions for
 each reported decision.
 
+### Compare populations using calibrated tasks
+
+Use `calibrated_group_contrast` when the task parameters are known on
+one external logit scale. Use `plan_calibrated_contrast` before collecting
+ratings to compare complete batteries at the same cost. These are
+standalone analyses. The ordinary fit and its saved project are unchanged.
+
+Each person supplies one row, with an independent response to each task
+conditional on that person's ability x. A task with calibration (b, t) has
+weights 1, exp(x − b + t), exp(2(x − b)) for scores 0, 1, 2. Difficulty b
+includes any fixed severity. Both groups use the same calibrated columns.
+People and groups must be independent. Do not reuse copies of a score as
+new observations. These intervals omit calibration uncertainty. If you
+estimated parameters on the same data, have unlinked raters, or lack
+independent evidence for these assumptions, do not confirm calibration.
+
+#### Decide how much distributional uncertainty to allow
+
+- By default, each population may follow any distribution on
+  `ability_bounds`. Justify these bounds before observing outcomes.
+- For a normal core, give a common externally known `normal_sd`, an
+  interval `location_bounds` for the unknown core means, and
+  `contamination` between 0 and 1 (exclusive of 1). Each group can have
+  its own proportion from zero up to this limit following an arbitrary
+  distribution on `ability_bounds`. The normal component has unbounded
+  tails. The entire distribution, including the exceptional fraction,
+  contributes to the mean. No scores are trimmed.
+- A contamination limit of zero assumes a normal population with known
+  SD. A limit of one switches to the bounded-only model, so omit the
+  normal arguments. The two endpoint models make different assumptions.
+  The previous `parallel_group_contrast` can estimate unknown steps and
+  SDs for equivalent pairs under its own assumptions.
+
+#### Compare designs before data collection
+
+This example assumes one unit of cost per rating. Each candidate spends
+as much of the budget as possible on equal numbers of people in the two
+groups. Prespecify the meaningful difference, candidate tasks and
+population scenarios. A population is a sequence of (mass, mean, SD)
+components. SD zero is a point mass. The comparison is first minus second.
+
+```python
+import mfrmpy as mf
+
+def battery(difficulties):
+    return {f"task{i}": (b, .5) for i, b in enumerate(difficulties)}
+
+designs = {"repeated": battery([0]*6), "spread": battery([-4, -2, 0, 0, 2, 4])}
+model = dict(ability_bounds=(-6, 6), location_bounds=(-1, 1),
+             normal_sd=1., contamination=.05, margin=.1)
+reference = [(1., 0., 1.)]
+scenarios = {
+    "equal": (reference, reference),
+    "same mean with a tail": ([(.95, -.30/.95, 1.), (.05, 6., 0.)], reference),
+    "higher": ([(1., .4, 1.)], reference),
+}
+plan = mf.plan_calibrated_contrast(
+    designs=designs, scenarios=scenarios, budget=600_000,
+    replicates=1000, seed=18, target_power=.8, **model)
+print(plan["status"], plan["recommended"])
+for name, row in plan["designs"].items():
+    print(name, row["per_group"], row["half_width"], row["worst_lower"])
+```
+
+Each design reports the bias allowance, sampling allowance, interval
+half-width and a population identification check. With any unrestricted
+fraction on a nontrivial interval, finitely many three-category tasks do
+not identify the mean globally. `identification["ambiguity_bound"]` bounds
+the possible difference between two **single-population** means that
+produce the same response law. It is an upper bound, not a sharp
+identified set. `example`, when numerically available, gives two lists
+of (ability, probability) pairs for the exceptional fraction. The same
+normal core is added to both when necessary. `mean_gap` includes the
+fraction. Neither the example nor the upper bound describes a sampling
+confidence interval. Under a single normal with known SD, expected total
+is strictly increasing in its location and there is no such ambiguity.
+
+`coverage` is the simulated fraction of intervals containing the true
+difference. `power` is the fraction making the correct practical decision,
+including withheld decisions in the denominator. The whole interval must
+be above the margin, below its negative or inside the equivalence region.
+The reported `simultaneous_power_lower` uses one-sided exact binomial limits
+with 5% error shared across all design–scenario pairs. Eligible designs
+reach the target on this lower limit for every scenario marked
+`in_model`. The recommendation maximizes the worst of those limits, with
+ties broken by narrower intervals then name. If none qualifies, expect
+`recommended=None`. Scenarios outside the specified family are stress
+tests only. This selection does not guarantee power in untested populations.
+Use more replicates near the target. Computation is explicit and local.
+
+#### Analyze a complete battery and check discrete mixtures
+
+The following separate synthetic pair illustrates how to examine support
+sensitivity. The grid is a modeling assumption. Do not select the
+distributional allowance after inspecting the outcomes.
+
+```python
+import numpy as np
+import pandas as pd
+import mfrmpy as mf
+
+rng = np.random.default_rng(19)
+x = rng.normal(np.repeat([.4, 0.], 2000))
+p = np.exp(np.column_stack((0*x, x+.5, 2*x)))
+cdf = np.cumsum(p/p.sum(axis=1, keepdims=True), axis=1)[:, :2]
+scores = (rng.random((len(x), 2, 1)) > cdf[:, None, :]).sum(axis=2)
+data = pd.DataFrame(scores, columns=["u", "v"])
+data["id"] = data.index
+data["group"] = np.repeat(["A", "B"], 2000)
+out = mf.calibrated_group_contrast(
+    data, work="id", group="group", groups=("A", "B"),
+    tasks={"u": (0., .5), "v": (0., .5)}, assume_calibrated=True,
+    margin=.1, ability_bounds=(-6, 6), location_bounds=(-1, 1),
+    normal_sd=1., contamination=.05,
+    support_grids=[np.linspace(-6, 6, k).tolist() for k in (13, 25)])
+print(out["status"], out["lower"], out["upper"], out["decision"])
+for fit in out["discrete_fits"]:
+    print(fit["all_converged"], fit["same_fit_difference_range"])
+```
+
+The total is sufficient with these fixed calibrations. On each supplied
+grid the discrete marginal likelihood estimates all mixing weights. The
+three starts use standard normal weights, normal weights with SD 2, and
+uniform weights. The optimizer checks the largest improving direction
+toward any node. A successful run needs solver convergence and a bound
+of 0.000001 on remaining average log likelihood gain. `runs` records the
+weights, means, convergence and gap per person. Deviance is relative to
+the saturated **total-score** distribution. Only converged solutions can
+supply a numerical fit. Inspect partial convergence and unresolved ranges.
+
+Linear programs find the smallest and largest means reproducing the
+selected fit's probabilities for all observed totals, subject to numerical
+tolerances. Contrasts combine the two groups' extremes. These ranges
+describe equivalent fitted response probabilities. They do not account
+for sampling uncertainty or possible abilities off the selected grid.
+They never replace the interval or determine its decision.
+
+#### How the calibrated interval is calculated
+
+A linear program selects one bounded transformation W of the total
+using only the calibration, model restrictions, sample sizes and level.
+It minimizes a bound on the span of E[W] − E[x] plus a Hoeffding sampling
+allowance. The score difference is a contrast of transformed sample means,
+not an unbiased estimate in general. The full span of bias is added on
+each side. A mesh of 0.01 logits bounds all intermediate locations by
+linear interpolation. For J tasks, the second derivative of any expected
+score is bounded in absolute value by J times its range. Each interpolated
+axis therefore adds at most J times the range times the squared mesh
+spacing divided by eight. The normal integral uses linear basis functions
+and accounts for the tails beyond eight SDs.
+
+The design also bounds the population variance by the expected squared
+deviation from the midpoint of the score range. Before seeing responses
+it takes the smaller of the two-sided Hoeffding and Bernstein sampling
+bounds. The resulting interval can be conservative, especially with
+little calibration information. Repeating tasks at one difficulty and
+adding different difficulties need not provide comparable precision.
+
+Supported settings include 1 to 16 tasks, absolute difficulties and
+steps up to 12, finite bounds within [−20, 20] logits, core SD from 0.05
+to 5, and ordered grids of 2 to 101 distinct nodes. Missing scores
+withhold the comparison. A complete row is required for each person.
+
 ### Link the two scoring panels with common works
 
 Two populations alone cannot separate a mean difference from a severity

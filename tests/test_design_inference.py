@@ -847,3 +847,127 @@ def test_budget_objectives_are_independent_of_target():
     assert a["minimum_variance"]["sizes"] == (250,828)
     assert a["minimum_variance"]["power"] < .41
     assert a["required"]["spent"] == 2156 and b["required"]["spent"] == 2468
+
+
+def _calibrated_example(data, **kw):
+    args = dict(work="id", group="g", groups=("A", "B"), tasks={"u": (0,.5), "v": (0,.5)},
+                assume_calibrated=True, ability_bounds=(-6,6), margin=.1)
+    return mf.calibrated_group_contrast(data, **{**args, **kw})
+
+
+def test_calibrated_discrete_grid_sensitivity_and_same_fit_ranges():
+    a = [4561,4797,2612,4797,7101,6319,2612,6319,10882]
+    b = [7506,5631,2641,5631,7180,5631,2641,5631,7506]
+    data = _pair_frame(a,b)
+    q = _calibrated_example(data, support_grids=[np.linspace(-6,6,k) for k in (13,25)])
+    assert q["decision"] == "withheld"
+    first, second = q["discrete_fits"]
+    # Independent convex optimum and equality LP on the observed total distribution.
+    for y in [first,second]:
+        assert y["all_converged"]
+        for g in y["groups"].values():
+            for r in g["runs"].values():
+                assert sum(r["weights"]) == pytest.approx(1.)
+                assert r["gap_per_person"] < 1e-6
+    assert first["groups"]["A"]["runs"]["normal"]["mean"] == pytest.approx(.389423,abs=1e-5)
+    assert first["groups"]["A"]["deviance"] == pytest.approx(.194106,abs=1e-5)
+    for g, limits in [("A",(.33225542,.55563920)),("B",(-.12991909,.12991909))]:
+        assert second["groups"][g]["same_fit_mean_range"] == pytest.approx(limits,abs=1e-5)
+    assert second["same_fit_difference_range"] == pytest.approx((.20233633,.68555829),abs=2e-5)
+    assert q["lower"] < .4 < q["upper"]
+
+
+def test_unconverged_grid_does_not_replace_robust_interval():
+    data = _pair_frame([1,1,1,1,2,2,3,4,18],[4]*9)
+    q = _calibrated_example(data, support_grids=[(-3,-1,0,1,3)], maxiter=1)
+    assert not q["discrete_fits"][0]["all_converged"]
+    assert q["discrete_fits"][0]["same_fit_difference_range"] is None
+    rev = _calibrated_example(data.iloc[::-1], groups=("B","A"))
+    assert [q["lower"],q["upper"]] == pytest.approx([-rev["upper"],-rev["lower"]])
+
+
+def test_task_total_kernel_and_equal_response_witness():
+    from mfrmpy._calibrated_score import kernel, score_spec
+    tasks = ((-2.,.25),(.3,-.8),(1.,.5))
+    def probabilities(x):
+        p = [softmax([0.,x-b+t,2*(x-b)]) for b,t in tasks]
+        return np.convolve(np.convolve(p[0],p[1]),p[2])
+    xs = [-6.,-.003,.35,5.]
+    np.testing.assert_allclose(kernel(tasks,xs), [probabilities(x) for x in xs],atol=1e-12)
+    for eps in (1.,.05):
+        core = None if eps == 1 else (-1.,1.,1.)
+        spec = score_spec(tasks, ((-6.,6.),core,eps), (4000,5000), .95)
+        proof = spec["identification"]["example"]
+        def law(xw):
+            return sum(w*probabilities(x) for x,w in xw), sum(x*w for x,w in xw)
+        p,a = law(proof["first"])
+        q,b = law(proof["second"])
+        np.testing.assert_allclose(p,q,atol=1e-13)
+        assert eps*abs(a-b) == pytest.approx(proof["mean_gap"])
+        assert 0 < proof["mean_gap"] <= spec["identification"]["ambiguity_bound"]+1e-8
+        assert spec["bias_bound"] <= spec["half_width"]
+
+
+def test_calibrated_bias_and_variance_cover_off_grid_contamination():
+    from mfrmpy._calibrated_score import score_spec
+    tasks = tuple((float(x),.5) for x in (-4,-2,0,0,2,4))
+    spec = score_spec(tasks, ((-6,6),(-1,1,1.),.05), (50000,50000), .95)
+    weights = np.array(spec["score"])
+    x,w = np.polynomial.hermite_e.hermegauss(120)
+    def law(z):
+        p = np.ones(1)
+        for b,t in tasks:
+            p = np.convolve(p,softmax([0,z-b+t,2*(z-b)]))
+        return p
+    biases = []
+    for mean in (-1.,-.357,.007,.672,1.):
+        normal = sum(a*law(z+mean) for a,z in zip(w/w.sum(),x))
+        for f, h in product((0,.018,.05),(-6,-2.312,.009,4.104,6)):
+            p = (1-f)*normal+f*law(h)
+            biases.append(p@weights-((1-f)*mean+f*h))
+            assert p@(weights-p@weights)**2 <= spec["variance_bound"]+1e-10
+    assert np.ptp(biases) <= spec["bias_bound"]
+    assert spec["sampling_bound"] == spec["bernstein_bound"] < spec["hoeffding_bound"]
+    assert spec["half_width"] < .07
+
+
+def test_battery_design_shared_budget_and_outside_model():
+    def battery(xs):
+        return {str(i): (x,.5) for i,x in enumerate(xs)}
+    ref = [(1,0,1)]
+    args = dict(designs={"same":battery([0]*6),"span":battery([-4,-2,0,0,2,4])},
+                scenarios={"null":(ref,ref),"difference":([(.95,.1052631579,1),(.05,6,0)],ref),
+                           "outside":([(.8,0,1),(.2,6,0)],ref)},
+                budget=600000, margin=.1, ability_bounds=(-6,6), contamination=.05,
+                normal_sd=1., location_bounds=(-1,1), seed=94, replicates=400)
+    plan = mf.plan_calibrated_contrast(**args)
+    assert plan == mf.plan_calibrated_contrast(**args)
+    assert plan["recommended"] == "span"
+    same, spread = (plan["designs"][name] for name in ("same","span"))
+    assert same["per_group"] == spread["per_group"] == 50000
+    assert same["half_width"] > .1 > spread["half_width"]
+    assert same["scenarios"]["null"]["power"] == 0.
+    assert not spread["scenarios"]["outside"]["in_model"]
+    for q in spread["scenarios"].values():
+        assert q["correct"]+q["wrong"]+q["withheld"] == 400
+        assert 0 <= q["simultaneous_power_lower"] <= q["power"]
+    args["scenarios"] = {"outside":([(.5,1,1),(.5,0,1)],ref)}
+    assert mf.plan_calibrated_contrast(**args)["recommended"] is None
+    for bad in (dict(budget=11),dict(replicates=False),dict(normal_sd=None),
+                dict(scenarios={"bad":([(.3,0,1)],ref)})):
+        with pytest.raises(ValueError):
+            mf.plan_calibrated_contrast(**{**args,**bad})
+
+
+def test_calibrated_input_and_calibration_confirmation():
+    data = _pair_frame([2]*9,[3]*9)
+    assert _calibrated_example(data,assume_calibrated=False)["status"] == "assumptions_unconfirmed"
+    assert _calibrated_example(data.assign(v=None))["status"] == "incomplete_battery"
+    for opts in (dict(tasks={"g":(0,.5)}),dict(tasks={"v":(0,np.inf)}),
+                 dict(tasks={}),dict(contamination=.1),dict(support_grids=[(0,1,1)]),
+                 dict(groups=("A","A")),dict(ability_bounds=(0,0)),dict(normal_sd=1)):
+        with pytest.raises(ValueError):
+            _calibrated_example(data,**opts)
+    for frame in (data.assign(id=1),data.assign(u=True),data.assign(u=3)):
+        with pytest.raises(ValueError):
+            _calibrated_example(frame)

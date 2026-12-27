@@ -2,6 +2,19 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev15
+
+- [Calibrated task batteries](docs/python_library.md#compare-populations-using-calibrated-tasks)
+  support discrete marginal maximum likelihood on multiple prespecified
+  grids with three starts and equal-fit ranges. The separate interval
+  allows a bounded fraction of departures from a normal core or an
+  arbitrary population on a known finite interval.
+- [Plan a calibrated comparison](docs/python_library.md#compare-designs-before-data-collection)
+  under a fixed rating budget. Compare identification, coverage,
+  practical power and withholding across tasks and populations.
+- These two new standalone functions require external task calibration.
+  Existing analyses, defaults and saved projects remain unchanged.
+
 ### 0.5.0.dev14
 
 - [Group comparisons](docs/python_library.md#check-the-two-raters-and-the-population-distribution)

@@ -7,8 +7,9 @@
 - [Calibrated group comparisons](docs/python_library.md#compare-populations-using-calibrated-tasks)
   invert the expected score for a normal population with known SD and
   no contamination. Check the method and actual width. Linear-score
-  fields now apply only to mixtures. Pattern conflicts and empty model
-  intersections withhold decisions. Planning accounts for possible holds.
+  fields now apply only to mixtures. Incompatible score distributions,
+  pattern conflicts and empty model intersections withhold decisions.
+  Planning accounts for possible holds.
 - Discrete grid sensitivity adds outer numerical bounds and a two-node solver.
 - Group models choose free or centered means from the observed design.
   Use `group_scale(..., origin="reference")` for earlier priors and traces.

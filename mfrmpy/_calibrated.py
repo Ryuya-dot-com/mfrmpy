@@ -10,7 +10,7 @@ from scipy.special import betaincinv
 
 from ._calibrated_score import assumptions, battery, kernel
 from ._calibrated_interval import interval_design, intervals
-from ._calibration_check import SCREEN_ALPHA, check_patterns
+from ._calibration_check import SCREEN_ALPHA, check_patterns, incompatible_totals
 from ._core.presentation_order import schedule_ids
 from ._discrete_mml import grids, sensitivity
 from ._double import _columns, _confidence, _ids, _integer, _pair
@@ -36,7 +36,7 @@ def calibrated_group_contrast(
 
     Invert simultaneous mean-score bounds for known-SD normal populations.
     For mixtures include the calibrated score's worst-case bias. Hold on
-    a conditional pattern conflict or an empty feasible interval.
+    incompatible total or pair patterns, or an empty feasible interval.
     Optional discrete MML fits on prespecified grids are sensitivity analyses.
     Their equal-fit ranges are not confidence intervals.
     """
@@ -83,9 +83,11 @@ def calibrated_group_contrast(
     if "score" in spec:
         result["score_difference"] = float((first-second)@spec["score"])
     result["empty_intersection"] = bool(lo > hi)
+    result["total_conflicts"] = [name for name, freq, n in zip(names, (first, second), sizes)
+                                 if incompatible_totals(params, model, freq, n)]
     if audit["status"] == "conflict":
         return dict(result, status="calibration_conflict", half_width=None)
-    if lo > hi:
+    if lo > hi or result["total_conflicts"]:
         return dict(result, status="model_conflict", half_width=None)
     return dict(result, status="bounded", lower=float(lo), upper=float(hi),
                 half_width=float((hi-lo)/2), decision=_decision(lo, hi, margin))
@@ -139,19 +141,23 @@ def _trial(pair, tasks, model, n, spec, margin, reps, rng, tail):
     (a, ok_a), (b, ok_b) = pair
     truth = math.fsum(w*x for w, x, _ in a)-math.fsum(w*x for w, x, _ in b)
     p, q = _law(tasks, a), _law(tasks, b)
-    success = wrong = covered = returned = reject = 0
+    success = wrong = covered = returned = reject = conflicts = raw_covered = 0
     width = 0.
     for i in range(0, reps, 4096):
         size = min(reps-i, 4096)
-        lo, hi = intervals(tasks, model, spec, rng.multinomial(n, p, size)/n,
-                           rng.multinomial(n, q, size)/n)
-        valid = lo <= hi
+        u, v = rng.multinomial(n, p, size)/n, rng.multinomial(n, q, size)/n
+        lo, hi = intervals(tasks, model, spec, u, v)
+        conflict = incompatible_totals(tasks, model, u, n) | incompatible_totals(tasks, model, v, n)
+        conflicts += int(conflict.sum())
+        valid = (lo <= hi) & ~conflict
         first, second = valid & (lo > margin), valid & (hi < -margin)
         equivalent = valid & (lo >= -margin) & (hi <= margin)
         hit = first if truth > margin else second if truth < -margin else equivalent
         success += int(hit.sum())
         wrong += int(((first | second | equivalent) & ~hit).sum())
-        covered += int(((lo <= truth) & (truth <= hi)).sum())
+        contains = (lo <= truth) & (truth <= hi)
+        raw_covered += int(contains.sum())
+        covered += int((valid & contains).sum())
         reject += int((valid & ((lo > 0) | (hi < 0))).sum())
         returned += int(valid.sum())
         width += float((hi[valid]-lo[valid]).sum())
@@ -161,7 +167,8 @@ def _trial(pair, tasks, model, n, spec, margin, reps, rng, tail):
     debit = SCREEN_ALPHA if len(tasks) > 1 else 0.
     bias = float((p-q)@spec["score"])-truth if "score" in spec else None
     return dict(difference=truth, in_model=ok_a and ok_b, score_bias=bias,
-                coverage=covered/reps, returned=returned,
+                coverage=covered/reps, returned=returned, total_conflicts=conflicts,
+                coverage_before_screening=raw_covered/reps,
                 coverage_if_returned=covered/returned if returned else None,
                 mean_width=width/returned if returned else None, reject_zero=reject/reps,
                 correct=success, wrong=wrong, withheld=reps-success-wrong,

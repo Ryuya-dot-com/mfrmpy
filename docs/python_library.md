@@ -1321,8 +1321,12 @@ difference. `power` is the fraction making the correct practical decision,
 including withheld decisions in the denominator. The whole interval must
 be above the margin, below its negative or inside the equivalence region.
 The rates describe total-score intervals before the pattern screen below.
-`returned` counts nonempty intervals, `coverage_if_returned` conditions on
-these, and `reject_zero` uses all simulations as its denominator. The
+`returned` counts nonempty intervals passing the cumulative total check.
+`coverage_if_returned` conditions on these. Both `coverage` and
+`reject_zero` use all simulations as their denominator. The former counts
+reported intervals containing truth. `coverage_before_screening` assesses
+the interval without the cumulative check. `total_conflicts` counts
+incompatible total distributions. The
 reported `simultaneous_power_lower` uses one-sided exact binomial limits
 with 5% error shared across all design–scenario pairs. For two or more
 tasks it then deducts 0.01 for possible additional pattern holds. This
@@ -1367,10 +1371,21 @@ for fit in out["discrete_fits"]:
 ```
 
 Before interpreting the interval check `status`. A `model_conflict`
-means the interval and allowed population means have no intersection.
+means that the allowed means have no intersection with the interval
+or cannot explain the observed distribution of total scores.
 A `calibration_conflict` indicates a discrepancy in the conditional
 response patterns. Both withhold the interval and decision. Investigate
 calibration transfer, dependence, or model restrictions before proceeding.
+
+The `total_conflicts` list names groups whose cumulative score frequencies
+are incompatible with every allowed core location. The check compares
+simultaneous Hoeffding bands (1% error across two groups and all nontrivial
+thresholds) with outer probability bounds over location cells. Higher
+abilities decrease cumulative probabilities. For mixtures, allow both
+extreme contaminating abilities and any permitted fraction. This check
+can detect some departures from the declared SD or distribution even if
+the score means agree. Close alternatives can still pass. If normality
+or the SD lacks external justification, use a broader model.
 
 Under the stated model, conditioning on the pair total removes ability.
 For each pair of tasks within each group, `calibration_check` evaluates

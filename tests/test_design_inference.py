@@ -1009,7 +1009,10 @@ def test_calibrated_inverse_shrinks_and_checks_each_group():
     model = dict(tasks={"u": (0., .5)}, location_bounds=(-3.,3.), normal_sd=1., contamination=0.)
     lengths = []
     for n in (1000, 10000):
-        data = _pair_frame([n]*9, [n]*9)
+        # Rounded N(0,1) integrated probabilities for b=0, t=.5.
+        edge = round(.31557757*9*n)
+        counts = [edge,0,0,0,9*n-2*edge,0,0,0,edge]
+        data = _pair_frame(counts, counts)
         q = _calibrated_example(data, **model)
         assert q["method"] == "normal_inverse"
         assert q["calibration_check"]["status"] == "single_task"
@@ -1133,3 +1136,37 @@ def test_inverse_all_two_group_score_sums_and_empty_intersections():
     for i,j in [(27,96),(65,105),(120,132)]:
         expected = intervals(tasks,model,spec,a[i],b[j])
         np.testing.assert_allclose([lo[i,j],hi[i,j]],expected)
+
+
+def test_total_distribution_conflict_despite_same_mean_and_calibrated_tasks():
+    # One task offers no pairwise check. With known SD, symmetry fixes
+    # the mean but does not make a 50/50 mixture of 0 and 2 plausible.
+    data = _pair_frame([3000,0,0,0,0,0,3000,0,0],[1000]*9)
+    model = dict(tasks={"u":(0.,.5)}, normal_sd=1., contamination=0., location_bounds=(-3.,3.))
+    q = _calibrated_example(data, **model)
+    assert q["calibration_check"]["status"] == "single_task"
+    assert "A" in q["total_conflicts"] and not q["empty_intersection"]
+    assert q["status"] == "model_conflict" and q["decision"] == "withheld"
+    z = [(1.,0.,1.)]
+    plan = mf.plan_calibrated_contrast(designs={"one":model.pop("tasks")},
+        scenarios={"ok":(z,z),"wrong_sd":([(1.,0.,3.)],z)}, ability_bounds=(-6,6),
+        margin=.1,budget=200000,replicates=100,seed=101,**model)
+    rows = plan["designs"]["one"]["scenarios"]
+    assert rows["ok"]["total_conflicts"] == 0
+    assert not rows["wrong_sd"]["in_model"] and rows["wrong_sd"]["total_conflicts"] == 100
+    assert rows["wrong_sd"]["returned"] == 0 and rows["wrong_sd"]["coverage_if_returned"] is None
+    assert rows["wrong_sd"]["coverage_before_screening"] > .95
+
+
+def test_cumulative_screen_accepts_feasible_between_node_mixtures():
+    from mfrmpy._calibration_check import incompatible_totals
+    from mfrmpy._calibrated_score import kernel
+    from scipy.special import roots_hermitenorm
+    z, w = roots_hermitenorm(101)
+    tasks = ((-1.,.5), (.4,-.3), (2.,2.))
+    model = ((-6.,6.), (-1.002,.919,.8), .05)
+    values = []
+    for x in (-1.002, -.997, .071, .919):
+        p = w @ kernel(tasks, x+.8*z)/w.sum()
+        values.extend([p,.95*p+.05*kernel(tasks, [6.])[0],.95*p+.05*kernel(tasks, [-6.])[0]])
+    assert not incompatible_totals(tasks, model, np.array(values), 10**12).any()

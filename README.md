@@ -7,11 +7,15 @@ Both examples use the core library.
 
 ## Development preview on GitHub
 
-This development candidate identifies itself as `0.5.0.dev13`. From a checkout
+This development candidate identifies itself as `0.5.0.dev14`. From a checkout
 of this version in a fresh environment, use `python -m pip install .`. The next
 planned PyPI release is 1.0.0. The installation instructions below are for
 the stable GitHub release.
 
+- [Check rater equivalence and latent distribution assumptions](docs/python_library.md#check-the-two-raters-and-the-population-distribution).
+  Choose a fixed rater pair or bounds for a population with finite support.
+- [Compare severity with sparse raters](docs/python_library.md#conditional-severity-with-several-raters).
+  Inspect exact conditional limits and use pooled category counts when justified.
 - [Compare populations scored by different panels](docs/python_library.md#link-the-two-scoring-panels-with-common-works)
   using independent common works. Check how the decision changes if severity
   shifts between calibration and population scoring.

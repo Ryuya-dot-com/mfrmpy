@@ -4,10 +4,10 @@ import math
 
 import numpy as np
 from scipy.optimize import brentq
-from scipy.special import expit
+from scipy.special import betaincinv, expit, gammaln, logit
 
 from ._double import _log_multiplicities
-from ._linked import components, distribution
+from ._linked import components, distribution, log_limits
 from ._profile import critical
 
 
@@ -64,7 +64,7 @@ def _solve(direct, hits, strata, level):
                 expected_information_se=1/math.sqrt(info))
 
 
-def conditioned(rows, level):
+def conditioned(rows, level, interval="auto"):
     """Use hypergeometric factors for independent two-edge bridges.
 
     In a block with m A-C and n B-C pairs, t is C's total. The number
@@ -117,6 +117,81 @@ def conditioned(rows, level):
         logs = _log_multiplicities(x, m, n, t)
         terms.append((x-x[0], logs-logs.max(), multiplicity))
     result = _solve(direct, hits, terms, level)
+    result["interval_method"] = "likelihood_ratio"
+    if direct and not terms and interval != "likelihood_ratio":
+        tail = (1-level)/2
+        lo = float(logit(betaincinv(hits, direct-hits+1, tail))) if hits else -math.inf
+        hi = -float(logit(betaincinv(direct-hits, hits+1, tail))) if hits < direct else math.inf
+        _exact(result, direct+1, lo, hi)
+    elif result["status"] != "fixed_total" and interval != "likelihood_ratio":
+        exact = _convolve(direct, terms)
+        if exact is None:
+            if interval == "exact":
+                result = dict(status="conditioning_limit", reason="Exact interval exceeds support budget")
+            else:
+                result.update(exact_unavailable="support_budget")
+        else:
+            support, logs = exact
+            _, lo, hi = log_limits(hits, support, logs, level)
+            _exact(result, len(support), lo, hi)
     pairs = direct+sum(wider.values())
     return dict(result, direct_pairs=pairs, informative_blocks=active,
                 contributing_works=pairs+used)
+
+
+def _convolve(direct, terms):
+    # Log coefficients retain both tails even for sparse, asymmetric factors.
+    width = direct + sum(int(x[-1])*n for x, _, n in terms)
+    if width > 4096:
+        return None
+    k = np.arange(direct+1)
+    mass = -gammaln(k+1)-gammaln(direct-k+1)
+    cost = 0
+    for scores, weights, n in terms:
+        step = scores.astype(int)
+        if len(step) == 2 and n > 1:
+            k = np.arange(n+1)
+            step = k*step[1]
+            weights = k*(weights[1]-weights[0])-gammaln(k+1)-gammaln(n-k+1)
+            n = 1
+        for _ in range(n):
+            cost += len(step)*len(mass)
+            if cost > 2_000_000:
+                return None
+            out = np.full(len(mass)+step[-1], -np.inf)
+            for j, w in zip(step, weights):
+                buf = out[j:j+len(mass)]
+                np.logaddexp(buf, mass+w, out=buf)
+            mass = out
+    support = np.flatnonzero(np.isfinite(mass))
+    return support.tolist(), mass[support]
+
+
+def _exact(result, size, lo, hi):
+    result.update(interval_method="exact", support_size=size)
+    if result["status"] == "estimated":
+        a, b = result["lower"], result["upper"]
+        result.update(likelihood_ratio_interval=(a, b),
+                      zero_decision_changed=(a <= 0 <= b) != (lo <= 0 <= hi))
+    result.update(lower=lo, upper=hi)
+
+
+def shared_steps(rows, maximum, level, interval):
+    from ._score_support import shared_distribution
+    direct = [[r] for r in rows if r[0] == (0, 1)]
+    blocks = list(_blocks([r for r in rows if r[0] != (0, 1)]))
+    try:
+        hits, counts = shared_distribution(rows, direct+blocks, maximum)
+    except ValueError as exc:
+        return dict(status="conditioning_limit", reason=str(exc))
+    support = sorted(counts)
+    if len(support) == 1:
+        return dict(status="fixed_total", support_size=1)
+    logs = np.array([math.log(counts[x]) for x in support])
+    x = np.asarray(support, dtype=float)-support[0]
+    fit = _solve(0, hits-support[0], [(x, logs-logs.max(), 1)], level)
+    fit.update(interval_method="likelihood_ratio", support_size=len(support))
+    if interval != "likelihood_ratio":
+        _, lo, hi = log_limits(hits, support, logs, level)
+        _exact(fit, len(support), lo, hi)
+    return fit

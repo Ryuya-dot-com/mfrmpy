@@ -98,14 +98,18 @@ def limits(target, counts, level):
     if len(counts) == 1:
         return None, None, None
     support = sorted(counts)
+    return log_limits(target, support, np.array([math.log(counts[t]) for t in support]), level)
+
+
+def log_limits(target, support, log_count, level):
+    """Invert a finite exponential tilt, allowing an arbitrary common log offset."""
     offset = np.asarray(support, dtype=float) - target
-    log_count = np.array([math.log(counts[t]) for t in support])
     cut = support.index(target)
     tail = (1-level)/2
     log_odds = math.log(tail) - math.log1p(-tail)
     # Distinct support points are at least one unit apart. At these finite
     # brackets the extreme mass dominates both tails and the score equation.
-    bound = math.log(sum(counts.values())) + math.log((support[-1]-support[0])/tail) + 2
+    bound = float(np.ptp(log_count)) + math.log(len(support)) + math.log((support[-1]-support[0])/tail) + 2
 
     def root(left, right, goal, weights=log_count):
         def equation(delta):

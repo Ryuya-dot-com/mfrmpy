@@ -9,7 +9,7 @@ from scipy.stats import binomtest
 
 from ._double import _confidence, _integer, _pair
 from ._paired import _number
-from ._parallel import _decision
+from ._parallel import _decision, symmetry
 from ._population import _patterns, _information, _HIGH, fit_groups
 from ._profile import critical
 
@@ -73,6 +73,12 @@ def _simulate(sizes, probabilities, d, margin, level, replicates, seed):
     success = covered = boundary = 0
     for _ in range(replicates):
         tables = [rng.multinomial(n, p).reshape(3, 3) for n, p in zip(sizes, probabilities)]
+        if any(np.any(y.sum(0)+y.sum(1) == 0) for y in tables):
+            statuses["missing_category"] += 1
+            continue
+        if any(symmetry(y)["rejected"] for y in tables):
+            statuses["asymmetric_ratings"] += 1
+            continue
         fit = fit_groups(tables, level)
         statuses[fit["status"]] += 1
         if fit["status"] != "estimated":
@@ -101,8 +107,9 @@ def plan_group_contrast(*, locations: tuple[float, float], sds: tuple[float, flo
     Costs are positive integer units per person including both ratings.
     Power concerns the correct practical decision under a local normal
     approximation multiplied by the probability of passing the count
-    checks. Optional simulation checks both the budget and required
-    allocations by fitting each draw, including failures in the denominator.
+    checks. Maximize this probability within budget regardless of target.
+    Also return minimum_variance and the least cost reaching target_power.
+    Optional simulation fits each unique allocation and includes failures.
     """
     costs = tuple(_integer(x, "cost") for x in _pair(costs))
     budget = _integer(budget, "budget", sum(costs))
@@ -147,14 +154,17 @@ def plan_group_contrast(*, locations: tuple[float, float], sds: tuple[float, flo
                     power=None if power is None else power*eligible,
                     normal_reject_zero=reject, reject_zero=reject*eligible)
 
-    def attainable(amount):
+    def allocate(amount, goal=None):
         # Minimum variance maximizes the normal factor. If the count checks
         # matter, search the remaining allocations. Over [a,b], both sizes
         # are bounded by b and m(a), even when the marginal costs differ.
-        best = summary(_allocation(variance, costs, amount))
-        if best["power"] >= target_power:
+        best = precision if amount == budget else summary(_allocation(variance, costs, amount))
+        if best["power"] is None or best["power"] == best["normal_power"]:
+            return best if goal is None or best["power"] >= goal else None
+        if goal is not None and best["power"] >= goal:
             return best
-        if best["normal_power"] < target_power:
+        normal_max = best["normal_power"]
+        if goal is not None and normal_max < goal:
             return None
         x, y = costs
         pending = [(2, (amount-2*y)//x)]
@@ -164,36 +174,38 @@ def plan_group_contrast(*, locations: tuple[float, float], sds: tuple[float, flo
                 continue
             m = (amount-a*x)//y
             upper = summary((b, m))
-            if min(best["normal_power"], upper["normal_power"])*upper["eligibility"] < target_power:
+            bound = min(normal_max, upper["normal_power"])*upper["eligibility"]
+            if (bound < goal if goal is not None else bound <= best["power"]):
                 continue
             n = (a+b)//2
             candidate = summary((n, (amount-n*x)//y))
-            if candidate["power"] >= target_power:
+            if goal is not None and candidate["power"] >= goal:
                 return candidate
+            if candidate["power"] > best["power"]:
+                best = candidate
             pending.extend([(a, n-1), (n+1, b)])
-        return None
+        return best if goal is None else None
 
-    plan = summary(_allocation(variance, costs, budget))
+    precision = summary(_allocation(variance, costs, budget))
+    plan = allocate(budget).copy()
     required = None
     if abs(d) != margin:
         lo, hi = sum(costs)-1, sum(costs)
-        while attainable(hi) is None:
+        while allocate(hi, target_power) is None:
             if hi == 2**52:
                 raise ValueError("Required budget exceeds integer precision for planning")
             lo, hi = hi, min(hi*2, 2**52)
         while hi-lo > 1:
             mid = (lo+hi)//2
-            if attainable(mid) is not None:
+            if allocate(mid, target_power) is not None:
                 hi = mid
             else:
                 lo = mid
-        required = attainable(hi)
-        if budget >= hi and plan["power"] < target_power:
-            plan = attainable(budget)
+        required = allocate(hi, target_power)
 
     if replicates:
         draws = {}
-        for item in (plan, required):
+        for item in (plan, precision, required):
             if item is None:
                 continue
             sizes = item["sizes"]
@@ -202,4 +214,4 @@ def plan_group_contrast(*, locations: tuple[float, float], sds: tuple[float, flo
             item["simulation"] = draws[sizes].copy()
     return dict(difference=d, margin=margin, level=level, budget=budget, costs=costs,
                 target_power=target_power, variance_per_person=tuple(variance),
-                approximation="normal_times_eligibility", required=required, **plan)
+                approximation="normal_times_eligibility", required=required, minimum_variance=precision, **plan)

@@ -1506,6 +1506,11 @@ def check_design(
                         conditional_option="conditional_rater_contrast",
                         conditional_method="rater_totals",
                         unequal_works_by_rater={r: int(informative.get(r, 0)) for r in raters.unique()})
+                    if bounds[1] > 1:
+                        sparse_jmle["alternative_if_ignorable"] = "shared_steps"
+                        summary_en += (" Unequal works may lose all contrast information after conditioning."
+                                       " With ignorable retention and common steps, consider shared_steps.")
+                        summary_ja += " 不一致でも条件付け後に情報が失われます。保存の偏りがなく段階が共通なら shared_steps も確認してください。"
                     summary_en += (" Check unequal works per rater. For a common scale, consider "
                                    "conditioning on auxiliary rater totals. Profiling many raters "
                                    "with few observations can bias severity differences.")

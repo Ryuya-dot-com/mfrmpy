@@ -281,7 +281,7 @@ def test_plan_costs_power_and_equivalence():
                                       margin=margin, costs=(3, 7), budget=budget)
     q = plan(177)
     a, b = q["variance_per_person"]
-    assert q["se"]**2 == pytest.approx(min(a/n+b/m for n in range(1, 60) for m in range(1, 26)
+    assert q["minimum_variance"]["se"]**2 == pytest.approx(min(a/n+b/m for n in range(1, 60) for m in range(1, 26)
                                             if 3*n+7*m <= 177))
     assert q["normal_power"] == pytest.approx(norm.cdf(.3/q["se"]-norm.ppf(.975)))
     assert q["power"] == pytest.approx(q["normal_power"]*q["eligibility"])
@@ -447,7 +447,12 @@ def test_auxiliary_conditioning_matches_full_enumeration_and_direction():
     point = brentq(lambda d: delta @ softmax(d*delta), -15, 15)
     r = panel_gap(rows)
     assert r["estimate"] == pytest.approx(point, abs=1e-9)
-    for z in (r["lower"], r["upper"]):
+    assert r["interval_method"] == "exact"
+    assert softmax(delta*r["lower"])[delta >= 0].sum() == pytest.approx(.025)
+    assert softmax(delta*r["upper"])[delta <= 0].sum() == pytest.approx(.025)
+    old = panel_gap(rows, interval="likelihood_ratio")
+    assert (old["lower"], old["upper"]) == pytest.approx(r["likelihood_ratio_interval"])
+    for z in r["likelihood_ratio_interval"]:
         assert 2*np.log(np.exp(delta*z).sum()/np.exp(delta*point).sum()) == pytest.approx(chi2.ppf(.95,1))
     reverse = panel_gap(rows, pair=("B","A"))
     assert reverse["lower"] == pytest.approx(-r["upper"])
@@ -500,8 +505,8 @@ def test_irregular_paths_and_unordered_ordinal_sets():
 
 def test_target_survives_nuisance_separation_but_true_separation_holds():
     ab = [[0,1,None]]*120+[[1,0,None]]*40
-    before = panel_gap(ab)
     for method in ("auto", "profile"):
+        before = panel_gap(ab, method=method)
         fit = panel_gap(ab+[[0,None,1]], method=method)
         for key in ("estimate","lower","upper"):
             assert fit[key] == pytest.approx(before[key], abs=1e-5)
@@ -637,3 +642,186 @@ def test_at_margin_and_very_small_budgets():
     assert q["power"] is q["required"] is None
     assert q["eligibility"] == 0 and q["simulation"]["power"] is None
     assert q["simulation"]["returned"] == 0 and q["simulation"]["coverage_if_returned"] is None
+
+
+def test_parallel_assumption_refuted_and_distinct_raters_recover_mean():
+    a = [741,1547,2015,569,2013,4509,273,1659,6674]
+    b = [829,1057,829,1057,2250,3003,829,3003,7143]
+    data = _pair_frame(a, b)
+    q = group_difference(data, groups=("A", "B"))
+    assert q["status"] == "asymmetric_ratings" and q["decision"] == "withheld"
+    assert q["symmetry"]["A"]["rejected"] and not q["symmetry"]["B"]["rejected"]
+    assert q["symmetry"]["A"]["cells"][0]["forward"] == 1547
+    opts = dict(method="rater_profile", assume=False)
+    assert group_difference(data, **opts)["status"] == "assumptions_unconfirmed"
+    with pytest.raises(ValueError):
+        group_difference(data, method="rater_profile", assume_centered_raters=True)
+    opts.update(assume_centered_raters=True)
+    with pytest.raises(ValueError):
+        group_difference(data, data, **opts)
+    fit = group_difference(data, groups=("A","B"), **opts)
+    # TAM, fixed population residual mean, opposite severities, free SD.
+    assert fit["decision"] == "within_margin"
+    assert fit["estimate"] == pytest.approx(-.00001368, abs=1e-6)
+    assert fit["details"]["A"]["severities"] == pytest.approx([.49988185, -.49988185], abs=1e-6)
+    reverse = group_difference(data, **opts)
+    assert reverse["lower"] == pytest.approx(-fit["upper"], abs=1e-6)
+    swapped = group_difference(data.rename(columns={"u":"v","v":"u"}), groups=("A","B"), **opts)
+    assert swapped["lower"] == pytest.approx(fit["lower"], abs=1e-6)
+    assert swapped["details"]["A"]["severities"][0] == pytest.approx(-.49988185, abs=1e-6)
+
+
+def _pair_frame(a, b):
+    pairs = np.repeat(list(product(range(3), repeat=2))*2, list(a)+list(b), axis=0)
+    df = pd.DataFrame(pairs, columns=["u", "v"]).reset_index(names="id")
+    df["g"] = np.repeat(["A", "B"], [sum(a), sum(b)])
+    return df
+
+
+def test_distinct_rater_derivatives_and_integrated_probabilities():
+    from mfrmpy._population import _patterns
+    v = np.array([1., 1., .5, .5])
+    y, jac = _patterns(v)
+    x, w = np.polynomial.hermite_e.hermegauss(120)
+    def score(u):
+        return softmax(np.stack([0*u, u+.5, 2*u]), axis=0)
+    expected = (score(x+.5)*(w/w.sum())) @ score(x+1.5).T
+    np.testing.assert_allclose(y.reshape(3,3), expected, atol=1e-10)
+    for h, column in zip(np.eye(4)*1e-5, jac.T):
+        diff = (_patterns(v+h)[0]-_patterns(v-h)[0])/2e-5
+        np.testing.assert_allclose(diff, column, atol=1e-9)
+    assert np.allclose(_patterns([1,1,.5,0])[0], _patterns(v[:3])[0])
+
+
+def test_distribution_bounds_cover_opposite_means_and_can_decide():
+    a = [5221,1504,564,1505,1533,1582,564,1582,5945]
+    data = _pair_frame(a, a[::-1])
+    opts = dict(method="bounded", ability_bounds=(-6,6))
+    fit = group_difference(data, groups=("A","B"), **opts)
+    assert fit["status"] == "bounded_distribution" and fit["decision"] == "withheld"
+    assert fit["estimate"] is None and not fit["model_identified"]
+    assert fit["lower"] < -.30 < .30 < fit["upper"]
+    rev = group_difference(data, severity_bound=.2, **opts)
+    assert rev["upper"] == pytest.approx(-fit["lower"]+.2)
+    assert rev["lower"] == pytest.approx(-fit["upper"]-.2)
+    for bad in (None, (2,-2), (False,3), (0,float("inf"))):
+        with pytest.raises(ValueError):
+            group_difference(data, method="bounded", ability_bounds=bad)
+    with pytest.raises(ValueError):
+        group_difference(data, ability_bounds=(-6,6))
+    q = np.round(2e4*synthetic(1.,.5,.5)).astype(int).ravel()
+    strong = _pair_frame(q,q[::-1])
+    out = group_difference(strong, **opts)
+    assert out["decision"] == "second_higher" and out["lower"] < -2 < out["upper"]
+    impossible = group_difference(strong, method="bounded", ability_bounds=(4,5))
+    assert impossible["status"] == "incompatible_bounds"
+    assert impossible["decision"] == "withheld"
+    few = _pair_frame([0,1,0,1,0,2,0,2,0],[1]*9)
+    assert group_difference(few, **opts)["details"]["A"]["status"] == "step_unresolved"
+
+
+def test_continuous_bounds_contain_interior_probabilities():
+    from mfrmpy._population_bounds import _envelope
+    edges = np.linspace(-8, 8, 41)
+    low, high = _envelope(edges, (-.6, 1.))
+    for t, fraction in product([-.6,.2,1.], [0.,.33,1.]):
+        x = edges[:-1] + fraction*np.diff(edges)
+        p = softmax(np.stack([0*x, x+t, 2*x]), axis=0)
+        i, j = np.triu_indices(3)
+        cells = p[i]*p[j]*(1+(i!=j))[:,None]
+        assert (low-1e-13 <= cells).all() and (cells <= high+1e-13).all()
+
+
+def test_small_binary_exact_tails_direct_indirect_and_separation():
+    from scipy.stats import binomtest
+    from scipy.special import logit
+    for k in range(8):
+        direct = [[0,1]]*k + [[1,0]]*(7-k)
+        raw = np.full((14,9), np.nan)
+        for j,(a,b) in enumerate(direct):
+            raw[2*j,[0,j+2]] = a,b
+            raw[2*j+1,[1,j+2]] = b,a
+        d = pd.DataFrame(raw,columns=list("ABCDEFGHI")).reset_index()
+        indirect = mf.conditional_rater_contrast(d, work="index", rating_max=1,
+            difference=("A","B"), additional_raters=tuple("CDEFGHI"))
+        for fit in (panel_gap(direct), indirect):
+            assert fit["interval_method"] == "exact" and fit["support_size"] == 8
+            assert [fit["lower"],fit["upper"]] == pytest.approx(logit(binomtest(k,7).proportion_ci()))
+            if k in (1,6):
+                assert fit["zero_decision_changed"]
+            if k in (0,7):
+                assert fit["estimate"] is None and fit["status"] == "separation"
+    assert panel_gap([[0,1],[1,0]]*2100)["interval_method"] == "exact"
+    wide = [[0,2],[2,0]]*1100
+    hold = panel_gap(wide,2,method="rater_totals",interval="exact")
+    assert hold["status"] == "conditioning_limit" and hold["lower"] is None
+    approx = panel_gap(wide,2,method="rater_totals")
+    assert approx["interval_method"] == "likelihood_ratio" and approx["exact_unavailable"]
+    with pytest.raises(ValueError):
+        panel_gap(direct, method="profile", interval="exact")
+    with pytest.raises(ValueError):
+        panel_gap(direct, interval="other")
+
+
+def test_pooled_steps_keep_information_without_ties():
+    n = 100
+    rows = []
+    for t,k in ((1,50),(3,90)):
+        for j in range(n):
+            h = int(j<k)
+            name = f"C{t}_{j}"
+            rows.extend([{"A":1-h,name:h},{"B":3-t+h,name:t-h}])
+    df = pd.DataFrame(rows).reset_index(names="id")
+    settings = dict(work="id", difference=("A","B"), rating_max=3,
+                    additional_raters=tuple(c for c in df if c.startswith("C")))
+    old = mf.conditional_rater_contrast(df, **settings, method="rater_totals")
+    assert old["status"] == "fixed_total" and old["alternative_if_ignorable"] == "shared_steps"
+    fit = mf.conditional_rater_contrast(df, **settings, method="shared_steps")
+    assert fit["support_size"] == 61 and fit["interval_method"] == "exact"
+    # Independent noncentral hypergeometric inversion in R.
+    assert [fit[k] for k in ("estimate","lower","upper")] == pytest.approx(
+        [1.09273962678,.69648502359,1.53277026823], abs=1e-8)
+    settings["difference"] = ("B","A")
+    reverse = mf.conditional_rater_contrast(df, **settings, method="shared_steps")
+    assert reverse["upper"] == pytest.approx(-fit["lower"])
+
+
+def test_pooled_steps_match_multirater_enumeration_with_ties():
+    from mfrmpy._score_support import shared_distribution
+    from collections import Counter
+    a = [((0,2,3),(2,0,1)),((1,2),(1,1)),((1,3),(0,1))]
+    b = [((0,1),(0,2))]
+    rows = a+b
+    observed = [s for _, scores in rows for s in scores]
+    totals = Counter()
+    for labels,scores in rows:
+        totals.update(dict(zip(labels,scores)))
+    choices = [[p for p in product(range(3),repeat=len(labels)) if sum(p)==sum(scores)]
+               for labels,scores in rows]
+    ref = Counter()
+    for case in product(*choices):
+        if sum(x.count(1) for x in case) != observed.count(1):
+            continue
+        counts = Counter()
+        for (labels,_),values in zip(rows,case):
+            counts.update(dict(zip(labels,values)))
+        if all(counts[c]==totals[c] for c in (2,3)):
+            ref[counts[1]] += 1
+    hits, distribution = shared_distribution(rows,[a,b],2)
+    assert len(ref)>1 and ref == distribution and hits == totals[1]
+    with pytest.raises(ValueError):
+        panel_gap([[1,1]],2,method="shared_steps",step_groups={"A":"x","B":"y"})
+    with pytest.raises(ValueError):
+        panel_gap([[0,1]],method="shared_steps")
+
+
+def test_budget_objectives_are_independent_of_target():
+    def plan(t):
+        return mf.plan_group_contrast(locations=(.5,-.5),sds=(.4,3.),steps=(-6.,.5),
+                                      margin=.1,budget=2156,target_power=t)
+    a,b = plan(.80),plan(.85)
+    assert a["sizes"] == b["sizes"] == (821,257)
+    assert a["power"] == b["power"] == pytest.approx(.80004540)
+    assert a["minimum_variance"]["sizes"] == (250,828)
+    assert a["minimum_variance"]["power"] < .41
+    assert a["required"]["spent"] == 2156 and b["required"]["spent"] == 2468

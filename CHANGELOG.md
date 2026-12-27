@@ -2,6 +2,29 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev14
+
+- [Group comparisons](docs/python_library.md#check-the-two-raters-and-the-population-distribution)
+  now check directional disagreement. Strong asymmetry can withhold an
+  earlier result. For two fixed raters, a new normal profile estimates
+  opposite offsets around an assumed common midpoint. With equivalent
+  ratings, arbitrary latent distributions on a stated bounded interval
+  have a separate conservative analysis.
+- [Conditional severity](docs/python_library.md#conditional-severity-with-several-raters)
+  uses exact conditional limits where feasible after removing auxiliary
+  totals. Separation can return a one-sided interval. Use
+  `interval="likelihood_ratio"` to request the previous calibration.
+  Ordinal `method="shared_steps"` pools category counts under ignorable
+  retention. The previous `rater_totals` conditioning remains available.
+- [Planning](docs/python_library.md#plan-a-group-difference-before-collecting-scores)
+  maximizes approximate decision probability at the current budget.
+  Compare `minimum_variance` and the minimum cost under `required`.
+  Simulation includes the symmetry check.
+- Rerun these standalone analyses on the original ratings. For the exact
+  previous screening, allocation and simulation rules use 0.5.0.dev13
+  and the original settings. Ordinary JMLE, MML and saved projects retain
+  their existing formats.
+
 ### 0.5.0.dev13
 
 - [Conditional severity](docs/python_library.md#conditional-severity-with-several-raters)

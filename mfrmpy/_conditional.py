@@ -8,7 +8,7 @@ import pandas as pd
 from scipy.optimize import linprog
 from scipy.special import softmax
 
-from ._bridges import conditioned
+from ._bridges import conditioned, shared_steps
 from ._double import _columns, _confidence, _ids, _integer, _pair
 from ._linked import components
 from ._paired import _score
@@ -106,14 +106,19 @@ def _fit(terms, size, level):
 
 def conditional_rater_contrast(data: pd.DataFrame, *, work: str, difference: tuple[str, str],
                                 rating_max: int, additional_raters: tuple[str, ...] = (),
-                                level: float = .95, method: Literal["auto", "profile", "rater_totals"] = "auto",
+                                level: float = .95, method: Literal["auto", "profile", "rater_totals", "shared_steps"] = "auto",
+                                interval: Literal["auto", "exact", "likelihood_ratio"] = "auto",
                                 step_groups: dict[str, str] | None = None) -> dict:
     """Estimate first minus second severity conditional on each work total.
 
     Binary auto conditions on auxiliary totals. For ordinal scores,
     rater_totals also fixes each unordered score set. Profile uses
-    fixed rater effects. Its asymptotics require increasing information
-    per fitted rater. For ordinal ratings, share category offsets across
+    fixed rater effects. For ordinal scores shared_steps conditions on
+    pooled category counts instead of unordered work scores, requiring
+    ignorable retention across all patterns of the same total. Conditional
+    totals use exact tails when feasible. Profile uses LR limits only.
+    Profile needs increasing information per fitted rater.
+    For ordinal ratings, share category offsets across
     all supplied panels unless an explicit rater-to-scale map is provided.
     Require independent works, ignorable assignments and a common logit unit.
     """
@@ -125,15 +130,22 @@ def conditional_rater_contrast(data: pd.DataFrame, *, work: str, difference: tup
     _ids(data, work)
     level = _confidence(level)
     maximum = _integer(rating_max, "rating_max")
-    if method not in ("auto", "profile", "rater_totals"):
-        raise ValueError("Choose auto, profile or rater_totals")
+    if method not in ("auto", "profile", "rater_totals", "shared_steps"):
+        raise ValueError("Choose auto, profile, rater_totals or shared_steps")
     if step_groups is not None and (maximum == 1 or not isinstance(step_groups, dict)
                                     or set(step_groups) != set(columns)
                                     or not all(isinstance(s, str) and s.strip() == s and s
                                                for s in step_groups.values())):
         raise ValueError("For ordinal ratings map every rater to one named step group")
     groups = ["shared" if step_groups is None else step_groups[c] for c in columns]
+    pooled = method == "shared_steps"
     condition = method == "rater_totals" or (maximum == 1 and method == "auto")
+    if interval not in ("auto", "exact", "likelihood_ratio"):
+        raise ValueError("Choose auto, exact or likelihood_ratio intervals")
+    if interval == "exact" and not (condition or pooled):
+        raise ValueError("Exact intervals require conditioning on auxiliary totals")
+    if pooled and (maximum == 1 or len(set(groups)) != 1):
+        raise ValueError("Use shared_steps for ordinal ratings on a single scale")
     if condition and len(set(groups)) > 1:
         raise ValueError("Conditioning on unordered scores requires shared category offsets")
     rows = []
@@ -155,22 +167,25 @@ def conditional_rater_contrast(data: pd.DataFrame, *, work: str, difference: tup
 
     origins = components(labels for labels, _ in rows)
     out = dict(difference=pair, level=level, linked_works=0, estimate=None, lower=None, upper=None,
-               method="rater_totals" if condition else "conditional_profile")
+               method="rater_totals" if condition else "shared_steps" if pooled else "conditional_profile")
     if origins.get(1) != 0:
         return dict(out, status="disconnected", used_works=0, excluded_works=len(rows),
                     uninformative_works=len(data)-len(rows))
     linked = [row for row in rows if origins[row[0][0]] == 0]
     out["linked_works"] = len(linked)
     # Other components can inform common offsets, never a common origin.
-    if not condition and maximum > 1:
+    if not condition and not pooled and maximum > 1:
         scale_ids = components(tuple(groups[r] for r in labels) for labels, _ in rows)
         used = [row for row in rows if scale_ids[groups[row[0][0]]] == scale_ids[groups[0]]]
     else:
         used = linked
     out.update(used_works=len(used), excluded_works=len(rows)-len(used),
                uninformative_works=len(data)-len(rows))
-    if condition:
-        fit = conditioned(used, level)
+    if condition or pooled:
+        fit = (shared_steps(used, maximum, level, interval) if pooled
+               else conditioned(used, level, interval))
+        if condition and maximum > 1 and fit["status"] == "fixed_total":
+            fit["alternative_if_ignorable"] = "shared_steps"
         if fit["status"] == "estimated":
             fit.update(severities={pair[0]: fit["estimate"], pair[1]: 0.}, category_offsets=[0., 0.] if maximum == 1 else None)
         return {**out, **fit}
@@ -183,7 +198,7 @@ def conditional_rater_contrast(data: pd.DataFrame, *, work: str, difference: tup
         raise ValueError("Too many possible rating patterns in a work")
     shapes = list(product(names, range(1, maximum)))
     terms = _strata(used, free, maximum, groups, shapes)
-    out.update(reference_raters=[columns[r] for r in sorted(anchors)],
+    out.update(interval_method="likelihood_ratio", reference_raters=[columns[r] for r in sorted(anchors)],
                origin_by_rater={columns[r]: columns[origins[r] or 1] for r in raters},
                step_groups={columns[r]: groups[r] for r in raters},
                profiled_raters=len(free)-1,

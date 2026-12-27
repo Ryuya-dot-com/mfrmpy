@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 from scipy.integrate import quad
 from scipy.optimize import brentq
-from scipy.special import logit
+from scipy.special import betainc, logit
 from scipy.stats import beta
 
 from ._core.presentation_order import schedule_ids
@@ -124,14 +124,28 @@ def _decision(lo, hi, margin):
             else "within_margin" if lo >= -margin and hi <= margin else "withheld")
 
 
+def symmetry(table):
+    """Necessary exchangeability check for two equivalent score columns."""
+    cells = []
+    for i, j in ((0, 1), (0, 2), (1, 2)):
+        a, b = int(table[i, j]), int(table[j, i])
+        p = 2*betainc(max(a, b), min(a, b)+1, .5) if a+b else 1.
+        cells.append(dict(pair=(i, j), forward=a, reverse=b,
+                          imbalance=(a-b)/(a+b) if a+b else None,
+                          adjusted_p=min(1., float(6*p))))
+    return dict(cells=cells, family_alpha=.001,
+                rejected=any(x["adjusted_p"] <= .001 for x in cells))
+
+
 def parallel_group_contrast(data: pd.DataFrame, *, work: str, group: str,
                             groups: tuple[str, str], ratings: tuple[str, str],
                             margin: float, assume_parallel: bool, level: float = .95,
                             method: str = "profile", common: pd.DataFrame | None = None,
-                            severity_bound: float = 0.) -> dict:
+                            severity_bound: float = 0., assume_centered_raters: bool = False,
+                            ability_bounds: tuple[float, float] | None = None) -> dict:
     """Compare first minus second population mean in logits under a restricted model.
 
-    Require independent normal populations, a common logit unit, and
+    The default requires independent normal populations, a common logit unit, and
     two conditionally independent equivalent scores per person with probabilities
     proportional to (1, exp(x+t), exp(2*x)). Steps may differ between groups.
     Without common works, assume a shared severity origin. Otherwise supply
@@ -140,10 +154,28 @@ def parallel_group_contrast(data: pd.DataFrame, *, work: str, group: str,
     to its own population. A positive severity_bound allows a residual shift
     of either sign and returns an interval without a point estimate.
     Profile limits are asymptotic. Use method="legacy" for the original
-    simultaneous moment bounds. Neither method checks the design assumptions.
+    simultaneous moment bounds. For arbitrary ability distributions use
+    method="bounded" with justified finite ability_bounds. For a normal
+    model with two distinct raters set method="rater_profile",
+    assume_parallel=False and assume_centered_raters=True to assume a
+    shared severity midpoint and estimate opposite offsets in each group.
+    Symmetry checks can refute equivalence but cannot verify independence.
     """
-    if method not in ("profile", "legacy"):
-        raise ValueError("Use profile or legacy")
+    if method not in ("profile", "legacy", "bounded", "rater_profile"):
+        raise ValueError("Use profile, legacy, bounded or rater_profile")
+    centered = method == "rater_profile"
+    if not isinstance(assume_centered_raters, bool) or (assume_centered_raters and not centered):
+        raise ValueError("Only use assume_centered_raters with rater_profile")
+    if centered and assume_parallel:
+        raise ValueError("For distinct raters set assume_parallel=False and confirm the shared midpoint")
+    if ability_bounds is not None:
+        if method != "bounded":
+            raise ValueError("For finite ability_bounds use method='bounded'")
+        left, right = (_number(x, "ability_bound") for x in _pair(ability_bounds))
+        if not -100 <= left < right <= 100:
+            raise ValueError("Use ordered finite ability bounds inside [-100, 100] logits")
+    elif method == "bounded":
+        raise ValueError("Supply a scientifically justified ability_bounds interval")
     if common is not None and method != "profile":
         raise ValueError("Common works require the profile method")
     severity_bound = _number(severity_bound, "severity_bound")
@@ -164,7 +196,9 @@ def parallel_group_contrast(data: pd.DataFrame, *, work: str, group: str,
                   decision="withheld", model_identified=False, details={})
     if severity_bound:
         result["severity_bound"] = severity_bound
-    if not assume_parallel:
+    result.update(distribution="bounded" if method == "bounded" else "normal",
+                  rating_model="centered_raters" if centered else "parallel")
+    if not (assume_centered_raters if centered else assume_parallel):
         return dict(result, status="assumptions_unconfirmed")
     link = None
     if common is not None:
@@ -178,11 +212,33 @@ def parallel_group_contrast(data: pd.DataFrame, *, work: str, group: str,
     tables = [_pair_table(data.loc[labels == label], columns) for label in names]
     if any(t is None for t in tables):
         return dict(result, status="incomplete_pairs")
+    checks = {k: symmetry(y) for k, y in zip(names, tables)}
+    result["symmetry"] = checks
+    if method in ("profile", "rater_profile") and link is None and any(
+            np.any(y.sum(0)+y.sum(1) == 0) for y in tables):
+        return dict(result, status="missing_category")
+    if not centered and any(c["rejected"] for c in checks.values()):
+        return dict(result, status="asymmetric_ratings")
+    if method == "bounded":
+        from ._population_bounds import population_bounds
+
+        result.update(ability_bounds=(left, right))
+        try:
+            a, b = population_bounds(tables, (left, right), level)
+        except ArithmeticError as exc:
+            return dict(result, status=str(exc))
+        lo = a["lower"]-b["upper"]-severity_bound
+        hi = a["upper"]-b["lower"]+severity_bound
+        details = dict(zip(names, (a, b)))
+        if any(row["status"] != "bounded" for row in details.values()):
+            return dict(result, status="step_unresolved", details=details)
+        return dict(result, status="bounded_distribution", lower=lo, upper=hi,
+                    details=details, decision=_decision(lo, hi, margin))
     result["model_identified"] = severity_bound == 0
-    if method == "profile":
+    if method in ("profile", "rater_profile"):
         from ._population import fit_groups
 
-        fit = fit_groups(tables, level, common=link)
+        fit = fit_groups(tables, level, common=link, centered=centered)
         if common is not None:
             totals = common[list(names)].astype(int).sum(axis=1)
             fit["common"]["informative_ids"] = common.loc[totals.between(1, 3), work].tolist()

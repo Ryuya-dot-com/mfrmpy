@@ -16,14 +16,7 @@ def _normal_grid(n):
     return z, w/w.sum()
 
 
-def _patterns(theta, refinement=1):
-    """Integrate pair probabilities and derivatives w.r.t. mu, variance and t."""
-    mu, variance, t = theta
-    sd = math.sqrt(variance)
-    # Resolve the normal density and both logistic transitions, even at
-    # large SD. Differentiate w.r.t. variance by the Gaussian heat equation.
-    z, w = _normal_grid(refinement*max(64, math.ceil(32*sd)))
-    x = mu + sd*z
+def _rating(x, t):
     e = np.exp(-np.abs(x))
     middle = math.exp(t)*e
     mass = np.array([np.where(x > 0, e*e, 1.), middle, np.where(x > 0, 1., e*e)])
@@ -33,12 +26,33 @@ def _patterns(theta, refinement=1):
     dp = mass*(_SCORES-score)
     ddp = dp*(_SCORES-score)-mass*var
     dt = mass*(_MIDDLE-mass[1])
-    right = (mass*w).T
-    slope = dp @ right
+    return mass, dp, ddp, dt
+
+
+def _patterns(theta, refinement=1):
+    """Integrate the two scores over the same latent draw.
+
+    A fourth parameter gives fixed severities (+b, -b) around the panel
+    midpoint. The variance derivative uses the Gaussian heat equation.
+    """
+    mu, variance, t = theta[:3]
+    sd = math.sqrt(variance)
+    z, w = _normal_grid(refinement*max(64, math.ceil(32*sd)))
+    x = mu + sd*z
+    b = theta[3] if len(theta) == 4 else 0.
+    mass, dp, ddp, dt = _rating(x-b, t)
+    other, dq, ddq, du = _rating(x+b, t) if b else (mass, dp, ddp, dt)
+    right = (other*w).T
+    first = dp @ right
+    second = (mass*w) @ dq.T if b else first.T
     curve = ddp @ right
     step = dt @ right
-    jac = np.array([slope+slope.T, .5*(curve+curve.T)+(dp*w)@dp.T, step+step.T])
-    return (mass @ right).ravel(), jac.reshape(3, 9).T
+    jac = [first+second,
+           .5*(curve+((mass*w) @ ddq.T if b else curve.T))+(dp*w)@dq.T,
+           step+((mass*w) @ du.T if b else step.T)]
+    if len(theta) == 4:
+        jac.append(second-first)
+    return (mass @ right).ravel(), np.array(jac).reshape(len(theta), 9).T
 
 
 _SCORES = np.arange(3)[:, None]
@@ -62,7 +76,9 @@ def _initial(y):
     return [mu, v, t]
 
 
-def fit_groups(tables, level, common=None):
+def fit_groups(tables, level, common=None, *, centered=False):
+    if centered and common is not None:
+        raise ValueError("Common works require equivalent raters")
     extra = {}
     if common is not None:
         link = _common.support(common)
@@ -81,14 +97,17 @@ def fit_groups(tables, level, common=None):
             return dict(status=status, **extra)
     if any(y.trace() == y.sum() for y in tables):
         return dict(status="no_disagreement", **extra)
-    start = np.concatenate([_initial(y) for y in tables])
+    dim = 4 if centered else 3
+    start = np.concatenate([_initial(y)+([0.] if centered else []) for y in tables])
     counts = np.array(tables).reshape(2, 9)
     totals = counts.sum(1)
     relative = counts/totals[:, None]
     reference = np.where(counts, relative, 1.)
 
-    bounds = (np.tile(_LOW, 2), np.tile(_HIGH, 2))
-    contrast = np.array([1., 0., 0., -1., 0., 0.])
+    bounds = (np.tile(np.append(_LOW, -25.) if centered else _LOW, 2),
+              np.tile(np.append(_HIGH, 25.) if centered else _HIGH, 2))
+    contrast = np.zeros(2*dim)
+    contrast[0], contrast[dim] = 1., -1.
     if common is not None:
         start = np.append(start, 0.)
         bounds = (np.append(bounds[0], -40.), np.append(bounds[1], 40.))
@@ -97,7 +116,7 @@ def fit_groups(tables, level, common=None):
 
     def likelihood(x):
         value, gradients, blocks = 0., [], []
-        for i, theta in enumerate(x[:6].reshape(2, 3)):
+        for i, theta in enumerate(x[:2*dim].reshape(2, dim)):
             p, jac = _patterns(theta)
             value += counts[i] @ np.log(reference[i]/p)
             gradients.append(-(counts[i]/p) @ jac)
@@ -148,12 +167,14 @@ def fit_groups(tables, level, common=None):
         for i, n in enumerate(totals):
             fits = []
             for point in points:
-                theta = point[:6].reshape(2, 3)[i]
+                theta = point[:2*dim].reshape(2, dim)[i]
                 p = _patterns(theta)[0]
                 if n*np.max(np.abs(p-_patterns(theta, 2)[0])) > 1e-5:
                     raise ArithmeticError("integration_failure")
                 fits.append(dict(location=float(theta[0]), sd=math.sqrt(theta[1]),
                                  step=float(theta[2])))
+                if centered:
+                    fits[-1]["severities"] = (float(theta[3]), -float(theta[3]))
             y = tables[i]
             details.append(dict(n=int(n), status="estimated", missing_categories=missing[i], **fits[0],
                                 middle_pairs=int(y[1, 1]), opposite_pairs=int(y[0, 2]+y[2, 0]),

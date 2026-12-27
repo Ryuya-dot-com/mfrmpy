@@ -1095,9 +1095,9 @@ print(result["status"], result["decision"], result["lower"], result["upper"])
 ```
 
 The target is the first population mean minus the second, in logits.
-Set a scientifically meaningful nonnegative `margin` in advance. Only set
-`assume_parallel=True` for independent people from two normal populations
-on a common logit scale. The default assumes the same severity origin.
+Set a scientifically meaningful nonnegative `margin` in advance. For the
+default analysis, set `assume_parallel=True` only for independent people
+from two normal populations on a common logit scale. The default assumes the same severity origin.
 See [common works](#link-the-two-scoring-panels-with-common-works) for
 unequal severity and sensitivity analysis. Each person must have two
 conditionally independent equivalent 0/1/2 scores with weights
@@ -1149,6 +1149,69 @@ the midpoint. Larger steps use the bound |∂h/∂t| ≤ ∂h/∂x for inverse l
 Combine opposite group endpoints. Bounds concern unconditional repeated
 sampling under the model. Holds can be regarded as the whole real line.
 Returned intervals alone have no separate conditional coverage guarantee.
+
+### Check the two raters and the population distribution
+
+Keep the order of the two rating columns consistent within each group.
+Equivalent independent ratings imply equal probabilities for (i,j) and
+(j,i). For each group, inspect `symmetry` for both counts, their signed
+difference divided by their sum, and an exact two-sided conditional
+binomial p-value adjusted over the six comparisons by Bonferroni.
+At a family threshold of 0.001 the parallel methods withhold a comparison
+as `asymmetric_ratings`. A missing category can be reported first.
+This conservative screening threshold is separate from the interval level.
+Swapping the columns randomly can hide differences. Passing the check
+cannot establish equivalence, independence or normality.
+
+For **two fixed raters per group** with a shared severity midpoint,
+use `method="rater_profile"`, `assume_parallel=False` and
+`assume_centered_raters=True`. The two columns have severities (+b, −b)
+in that order, estimated separately in each group. Positive b means
+the first rater is stricter. Inspect `details[group]["severities"]`.
+The profile varies both offsets along with locations, SDs and steps.
+This requires conditional independence, normal populations, common steps
+within each pair and a common unit. Independently justify the shared
+midpoint or specify a residual `severity_bound`. Rotating unidentified
+raters or rater-specific category functions can violate this model.
+
+For **unknown distribution shapes**, two scores identify only a few
+integrals of the response probabilities. Even the sign of a latent
+mean difference can depend on the normality assumption. If each
+population's ability relative to its scoring origin is known to lie
+in a finite interval, supply that interval in logits. Use scientific
+bounds justified before seeing the data. Normal distributions are
+unbounded. A bounded analysis is a separate sensitivity scenario.
+
+```python
+# Use the preceding two-group example. These are distinct assumptions.
+args = dict(work="id", group="school", groups=("B", "A"),
+            ratings=("u", "v"), margin=.1)
+bounds = mf.parallel_group_contrast(
+    data, **args, method="bounded", ability_bounds=(-6, 6), assume_parallel=True)
+print(bounds["status"], bounds["decision"], bounds["lower"], bounds["upper"])
+fixed_pair = mf.parallel_group_contrast(
+    data, **args, method="rater_profile", assume_parallel=False,
+    assume_centered_raters=True)
+print(fixed_pair["status"], fixed_pair["details"])
+```
+
+The bounded method retains equivalent independent ratings. It uses six
+unordered cell probabilities and the conditional split of total 2 per
+group. Simultaneous exact binomial limits allocate the error probability
+across all 14 quantities. Over each of 512 subintervals, bounds on the
+response probabilities allow continuous and discrete mixing laws. Linear
+programs bound each mean with the full bin endpoints. The outer limits
+can be conservative even with large samples. `bounded_distribution`
+returns no point estimate and `model_identified=False`. An unresolved
+step, incompatible bounds or a failed numerical check withholds the
+decision. Valid input bounds lie in the numerical range [−100, 100].
+Coverage refers to simultaneous unconditional inclusion under the model.
+Selection on a returned result may affect conditional coverage.
+
+Both new methods accept a residual origin bound. Independent calibration
+via `common` is currently available only with the parallel normal profile.
+Use `distribution` and `rating_model` to document the assumptions for
+each reported decision.
 
 ### Link the two scoring panels with common works
 
@@ -1275,12 +1338,15 @@ group. The default budget unit is one rating. The design compares two
 independent groups with two scores per person. It does not optimize
 different tests, selective double scoring or missing scores.
 
-Start with the integer allocation minimizing v₁/n₁ + v₂/n₂, where v
-is the location diagonal of the inverse information per person with
-unknown SD and step. If it misses the target and a different allocation
-within budget reaches it, the plan returns a qualifying allocation.
-`required` gives the lowest cost reaching the **approximate** target
-under the stated generating parameters. Its `spent` includes both groups.
+The top-level allocation maximizes the approximate probability of a
+correct practical decision within the supplied budget. Its objective
+is independent of `target_power`. For the most precise allocation see
+`minimum_variance`. This minimizes v₁/n₁ + v₂/n₂, where v is the location
+diagonal of the inverse information per person with unknown SD and step.
+A rare category can make the two allocations very different. `required`
+gives the lowest cost reaching the **approximate** target under the stated
+generating parameters. Its `spent` includes both groups. The normal
+parallel model with a shared origin is used throughout planning.
 At the exact margin, `power` and `required` are undefined.
 
 - `group_eligibility` gives the probability of observing all three
@@ -1300,7 +1366,7 @@ At the exact margin, `power` and `required` are undefined.
 
 To check a proposal before collecting ratings, supply a positive
 `replicates` and an integer `seed`. This optional calculation refits
-draws at the budget and the proposed sizes. Identical allocations share
+draws for each plan and checks symmetry. Identical allocations share
 the same draws. Review the simulation for each allocation separately.
 
 ```python
@@ -1309,7 +1375,7 @@ import mfrmpy as mf
 rare = mf.plan_group_contrast(
     locations=(.4, -.4), sds=(1., 1.), steps=(-5., -5.),
     margin=.1, budget=296, replicates=100, seed=73)
-for option in (rare, rare["required"]):
+for option in (rare, rare["minimum_variance"], rare["required"]):
     check = option["simulation"]
     print(option["sizes"], option["eligibility"], check["return_rate"],
           check["power"], check["power_interval_95"], check["statuses"])
@@ -1322,7 +1388,7 @@ Simulation `power` counts a withheld interval as no decision.
 standard error and exact 95% binomial interval describe simulation
 uncertainty under this generating model. Increase the example's small
 replication count before relying on a close result. Simulation checks
-the two plans and does not search over simulation outcomes.
+the proposed allocations without optimizing simulation outcomes.
 
 ### Conditional severity with several raters
 
@@ -1343,8 +1409,21 @@ The contrast is first minus second severity in logits. Positive means
 the first rater is stricter. Use independent works, locally independent
 scores on the same 0-based scale, and ignorable assignment and retention.
 Leave unassigned cells missing. Conditioning on each work total removes
-its location. Both methods give asymptotic likelihood-ratio limits.
-Neither changes an existing JMLE fit.
+its location. The standalone analyses leave existing JMLE fits unchanged.
+
+**Interval choice.** Methods conditioning on auxiliary totals default to
+inclusive exact conditional tails when feasible. For example, 1 versus
+6 binary disagreements gives a 95% exact interval containing zero even
+though the likelihood-ratio interval excludes it. Read `interval_method`,
+`support_size`, `likelihood_ratio_interval` and `zero_decision_changed`
+when available. With separation the point is absent and one exact limit
+can be infinite. `interval="likelihood_ratio"` requests the previous
+asymptotic limits. A profile fit supports only likelihood-ratio intervals.
+For auxiliary totals, an exact convolution covers score spans up to 4,096
+and two million transitions. Pure direct unit gaps use the binomial law.
+If convolution exceeds the budget, `auto` reports `exact_unavailable`
+and uses the likelihood ratio. Set `interval="exact"` to require exact
+limits and withhold the result on a resource limit.
 
 **Sparse raters.** With binary scores, `method="auto"` conditions on
 the auxiliary raters' totals as well. This removes one unknown severity
@@ -1366,6 +1445,19 @@ score range of 4,096, subject to state and transition limits.
 `conditioning_limit` signals that enumeration was too large. No fallback
 fits a different model. `fixed_total` means no variation remains for the
 target. For exact tail limits, see `paired_rater_interval` where supported.
+
+**Shared category counts.** With ordinal scores and ignorable assignment
+and retention, `method="shared_steps"` fixes each work total, each
+auxiliary rater total and the pooled counts of the interior categories
+in the linked component. These sufficient statistics remove shared
+offsets while allowing scores to move between works. The method can
+recover a contrast even when `rater_totals` leaves a fixed score.
+If retention can depend on the unordered score set within a total,
+use the stronger conditioning when justified. An unequal pair alone
+does not guarantee usable information. Use a common scale, up to
+13 categories, 4,096 works, six ratings per work, ten auxiliary raters
+per block, 100,000 patterns per work, 100,000 states and two million
+transitions. The result reports `conditioning_limit` on excess cost.
 
 **Fixed rater panels.** Ordinal `auto` and explicit `method="profile"`
 use all patterns at the observed work total, including alternatives to

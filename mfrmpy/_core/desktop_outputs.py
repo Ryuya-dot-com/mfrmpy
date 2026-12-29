@@ -2078,6 +2078,8 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
     for number, (title, table, note) in enumerate(tables, 1):
         if title.startswith("Specified intervals: "):
             heading = escape(_interval_heading(analysis, next(interval_tables)["settings"], include_levels=True))
+            # Keep unavailable overlap counts distinct from observed zeros, as in Word and LaTeX.
+            table = table.astype(object).where(table.notna(), "—")
         else:
             heading = escape(text(title, language))
         contents.append(f'<li><a href="#table-{number}">Table {number}. {heading}</a></li>')

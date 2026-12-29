@@ -125,9 +125,13 @@ def check_panels(panels, frame, source):
     # Editable tables repeat Row and Facet across horizontal panels.
     expected = []
     for i, rec in enumerate(frame.to_dict("records"), 1):
-        values = {key: str(value) for key, value in rec.items()}
+        values = {key: "—" if pd.isna(value) else str(value) for key, value in rec.items()}
         for col in NUMBERS:
             values[col] = "—" if pd.isna(rec[col]) else f"{rec[col]:.3f}"
+        for col in ("SharedIDs", "MatchedCells", "MatchedIDs", "SharedWorks", "MatchedWorks"):
+            if col in rec and not pd.isna(rec[col]):
+                assert rec[col] == int(rec[col])
+                values[col] = str(int(rec[col]))
         expected.append(dict(Row=str(i), **values))
     merged = [{} for _ in expected]
     for headers, *rows in panels:
@@ -170,7 +174,10 @@ def check_reports(analysis, frame, folder):
         for cell, col, v in zip(tr, frame, values, strict=True):
             actual = cell.text or ""
             if pd.isna(v):
-                assert actual in ("NaN", "—", ""), col
+                if mf.__version__ == "0.4.0rc2":
+                    assert actual in ("NaN", "—", ""), col
+                else:
+                    assert actual == "—", (col, actual)
             elif col in NUMBERS:
                 assert abs(float(actual) - v) <= 5.01e-7, (col, actual, v)
             else:

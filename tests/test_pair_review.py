@@ -80,6 +80,18 @@ def test_no_shared_work():
     assert "higher ratings for the first" not in str(fit)
     assert mf.check_rater_contrast(d,**COL,rater="Rater",difference=PAIR["difference"])["pair_evidence"]["SharedWorks"] is None
 
+    pytest.importorskip("matplotlib")
+    from xml.etree import ElementTree as ET
+    import re
+
+    # A row without an overlap statistic is different from a measured zero.
+    html = fit.report("html", plots=[])
+    table, = [ET.fromstring(t) for t in re.findall(r"<table\b.*?</table>", html, re.S) if "SharedWorks" in t]
+    col = [c.text for c in table.findall("./thead/tr/th")].index("SharedWorks")
+    counts = [tr[col].text for tr in table.findall("./tbody/tr")]
+    assert counts[:-1] and set(counts[:-1]) == {"—"}
+    assert float(counts[-1]) == 0
+
 
 def test_clones_preserved_but_intervals_blocked():
     d=mf.load_example()

@@ -46,6 +46,7 @@ def test_fixed_predictions_reopen_and_higher_order(tmp_path, model, monkeypatch)
     monkeypatch.setattr(engine,"mfrm_estimate",lambda *a,**k: pytest.fail("refit"))
     restored = mf.load_project(path)
     pd.testing.assert_frame_equal(a,restored.tables("person_scores")[0][1].set_index("Person").sort_index())
+    pytest.importorskip("matplotlib")
     assert "conditional on supplied anchors" in restored.report("html")
 
 
@@ -168,6 +169,7 @@ def test_separate_blocks_give_only_origin_interval_and_reopen(monkeypatch, tmp_p
     monkeypatch.setattr(engine, "mfrm_estimate", lambda *a,**k: pytest.fail("unsolicited refit"))
     b = mf.load_project(path).diagnose(outputs="agreement")
     pd.testing.assert_frame_equal(people, b.tables("person_scores")[0][1])
+    pytest.importorskip("matplotlib")
     assert "EAPCalibrationSD" in b.report("html", plots=[])
     tex = b.export(tmp_path/"people.tex", format="latex", kind="person_scores", presentation="explained")
     assert "EAP SD" in tex.read_text()

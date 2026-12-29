@@ -76,6 +76,7 @@ def test_raw_scale_fit_reopen_and_probability_weighting(tmp_path, model):
     assert observed.RawFairZ == pytest.approx(prob @ grades)
     assert observed.RawObservedAverage == pytest.approx(raw.loc[raw.r.eq("A") & raw.s.ne(-9),"s"].mean())
     assert "RawFairM" in a.tables("person_scores")[0][1]
+    pytest.importorskip("matplotlib")
     assert "RawFairM" in a.report("html")
 
 
@@ -148,6 +149,7 @@ def test_singleton_does_not_erase_exact_interval(tmp_path):
         assert "15 complete" in str(obj) and "ConditionalComparison" in obj.summary().Field.values
     assert t.SelectionHold == "selection_unconfirmed" and not t.CIEligible
     assert "Exploratory" in str(b)
+    pytest.importorskip("matplotlib")
     fig = b.plot("interval")
     assert any("exploratory" in tick.get_text() for ax in fig.axes for tick in ax.get_yticklabels())
     assert "ConditionalLower" in b.report("html")

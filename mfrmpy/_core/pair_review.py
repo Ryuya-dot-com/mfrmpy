@@ -70,7 +70,7 @@ def concentration(gaps):
     return dict(info, DependenceP=p, DependenceCheck="flag" if p <= .05 else "no_flag")
 
 
-def inspect(rows, scores, facet, pair, work, unit, level=.95, *, common_steps=True, allocation="unknown"):
+def inspect(rows, scores, facet, pair, work, unit, level=.95, *, common_steps=True, allocation="unknown", paired=None):
     """Use all fitted non-target levels for matches, a declared subset for works."""
     others = [col for col in rows if col not in ("Person", facet)]
     if allocation not in ("unknown", "independent", "ability") or (work is None and allocation != "unknown"):
@@ -138,6 +138,8 @@ def inspect(rows, scores, facet, pair, work, unit, level=.95, *, common_steps=Tr
         # One contribution per independent ID, even with unequal numbers of works or criteria.
         by_work = defaultdict(list)
         for k in sorted(common):
+            if paired is not None:
+                paired.setdefault(k[0], []).append(int(cells[b][k])-int(cells[a][k]))
             by_work[k[0], tuple(k[i+1] for i in positions)].append(float(cells[a][k])-float(cells[b][k]))
         if common_steps:
             info.update(concentration(by_work))
@@ -217,6 +219,11 @@ def annotate(analysis, request, table, hold):
     if "DependenceCheck" in info:
         note += (" DependenceP is a diagnostic conditional sign-concentration tail at one absolute gap. "
                  "It assumes common step effects across readers. A non-flag cannot verify independence.")
+    if (info["MatchedWorks"] and info["MatchedCells"] > info["MatchedWorks"]
+            and result["config"].get("step_facet") != request["facet"]):
+        note += (" Multiple criteria on one performance do not add independent people. "
+                 "For a separate matched sensitivity check, use check_rater_contrast with "
+                 "work_facets and compare_methods='paired' on the original ratings.")
     if "MedianScoreGap" in info:
         note += (" MedianScoreGap is first minus second in score points. Average matches within work, then "
                  "works within ID. Order-statistic bounds require independent, identically sampled IDs "

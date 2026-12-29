@@ -2,6 +2,16 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev50
+
+- Use `check_rater_contrast(..., work_facets=..., compare_methods="paired")` to inspect a
+  matched logit difference with an exploratory delete-one-person interval.
+  With a work key, `compare_methods=True` now includes this check and may hold a
+  directional comparison that formerly passed. Older paired sensitivity decisions
+  can be reproduced with 0.5.0.dev49. Calibration and saved model estimates are unchanged.
+- Keep identical profiles, selection, assignment and missing-return warnings separate
+  from the uncertainty check. A matched comparison cannot release a held model result.
+
 ### 0.5.0.dev49
 
 - Plan a total number of extra readings before scoring with `allocate_double_ratings(..., plan=...)`.

@@ -364,6 +364,10 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     sets holds the MML interval. Independent allocation requires a study record.
     With compare_methods=True, fit estimated-SD MML and JMLE on the same
     ratings for an observed, unanchored additive RSM pair. Exploratory only.
+    With work_facets, also report an exploratory matched logit interval in
+    paired. Use compare_methods="paired" for this check alone. Each deletion
+    drops all of one person's ratings. Requires independent people, shared
+    steps across readers within a cell and a common severity difference.
     For an unanchored pair, additional=4 proposes up to four new readings,
     one per person, on the same works. Read additional["assignments"] and
     check the effect of one missing return. Scores never rank candidates.
@@ -382,8 +386,11 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     if not isinstance(shared_work_locations, (bool, np.bool_)):
         raise ValueError("shared_work_locations must be True or False")
     facets = list(facets)
-    if not isinstance(compare_methods, (bool, np.bool_)):
-        raise ValueError("compare_methods must be True or False")
+    paired_only = isinstance(compare_methods, str) and compare_methods == "paired"
+    if not paired_only and not isinstance(compare_methods, (bool, np.bool_)):
+        raise ValueError("Use compare_methods=True, False or 'paired'")
+    if paired_only and work_facets is None:
+        raise ValueError("For paired comparisons declare work_facets, using [] for one work per person")
     from .._rubric import prepare, retained_selection, selection_rule
     selection = retained_selection(data, selection)
     hold = selection_rule(selection, False)
@@ -502,13 +509,30 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
         result["additional"] = _plan(additional, data, ratings, keep, person, facets,
                                      score, rater, pair, planned, hold)
     if group is None:
-        info = pair_review.inspect(ratings, scores, rater, pair, work_facets, person, allocation=allocation)
+        paired = {} if compare_methods and work_facets is not None else None
+        info = pair_review.inspect(ratings, scores, rater, pair, work_facets, person,
+                                   allocation=allocation, paired=paired)
         if hold or scale:
             for k in ("MedianScoreGap", "MedianLower", "MedianUpper"):
                 info.pop(k, None)
         result["pair_evidence"] = info
         result["review"] = pair_review.message(info)
-    if compare_methods:
+        if paired is not None:
+            from .id_contrast import summarize
+            roster = result.get("plan", {})
+            # A different roster already blocks limits. Preserve a descriptive matched
+            # point unless returns or selection are themselves unresolved.
+            unmatched = ratings[rater].isin(pair).sum() != 2*info["MatchedCells"]
+            incomplete = not keep.all() or (unmatched and not info["AllocationHold"])
+            block = hold or selection_rule(selection, incomplete)
+            if roster.get("missing") or roster.get("unplanned"):
+                block = "reconcile_roster"
+            result["paired"] = summarize(paired, pair, info, block)
+            if paired_only:
+                result["review"] = result["paired"]["summary"]
+            else:
+                result["review"] += " " + result["paired"]["summary"]
+    if compare_methods and not paired_only:
         settings = dict(person=person, facets=facets, score=score, rating_min=rating_min, rating_max=rating_max)
         if selection is not None:
             settings["selection"] = selection
@@ -526,6 +550,12 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
             reasons.append("single_link")
         if info.get("ProfileCheck"):
             reasons.append("profile_review")
+        if "paired" in result:
+            direct = result["paired"]
+            if direct["hold_direction"]:
+                reasons.append(direct["reason"] or "paired_review")
+            elif any(pd.notna(x) and x*direct["estimate"] < 0 for x in comparison["estimates"].Estimate):
+                reasons.append("paired_sign_changed")
         comparison.update(hold_direction=bool(reasons), review_reasons=reasons)
         if comparison["hold_direction"]:
             result["review"] += (" Hold the direction. MML and JMLE give opposite signs."

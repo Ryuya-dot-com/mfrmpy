@@ -7,7 +7,7 @@ Use load_project() to reopen saved results without refitting.
 For double scoring use allocate_double_ratings() before scoring and
 audit_double_ratings() on the original roster and returned scores.
 """
-__version__ = "0.5.0.dev49"
+__version__ = "0.5.0.dev50"
 
 from importlib.resources import files as _files
 from pathlib import Path as _Path

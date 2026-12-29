@@ -5,6 +5,10 @@ Use the [960 synthetic ratings](#quick-start) to compare two raters, or
 [analyze published fluency ratings from OSF](docs/python_library.md#analyze-published-fluency-ratings-from-osf).
 Both examples use the core library.
 
+If a rubric records several marks on each performance, [check the difference
+by independent person](docs/python_library.md#multiple-criteria-on-the-same-work)
+with `check_rater_contrast(..., compare_methods="paired")` in the local preview.
+
 **Starting with a research dataset?** [Choose the records and the unit of
 analysis](docs/python_library.md#start-with-the-original-records) before
 copying an example. Two experiments can have identical counts. Keep the
@@ -26,7 +30,7 @@ the evidence and can change the estimate.
 
 ## Development preview
 
-This checkout is `0.5.0.dev49`. [Install the local preview](docs/python_library.md#choose-dependencies-for-your-analysis)
+This checkout is `0.5.0.dev50`. [Install the local preview](docs/python_library.md#choose-dependencies-for-your-analysis)
 in a fresh environment. A folder containing only a wheel needs the filename.
 Use `python -m pip install .` only inside the source directory with `pyproject.toml`.
 The [guide](docs/python_library.md#where-to-start) covers other designs,
@@ -54,7 +58,7 @@ See the [migration examples](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1
 
 ## Quick start
 
-Use the local preview `0.5.0.dev49` for the work key, matched score summary
+Use the local preview `0.5.0.dev50` for the work key, matched score summary
 and CSV reader below. For version 0.4.1 follow the
 [stable quick start](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/README.md#quick-start).
 
@@ -89,7 +93,7 @@ print(analysis)
 
 ```text
 All facets are connected (960 valid ratings, 100.0% cell density). Rater R1 − R2 · direct · 30 shared IDs. Check the fitted interval and its permitted use. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
-RSM · MML · 30 persons · 960 ratings · mfrmpy 0.5.0.dev49
+RSM · MML · 30 persons · 960 ratings · mfrmpy 0.5.0.dev50
 Rater (4), Task (2), Criterion (4)
 30 shared IDs. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
 Median paired score gap per ID, first minus second: 0.5 [0.25, 0.875] points. Check independent sampling of IDs.
@@ -184,7 +188,7 @@ PDF, SVG and HTML, stay on the same version. Next to the local preview
 wheel, run the following command in your activated environment.
 
 ```bash
-python -m pip install "./mfrmpy-0.5.0.dev49-py3-none-any.whl[figures]"
+python -m pip install "./mfrmpy-0.5.0.dev50-py3-none-any.whl[figures]"
 ```
 
 Add `word` inside the brackets for editable Word tables. Bayesian models

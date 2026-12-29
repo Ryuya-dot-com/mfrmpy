@@ -133,7 +133,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev49-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev50-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -150,7 +150,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev49` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev50` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -173,7 +173,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev49-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev50-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -491,7 +491,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev49.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev50.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -3192,6 +3192,83 @@ dependence, or detect every copied column. All model intervals remain
 conditional on the response model. With severe dependence rely on the
 independent-ID analysis for its own target and reconsider the model.
 
+### Multiple criteria on the same work
+
+Four marks on an essay tell us more about that essay. They still come
+from one writer. To check a reader contrast on **directly matched marks**,
+use the original long table, including the other readers.
+
+```python
+import mfrmpy as mf
+
+data = mf.load_example()
+check = mf.check_rater_contrast(
+    data, person="Person", facets=["Rater", "Task", "Criterion"],
+    score="Score", rating_min=0, rating_max=5, rater="Rater",
+    difference=("R1", "R2"), work_facets=["Task"],
+    compare_methods="paired",
+)
+print(check["paired"]["summary"])
+```
+
+This example has 240 matched marks on 60 works from 30 writers.
+The matched severity estimate is −0.632 logits. Its exploratory 95% interval
+is [−0.908, −0.357], width 0.551. R1 tends to give higher scores than R2.
+Check on independent material. An interval on matched marks cannot authorize
+a withheld model interval or a claim about a reader's competence.
+
+- Use the ID of the independent person across **all** their tasks and occasions.
+  `work_facets` identifies an actual performance within that person. Use `[]`
+  for one work each. The two readers must score the same cell, including criterion.
+  An indirect link or two different works from one person cannot supply a pair.
+- With uneven coverage, check the roster first. Supply `selection="planned"`
+  only with evidence of score-independent selection and retention.
+  Use `allocation="independent"` only for documented independent assignment.
+  Resolve missing or unplanned readings on a supplied roster. Keep the full
+  roster even when a subset would produce a narrower interval.
+- `compare_methods=True` also runs the existing MML and JMLE checks. With
+  `work_facets` it includes `paired` and adds reasons to hold a direction.
+  `compare_methods="paired"` skips both calibrations. Omitting `compare_methods`
+  fits nothing. Existing calibration, model intervals and saved coefficients
+  are unchanged. For an old project, run this separate check on its original
+  rows and settings. Record the returned summary beside the project.
+
+#### What the ID interval estimates
+
+Positive values mean greater severity of the first reader. For a nonzero
+absolute difference d, its marginal probability of the second reader scoring
+higher is expit(d × severity difference), given that pair's unordered grades.
+This follows by taking the ratio of the two grade assignments under a common
+additive rating scale with independent readers given performance and common
+steps within the pair. Steps may differ across criteria if both readers
+share them. The score equation sums d times (indicator minus probability).
+It pools matched marks. Writers with more informative matches contribute
+more. It is a different calculation from calibrating all readers together.
+
+The equation remains unbiased at the common difference if this marginal
+relation holds for each retained pair. It need not hold conditional on all
+the other pairs. Ties contribute zero. For k IDs with unequal marks, remove
+each of these IDs in turn, including all tasks and criteria. The standard
+error is the square root of (k − 1)/k times the sum of squared deviations of
+the deletion estimates from their average. Center the interval at the full
+paired estimate and use the 97.5th percentile of t with k − 1 degrees of
+freedom. This is a small-sample approximation. Six informative IDs is an
+operating minimum, with no assurance of precision or nominal coverage.
+The estimate and limits use ordered grade steps, even with nonconsecutive labels.
+
+`paired` includes `estimate`, `se`, `lower`, `upper`, `width`, `informative_ids`,
+`deletion_range`, `lost_deletions`, `hold_direction`, `reason` and `use`.
+The deletion range describes influence. It is not a confidence interval.
+A missing point or limit is `None`. Check the reason before proceeding.
+If removing one ID leaves all disagreements in one direction, obtain independent
+ratings from more people. Identical profiles, repeated keys, unresolved selection
+and assignment concerns also require review. Model holds stay in force.
+Reader copying, varying reader effects and score-dependent losses can bias
+the paired estimate itself. Neither a quiet diagnostic nor clustering can
+rule these out. With a known roster, see the separate
+[marginal sensitivity analysis](#selective-omissions-on-repeated-works).
+The observed median gap in points answers a different question.
+
 ### Compare assignments and estimators
 
 A link can exist even when the first rater mostly scores beginners and the
@@ -3265,7 +3342,7 @@ fit a model unless you request a comparison of methods.
   difference in **placement score units**. A missing side has no mean.
   Do not use the outcome being analyzed. Similar means can hide different
   distributions. The score never enters either fit.
-- Only `compare_methods=True` starts estimation. Supply both rubric endpoints
+- Only `compare_methods=True` starts both model fits. Supply both rubric endpoints
   and an unanchored additive RSM pair with default coding. Unless the status
   is `observed`, both comparisons are withheld without fitting. Otherwise
   estimated-SD MML with adaptive quadrature and fixed-person JMLE each

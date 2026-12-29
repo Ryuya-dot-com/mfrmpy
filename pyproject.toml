@@ -48,8 +48,8 @@ packages = ["mfrmpy"]
 
 [tool.hatch.build.targets.sdist]
 only-include = [
-    "mfrmpy", "examples/desktop_writing.csv", "examples/qa_essay", "examples/peer_pymc",
-    "README.md", "docs/python_library.md", "docs/analysis_scope.md", "CHANGELOG.md",
+    "mfrmpy", "examples/desktop_writing.csv", "examples/qa_essay", "examples/extensions", "examples/peer_pymc",
+    "README.md", "docs/python_library.md", "docs/decision_studies.md", "docs/analysis_scope.md", "CHANGELOG.md",
     "tests",
     "LICENSE", "LICENSE_NOTICE.md", "pyproject.toml",
 ]

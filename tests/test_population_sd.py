@@ -256,17 +256,18 @@ def test_facet_anchor_with_estimated_sd_fits_but_se_stay_withheld():
                    anchors=[{"Facet": "Rater", "Level": "R1", "Anchor": 0.3}])
     assert np.isfinite(estimated_sd(analysis))
     record = analysis["result"].get("numerical_review") or {}
-    # The same-point review's reference excludes anchored facets, so general
-    # SEs remain withheld with the reason recorded.
-    assert record.get("passed") is not True
+    # The conditional check includes log SD but leaves general SEs blocked.
+    assert not record["passed"] and record["anchor_prediction"]
+    assert record["covariance"] is None
     assert analysis["qualification_at_save"]["screening_block_reason"] == \
-        "stat.mml.joint_information_unverified"
+        "stat.mml.general_numerical_review_unavailable"
     fields = analysis.summary().set_index("Field").Value
-    assert "EstimatedPopulationSD" not in fields and "joint information" in fields.PopulationSDHold
+    assert float(fields.EstimatedPopulationSD) == pytest.approx(estimated_sd(analysis))
     rows = analysis.tables("measures")[0][1]
     anchored = rows.Facet.eq("Rater") & rows.Level.eq("R1")
     assert float(rows.loc[anchored, "Estimate"].item()) == pytest.approx(.3)
-    assert rows.loc[~anchored, "Estimate"].eq("").all()
+    assert rows.loc[~anchored, "SEUse"].eq("withheld").all()
+    assert analysis.tables("person_scores")[0][1].FairM.notna().all()
 
 
 def test_group_anchor_with_estimated_sd_fits():

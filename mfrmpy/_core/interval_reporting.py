@@ -4,7 +4,8 @@ from decimal import Decimal
 import numpy as np
 import pandas as pd
 
-from . import contrast_intervals, interval_precision, mml_support, output_qualification, structural_intervals as intervals
+from .._rubric import selection_rule
+from . import pair_review, contrast_intervals, interval_precision, mml_support, output_qualification, structural_intervals as intervals
 
 
 def interval_text(lower, upper):
@@ -67,8 +68,7 @@ def _paired_comparison(analysis, settings, table):
             or cfg.get("interaction_specs")):
         return ""
     data = result["prep"]["data"]
-    if (not data.Weight.eq(1).all() or data.duplicated(["Person", facet]).any()
-            or len(data) != 2 * data.Person.nunique()):
+    if not data.Weight.eq(1).all() or data.duplicated(["Person", facet]).any():
         return ""
     for other in cfg["facet_names"]:
         if other != facet and data.groupby("Person")[other].nunique().gt(1).any():
@@ -76,10 +76,18 @@ def _paired_comparison(analysis, settings, table):
     a, b = cfg["facet_levels"][facet]
     score = result["prep"].get("score_index_col", "score_k")
     pairs = data.pivot(index="Person", columns=facet, values=score)
+    partial = int(pairs.isna().any(axis=1).sum())
+    pairs = pairs.dropna()
+    table["CompletePairs"] = len(pairs)
+    table["IncompletePairs"] = partial
+    hold = selection_rule(analysis.get("rating_selection"), partial > 0)
+    table["ConditionalUse"] = "Exploratory" if hold else "Conditional"
+    table["SelectionHold"] = hold or ""
     n = int(pairs[a].ne(pairs[b]).sum())
     wins = int(pairs[a].lt(pairs[b]).sum())
     table["DiscordantPairs"] = n
     if n == 0:
+        table["ConditionalUse"] = "Withheld"
         table["ConditionalStatus"] = "no_discordance"
         return " No discordant pairs identify the conditional difference."
     # Under common additive effects the nuisance person and shared facet
@@ -96,9 +104,12 @@ def _paired_comparison(analysis, settings, table):
         table.loc[index, ["ConditionalEstimate", "ConditionalLower", "ConditionalUpper"]] = [
             scale * estimate, *limits]
     table["ConditionalStatus"] = "finite" if np.isfinite(estimate) else "one_sided"
-    return (" With two binary ratings per work, JMLE can exaggerate the contrast. "
-            "Conditional columns use exact binomial limits for discordant pairs on the requested scale. "
-            "They assume independent works, local independence and equal retention under score exchange.")
+    table["ZeroDecisionDiffers"] = [
+        bool((r.Lower <= 0 <= r.Upper) != (r.ConditionalLower <= 0 <= r.ConditionalUpper))
+        if pd.notna(r.Lower) and pd.notna(r.Upper) else None for r in table.itertuples()]
+    return (f" Complete pairs: {len(pairs)}. Single ratings: {partial}. "
+            "The conditional calculation uses exact binomial limits for discordant pairs on the requested scale. "
+            "This calculation assumes independent works, local independence and equal retention under score exchange.")
 
 
 def conditional_text(row):
@@ -106,11 +117,16 @@ def conditional_text(row):
     if not status:
         return ""
     if status == "no_discordance":
-        return "Conditional comparison unavailable without discordant pairs."
+        return (f"Conditional comparison unavailable without discordant pairs. "
+                f"{row.CompletePairs} complete, {row.IncompletePairs} single.")
     estimate = brief_number(row.ConditionalEstimate) if status == "finite" else "no finite estimate"
     limits = interval_text(row.ConditionalLower, row.ConditionalUpper)
+    caveat = " Exploratory only. Check selection and losses." if row.SelectionHold else ""
+    if row.ZeroDecisionDiffers:
+        caveat += " The intervals disagree on inclusion of zero."
     return (f"Conditional ({row.DiscordantPairs} discordant) = {estimate} logits · "
-            f"{interval_percent(row.IntervalLevel)}% exact interval {limits}")
+            f"{interval_percent(row.IntervalLevel)}% exact interval {limits} · "
+            f"{row.CompletePairs} complete, {row.IncompletePairs} single.{caveat}")
 
 
 def _check_location_targets(result, entry, table):
@@ -208,7 +224,20 @@ def interval_table(analysis, entry, *, extended=False, display=False, common_gap
         note += " " + output_qualification.REPEATED_MESSAGE
     note += _check_location_targets(analysis["result"], entry, table)
     note += _paired_comparison(analysis, entry["settings"], table)
-    note += contrast_intervals.assignment_support(analysis["result"], entry["settings"], table)
+    note += contrast_intervals.assignment_support(
+        analysis["result"], entry["settings"], table, analysis.get("fit_settings", {}).get("person_col"))
+    hold = selection_rule(analysis.get("rating_selection"), False)
+    if "SelectionHold" in table and len(table):
+        hold = table.SelectionHold.iloc[0]
+    if hold:
+        mask = table.CIEligible.copy()
+        table.loc[mask, ["Use", "Reason", "Interval"]] = ["Withheld", hold, ""]
+        table.loc[mask, "CIEligible"] = False
+        for name, value in (("CIUse", "withheld"), ("CoverageQualified", False), ("Status", hold)):
+            if name in table:
+                table.loc[mask, name] = value
+        note += " Exploratory values only. Inference withheld pending review of assignment and retention."
+    note += pair_review.annotate(analysis, entry["settings"], table, hold)
     if entry["settings"].get("difference"):
         facet = entry["settings"]["facet"]
         positive = analysis["result"]["config"]["facet_signs"][facet] > 0
@@ -256,6 +285,8 @@ def _anchor_interval_hold(analysis, reason):
 
 
 def brief_hold(analysis, reason, *, fallback='See tables("intervals") for the reason.'):
+    if reason in ("selection_unconfirmed", "score_selection", "fixed_quota", "selection_conflict"):
+        return "Review second-rating selection and losses."
     if reason in mml_support.MESSAGES:
         return mml_support.MESSAGES[reason]
     if explanation := _anchor_interval_hold(analysis, reason):
@@ -268,6 +299,14 @@ def brief_hold(analysis, reason, *, fallback='See tables("intervals") for the re
         return "The estimate or its uncertainty changed with numerical precision."
     if reason and ("optimizer" in reason or "scaled_gradient" in reason or "stationarity" in reason):
         return "The fit did not pass the convergence check."
+    if reason == "repeated_cells":
+        return "Repeated rating keys. Check the assignment register and attempt IDs."
+    if reason == "allocation_review":
+        return "Check the allocation record before assuming a common population."
+    if reason == "within_work_dependence":
+        return "Gap signs cluster within works. Check independent ID units."
+    if reason == "identical_profiles":
+        return "Identical score profiles. Check the source before reporting."
     if reason and ("_" not in reason and len(reason) < 100):
         return reason
     return fallback
@@ -293,6 +332,8 @@ def interval_overview(analysis, frames=None):
             target = row.Target
             if target:
                 details.append(("IntervalTarget", f"{facet} · {target}"))
+            if row.get("Review"):
+                details.append(("PairEvidence", row.Evidence))
             if row.get("PersonOverlap"):
                 details.append(("PersonOverlap", row.PersonOverlap))
             if row.Use == "Withheld":
@@ -354,6 +395,10 @@ def contrast_summary(analysis, *, common_gap=""):
         settings = entry["settings"]
         if not (settings.get("difference") or settings.get("contrasts")):
             continue
+        facet = settings["facet"]
+        if (count < 3 and settings.get("difference")
+                and len(analysis["result"]["config"]["facet_levels"][facet]) == 2):
+            lines.append(f"This fit includes only the requested {facet} pair. Check the intended roster.")
         table, _ = interval_table(analysis, entry, display=True, common_gap=common_gap)
         scale = "severity" if "contrasts" in settings else "coefficient"
         prefix = f'{settings["facet"]} {scale}'
@@ -368,6 +413,13 @@ def contrast_summary(analysis, *, common_gap=""):
                 sensitive += int(row.Target in notices)
                 continue
             label = f"{prefix} · {contrast_label(analysis, settings, row.Target)}"
+            if getattr(row, "Evidence", ""):
+                lines.append(row.Evidence)
+                if hasattr(row, "MedianScoreGap"):
+                    bounds = (f" [{row.MedianLower:g}, {row.MedianUpper:g}]" if hasattr(row, "MedianLower")
+                              else " (too few matched IDs for bounds)")
+                    lines.append(f"Median paired score gap per ID, first minus second: {row.MedianScoreGap:g}"
+                                 f"{bounds} points. Check independent sampling of IDs.")
             if companion := conditional_text(row):
                 lines.append(f"{label} · {companion}")
                 lines.append("Assumes independent works and ratings given ability, with equal retention under "

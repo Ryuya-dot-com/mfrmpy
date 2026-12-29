@@ -3,7 +3,8 @@ import warnings
 
 import pandas as pd
 
-from . import anchor_sensitivity, desktop_analysis, drift, project, rater_dff
+from . import bayes_facets, anchor_sensitivity, desktop_analysis, drift, project, rater_dff
+from .basic_analysis import DIAGNOSTIC_TABLES
 from .facets_scoring import TITLE as _FACETS_TITLE
 from .generalizability import GD_SECTION_ORDER
 from .measure_reporting import PERSON_TITLE, person_scores_available, rescaling
@@ -30,6 +31,7 @@ _GD_SHORT_NAMES = {
 }
 
 _TABLE_KINDS = {
+    **{title: key for key, title in bayes_facets._TITLES.items()},
     "Analysis Design and Retained Ratings": "design",
     drift.TITLE: "drift",
     "MML Quadrature Review": "quadrature",
@@ -63,15 +65,10 @@ _TABLE_PREFIXES = {
 
 _VALID_TABLE_KINDS = frozenset(_TABLE_KINDS.values()) | frozenset(_TABLE_PREFIXES.values())
 _TABLE_GROUPS = {
-    "agreement": {"agreement_summary", "pairwise_agreement"},
+    "agreement": DIAGNOSTIC_TABLES["agreement"],
     "gd": {kind for kind in _VALID_TABLE_KINDS if kind.startswith("gd_")},
 }
 _GROUP_BY_KIND = {kind: group for group, members in _TABLE_GROUPS.items() for kind in members}
-_DIAGNOSTIC_TABLES = {
-    "measures": {"measures", "fair_average", "reliability", "person_scores"},
-    "agreement": _TABLE_GROUPS["agreement"],
-    "pca": {"pca"},
-}
 
 
 def table_kind(title: str) -> str:
@@ -112,13 +109,13 @@ def select_tables(analysis, kind):
         )
         if unavailable:
             warnings.warn(
-                "person_scores is only available for unanchored additive MML fits without "
+                "person_scores requires a successful anchored prediction review or unanchored additive MML without "
                 "dummy facets or an estimated population mean.",
                 UserWarning,
                 stacklevel=4,
             )
         pending = []
-        for output, kinds in _DIAGNOSTIC_TABLES.items():
+        for output, kinds in DIAGNOSTIC_TABLES.items():
             check_kinds = kinds - {"person_scores"} if unavailable else kinds
             if target_kinds & check_kinds and output not in analysis["computed_outputs"]:
                 pending.append(output)

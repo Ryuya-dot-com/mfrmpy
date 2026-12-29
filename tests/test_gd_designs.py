@@ -199,6 +199,13 @@ def test_minque_retained_outputs_and_components_only(tmp_path, monkeypatch, mult
         assert summary['ObservedG'] == '' and summary['Method'] == 'minque0'
         assert summary['SupportsFormalInference'] == 'False'
         assert summary['OmittedRows'] == '1'
+        assert "Rater counts are per Task" in str(restored)
+        assert "Observed coefficients unavailable" in str(restored)
+        assert ("Composite row" in str(restored)) == multi
+        assert ("ProjectedPhi" in summary) == (i == 0)
+        if not i:
+            assert float(summary.ProjectedPhi) == pytest.approx(
+                restored['gd_analysis']['result']['selected_plan']['Phi'], abs=.000051)
         tables = restored.tables('gd')
         assert any('excluded_rows' in t[0] for t in tables)
         obs = restored.tables('gd_observed')[0][1]

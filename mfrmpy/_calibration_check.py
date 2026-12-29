@@ -68,13 +68,13 @@ def _cumulative_envelope(tasks, model):
             np.maximum.accumulate(high[::-1], axis=0)[::-1][:-1]+pad)
 
 
-def incompatible_totals(tasks, model, frequencies, n):
+def incompatible_totals(tasks, model, frequencies, n, *, calibration_pad=0.):
     """Is every core location ruled out by at least one cumulative probability?"""
     low, high = _cumulative_envelope(tasks, model)
     cdf = np.cumsum(frequencies, axis=-1)[..., :-1]
     # Two groups, 2J cumulative proportions, two tails. No independence
     # between thresholds or between this check and the interval is needed.
-    radius = math.sqrt(math.log(8*len(tasks)/SCREEN_ALPHA)/(2*n))
+    radius = math.sqrt(math.log(8*len(tasks)/SCREEN_ALPHA)/(2*n)) + calibration_pad
     first, last = 0, len(low)
     for j in range(cdf.shape[-1]):
         x = cdf[..., j]

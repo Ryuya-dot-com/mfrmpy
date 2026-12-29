@@ -165,6 +165,15 @@ def fair_scores(analysis) -> pd.DataFrame | None:
     boundary_persons = engine._boundary_person_set(result)
     block = output_qualification.general_uncertainty_block_reason(result)
     hold = output_qualification.calibration_inference_hold_reason(result)
+    review = numerical_qualification.valid_record(result) or {}
+    if block == numerical_qualification.REASON and "anchor_prediction" in review:
+        if not review["anchor_prediction"]:
+            block = "Anchored prediction withheld. Check convergence and quadrature. " + review["reason"]
+        elif hold == output_qualification.MML_DISCONNECTED_HOLD_REASON:
+            block = hold
+        else:
+            block = ""
+            hold = "Conditional on supplied anchors. Calibration uncertainty excluded."
     frames = []
     for facet, retained_frame in retained.items():
         frame = retained_frame.reindex(columns=["Level", "ObservedAverage", "FairM", "FairZ", "Anchor"]).copy()
@@ -186,6 +195,10 @@ def fair_scores(analysis) -> pd.DataFrame | None:
             if block:
                 frame[metric] = np.nan
                 frame[metric + "Status"] = "withheld_calibration"
+        if "RawObservedAverage" in retained_frame:
+            frame["RawObservedAverage"] = retained_frame.RawObservedAverage
+            for metric in ("FairM", "FairZ"):
+                frame["Raw"+metric] = retained_frame["Raw"+metric].where(frame[metric].notna())
         frame.loc[boundary, "StatusReason"] = "No finite reportable level estimate"
         if block:
             frame["StatusReason"] = block
@@ -210,6 +223,8 @@ def person_scores_available(analysis):
     cfg = analysis.get("result", {}).get("config", {})
     fit = analysis.get("fit_settings", {})
     pop = cfg.get("population_model") or {}
+    if fit.get("anchors") or fit.get("group_anchors"):
+        return bool((numerical_qualification.valid_record(analysis["result"]) or {}).get("anchor_prediction"))
     return (cfg.get("method") == "MML"
             and not cfg.get("facet_interactions")
             and not cfg.get("dummy_facets")
@@ -234,7 +249,8 @@ def person_score_table(report, scores):
     }).loc[people].copy()
     counts = result["prep"]["data"].groupby("Person", observed=True).size()
     data.insert(1, "Ratings", data.Person.map(counts))
-    fair = scores.loc[scores.Facet.eq("Person"), ["Level", "FairM", "FairMStatus"]]
+    raw = ["RawFairM"] if "RawFairM" in scores else []
+    fair = scores.loc[scores.Facet.eq("Person"), ["Level", "FairM", "FairMStatus", *raw]]
     data = data.join(fair.set_index("Level"), on="Person", validate="one_to_one")
     review = numerical_qualification.valid_record(result) or {}
     passed = review.get("passed") is True and bool(result["convergence"].Converged.item())
@@ -247,11 +263,14 @@ def person_score_table(report, scores):
         link_hold = "Unlinked rating groups. Do not compare people across groups."
     elif state == "audit_size_limit_unverified":
         link_hold = "Design support unverified."
-    reference = (precision & data.FairMStatus.eq("point_only").fillna(False)
+    conditional = review.get("anchor_prediction") is True
+    reference = ((precision | (point & conditional)) & data.FairMStatus.eq("point_only").fillna(False)
                  & np.isfinite(data.FairM) & (not link_hold))
     data["EAP"] = data.EAP.where(point)
     data["PosteriorSD"] = data.PosteriorSD.where(precision)
     data["FairM"] = data.FairM.where(reference)
+    if raw:
+        data["RawFairM"] = data.RawFairM.where(reference)
     data["Use"] = np.select(
         [~point, ~precision, ~reference],
         ["Estimate withheld", "EAP only", "EAP and posterior SD only"],
@@ -263,6 +282,10 @@ def person_score_table(report, scores):
          link_hold or ("Posterior SD unavailable" if passed else "Numerical review required"),
          link_hold or "Reference rating unavailable"], default="",
     )
+    if conditional:
+        data.loc[reference, "StatusReason"] = "Point prediction only"
+        data.loc[reference, "Use"] = "Exploratory rating conditional on supplied anchors"
+        data.loc[reference, "HoldReason"] = "Calibration uncertainty excluded. No score interval."
     if "EAPHeld" in q:
         data.loc[q.loc[people, "EAPHeld"], "HoldReason"] = (
             "Posterior mean stability unverified. Check convergence and quadrature.")
@@ -276,10 +299,13 @@ def person_score_table(report, scores):
         data["Sigma"] = float(est_sd) if est_sd is not None and not mml_support.sd_hold(report.result) else np.nan
     else:
         data["Sigma"] = cfg["population_prior_sd"]
-    data["ReviewPassed"] = passed
+    data["ReviewPassed"] = passed or conditional
     data["SupportsFormalInference"] = False
     data = data.drop(columns="FairMStatus")
-    return PERSON_TITLE, data, (
+    note = ("These predictions condition on supplied anchors. Calibration uncertainty is excluded. "
+            "Posterior SD and intervals are withheld here. " if conditional else "")
+    return PERSON_TITLE, data, note + (("FairM uses ordinal positions. RawFairM weights declared grades by probability. "
+                                 if raw else "") +
         "EAP and conditional posterior SD are in logits. FairM is the expected rating at the "
         "person estimate and mean reference locations, in points. It is not a grade or a "
         "posterior average of ratings. No score interval is provided. A blank is not zero."
@@ -299,6 +325,12 @@ def fair_average_table(scores, config):
         "Boundary and calibration holds are retained. No fair-score SE or interval is implemented; logit SEs cannot be reused. "
         "Do not subtract predictions to replace a withheld comparison or use them as final grades."
     )
+    if config.get("method") == "MML" and any(
+            s.get("absolute_origin_identified") for s in config["facet_specs"].values()):
+        note = "Exploratory predictions conditional on supplied anchors. Calibration uncertainty excluded. " + note
+    if "RawFairM" in scores:
+        note = note.replace("original score units", "ordinal stage units")
+        note += " RawObservedAverage, RawFairM and RawFairZ use the declared original grades."
     if scores.StatusReason.eq("stat.mml.population_assumption_linked").any():
         note = "Unlinked groups. Do not compare their predictions. " + note
     return "Fair Average Scores", scores, note

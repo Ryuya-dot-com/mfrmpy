@@ -10,7 +10,7 @@ coverage certificate. Displaying a saved result never runs it implicitly.
 import numpy as np
 from scipy import sparse
 
-from . import engine, jmle_boundary, mml_estimated_sd_review as estimated_review, mml_fixed_sd_review as review, mml_joint, output_qualification, structural_intervals
+from . import anchor_prediction, engine, jmle_boundary, mml_estimated_sd_review as estimated_review, mml_fixed_sd_review as review, mml_joint, output_qualification, structural_intervals
 
 
 REASON = "stat.mml.general_numerical_review_unavailable"
@@ -35,10 +35,11 @@ def fit_auto(data, settings, progress):
             sensitivity.update({f"GH{q}:scaled_gradient", f"GH{q}:population_sd_stationarity"})
         refine = bool(failed) and failed <= sensitivity
         retry = refine and fine <= mml_joint.MAX_REVIEW_ORDER
+        passed = record["passed"] or record.get("anchor_prediction", False)
         attempts.append(dict(
             Rule="adaptive" if settings.get("adaptive_quadrature") else "fixed",
             Points=q, ComparisonPoints=fine if record.get("points") else None,
-            Passed=record["passed"], Action="refit" if retry else ("accepted" if record["passed"] else "stopped"),
+            Passed=passed, Action="refit" if retry else ("accepted" if passed else "stopped"),
             ScoreShift=checks.get("quadrature_score_shift", {}).get("value"),
             CovarianceChange=checks.get("full_covariance_change", {}).get("value"),
             PosteriorMeanChange=checks.get("posterior_mean_change", {}).get("value"),
@@ -67,6 +68,16 @@ def compute(result, *, retain_fixed=False):
                   continuous_reference_checked=False, coverage_qualified=False)
     try:
         config = result["config"]
+        if anchor_prediction.anchored(config):
+            rows, checks = anchor_prediction.assess(result)
+            checks.extend(_posterior_checks(rows, record))
+            # Never release general SEs or intervals from a conditional prediction check.
+            record.update(anchor_prediction=all(r["passed"] for r in checks),
+                          points=[r["points"] for r in rows], checks=checks,
+                          reason="; ".join(r["check"] for r in checks if not r["passed"])
+                                 or "Predictions conditional on fixed anchors only")
+            record["record_hash"] = engine.stable_json_fingerprint(record, 64)
+            return record
         if config.get("estimate_population_sd") and config.get("mml_engine") != "joint":
             return _compute_estimated_sd(result, record)
         prepared = review.prepare_fixed_sd_check(result)

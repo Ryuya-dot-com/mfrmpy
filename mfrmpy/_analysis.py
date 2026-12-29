@@ -10,6 +10,44 @@ from ._core import interval_reporting, measure_reporting, mml_support, plot_sele
 from ._core.figure_presentation import DEFAULT_PRESENTATION as _DEFAULT_PRESENTATION
 
 
+def _bayes_text(entry):
+    tables = entry["tables"]
+    design = tables["design"].iloc[0]
+    lines = [f"{design.Model} · Bayes · {design.Persons} persons · {design.Ratings} ratings"]
+    if design.Caution:
+        lines.append(f"Design cautions · {design.Caution}")
+    if entry["reason"]:
+        stage = "Sampling" if "sampling" in tables else "Design"
+        lines.append(f"{stage} · withheld · {entry['reason']}")
+        if "sampling" in tables:
+            row = tables["sampling"].iloc[0]
+            lines.append(f"Divergences {row.Divergences} · depth hits {row.DepthHits}. "
+                         "Inspect sampling, design and priors. Retain this attempt before refitting.")
+        else:
+            lines.append("No sampling. Review the design and assignment before fitting.")
+        return "\n".join(lines)
+    lines.append("Exploratory model-dependent posterior. Inspect sampling and prior sensitivity.")
+    lines.append("Positive severity means stricter scoring. Interpret the direction together with the credible limits.")
+    if "intervals" in tables:
+        for row in tables["intervals"].head(3).itertuples():
+            lines.append(f"{row.Facet} · {row.Contrast} = {row.Estimate:.3f} {row.Unit} · "
+                         f"{100*row.Level:g}% credible interval [{row.Lower:.3f}, {row.Upper:.3f}]")
+        if len(tables["intervals"]) > 3:
+            lines.append('See tables("intervals") for the remaining contrasts.')
+    if "variance" in tables:
+        lines.append('Population SDs in tables("variance") · Estimate is SD, MeanVariance is variance.')
+        for row in tables["variance"].head(4).itertuples():
+            lines.append(f"{row.Facet} SD = {row.Estimate:.3f} {row.Unit} · "
+                         f"{100*row.Level:g}% credible interval [{row.Lower:.3f}, {row.Upper:.3f}]")
+        lines.append("Positive SD limits alone do not establish heterogeneity.")
+    if "performances" in tables:
+        lines.append('Shared latent grades are in tables("performances").')
+    if "predictions" in tables:
+        lines.append('Use tables("predictions") for replicate ratings. Target distinguishes current '
+                     'and replacement levels. ExpectedPosition starts at zero. No independent accuracy check.')
+    return "\n".join(lines)
+
+
 class Analysis(dict):
     """A fitted or restored analysis. Use fit() or load_project() to create one.
 
@@ -22,25 +60,93 @@ class Analysis(dict):
         project.validate_analysis(self)
         if reason := project.input_refit_reason(self):
             return f"Refit required. {reason}"
+        if "bayes_analysis" in self:
+            return _bayes_text(self["bayes_analysis"])
         if "drift_analysis" in self:
             table = self["drift_analysis"]["table"]
             return (f"Rater drift · {table.Rater.nunique()} raters · {table.Occasion.nunique()} occasions · "
-                    f"{table.Ratings.sum()} ratings · conditional posterior smoothing")
+                    f"{table.Ratings.sum()} ratings · conditional posterior smoothing\n"
+                    f"States without local ratings · {table.Ratings.eq(0).sum()}. "
+                    'See tables("drift") for Status and ChangeSupport.\n'
+                    "Later ratings can inform earlier states. For a forecast use drift.predict_next "
+                    "with earlier ratings only and a calibration already available then.")
         if self["kind"] == "gd-analysis-v2":
             gd = self["gd_analysis"]["result"]
             if not gd.get("available"):
-                return f"G/D study · unavailable · {gd.get('reason_code', 'unknown')}"
-            coeff = gd.get("observed_coefficients") or {}
-            values = [f"{name} = {float(coeff[name]):.3f}" for name in ("G", "Phi")
-                      if pd.notna(coeff.get(name))]
-            return (f"G/D study · {gd['design']['n_observations']} observations\n"
-                    + (", ".join(values) or "Observed coefficients unavailable"))
+                reason = gd.get("reason_code") or "unknown"
+                return f"G/D study · unavailable · {reason}\n{gd.get('reason') or ''}".rstrip()
+            design = gd["design"]
+            lines = [f"G/D study · {design['n_observations']} observations"]
+            settings = self["gd_analysis"]["settings"]
+            if "score_cols" in settings:
+                weights = ", ".join(f"{key} {weight}" for key, weight in settings["composite_weights"].items())
+                lines.append(f"Composite · {weights}. Read the Composite row for the combined score.")
+                diagnostics = gd.get("multivariate", {}).get("component_diagnostics")
+                if diagnostics is not None and diagnostics.PositiveSemidefinite.eq(False).any():
+                    lines.append("Some component matrices are not positive semidefinite. "
+                                 "Inspect gd_component_diagnostics before planning.")
+            if settings.get("method") == "minque0":
+                lines.append(f"MINQUE(0) · omitted input rows = {design['n_omitted_rows']}.")
+                for child, parent in (settings.get("nesting") or {}).items():
+                    lines.append(f"{child} counts are per {parent}.")
+                if design.get("observed_coefficient_reason"):
+                    lines.append("Unequal replication. Pooled counts cannot define an observed balanced mean.")
+            values = [("Observed", design.get("observed_n", {}), gd.get("observed_coefficients") or {})]
+            plan = settings.get("selected_plan")
+            if plan and gd.get("selected_plan"):
+                values.append(("Projected", plan, gd["selected_plan"]))
+            for label, counts, coefficients in values:
+                estimates = [f"{key} = {float(coefficients[key]):.4f}" for key in ("G", "Phi")
+                             if pd.notna(coefficients.get(key))]
+                if not estimates:
+                    lines.append(f"{label} coefficients unavailable")
+                    continue
+                size = ", ".join(f"{key} {n}" for key, n in counts.items())
+                lines.append(f"{label} ({size}) · " + ", ".join(estimates))
+            lines.append("G concerns relative ranking. Phi concerns absolute decisions.")
+            if plan and gd.get("selected_plan"):
+                lines.append("Projected values predict a future design under comparable sampling. No change was measured.")
+            components = gd["variance_components"]
+            if "RawVariance" in components and components.RawVariance.lt(0).any():
+                lines.append("Negative variance estimates detected. Check the component table before planning.")
+            if "score_cols" in settings or settings.get("method") == "minque0":
+                lines.append("G and Phi intervals are unavailable for this design.")
+            lines.append("Point estimates only here. Check the tables for assumptions and uncertainty.")
+            return "\n".join(lines)
         result = self["result"]
         cfg = result["config"]
         state = output_qualification.run_qualification_state(result)
-        lines = [f"{cfg['model']} · {cfg['method']} · {cfg['n_person']} persons · "
+        unit = self.get("fit_settings", {}).get("person_col")
+        units = f"{unit} IDs" if unit and unit != "Person" else "persons"
+        lines = [f"{cfg['model']} · {cfg['method']} · {cfg['n_person']} {units} · "
                  f"{len(result['prep']['data'])} ratings",
                  ", ".join(f"{f} ({len(cfg['facet_levels'][f])})" for f in cfg["facet_names"])]
+        lines[0] += f" · mfrmpy {self['source'].get('mfrmpy_version', 'unknown')}"
+        if cfg.get("model") == "PCM":
+            lines.append(f"Separate steps by {cfg['step_facet']} · "
+                         'see tables("steps") for centered offsets in logits.\n'
+                         "Check CIUse. A screening_only band is exploratory. A withheld band is unavailable.")
+        if "joint_analysis" in self:
+            title, table, _ = self.tables("joint")[0]
+            lines.append(f"{title} · separate fit. A positive interaction raises expected coded scores, holding the main effects fixed.")
+            if "CIEligible" not in table:
+                lines.append(f"Joint result withheld · {table.iloc[0].Reason}")
+            else:
+                diff = table.loc[table.Kind.eq("difference")]
+                for row in diff.itertuples():
+                    lines.append(f"{row.Target} · interaction contrast only. Total effects include main effects.")
+                held = table.loc[~table.CIEligible]
+                if not held.empty:
+                    lines.append(f"Joint intervals withheld for {len(held)} of {len(table)} rows. "
+                                 'Inspect Reason in tables("joint") before reporting.')
+                lines.append("Numerical eligibility alone cannot establish interval coverage.")
+        if scale := self.get("rating_scale"):
+            lines.append(f"Ordinal positions for raw grades {scale['rating_levels'] or 'as entered'} · "
+                         f"{sum(scale['missing_counts'])} coded missing")
+        if rule := self.get("rating_selection"):
+            lines.append(f"Second-rating selection · {rule}")
+            if rule != "planned":
+                lines.append("Withhold comparison decisions. Review assignment and losses on the full roster.")
         if cfg["method"] == "MML" and (reason := mml_support.Locations(result).reason):
             lines.append(mml_support.MESSAGES[reason])
         gap = ""
@@ -57,10 +163,22 @@ class Analysis(dict):
             lines.append(state["formal_hold_message"].split(". ")[0])
         if state["formal_hold_reason"] == output_qualification.MML_DISCONNECTED_HOLD_REASON:
             lines.append("Do not compare unlinked groups using coefficients or Fair Average scores.")
+        if entry := self.get("anchor_calibration"):
+            info = ("withheld. " + entry["reason"] if entry["reason"] else
+                    entry["method"] + " · see person_scores")
+            lines.append("External calibration only · " + info)
         lines.append("Exploratory use only")
         if "rater_dff" in self:
             row, _ = rater_dff.report(self)
             lines.append(f"Group DFF · {row['Target']} · {row['Status']} · {row['Reason']}".rstrip(" ·"))
+            if row["Estimate"] is not None:
+                lines.append(f"Relative severity change = {row['Estimate']:.3f} logits. "
+                             "The difference alone cannot identify which rater changed.")
+            if row["Lower"] is None:
+                lines.append("No group contrast interval. A point alone cannot establish a difference from zero or a threshold.")
+            else:
+                lines.append(f"Model-based {100*row['CI_Level']:g}% interval "
+                             f"[{row['Lower']:.3f}, {row['Upper']:.3f}]. Check both reference values when supplied.")
         if "anchor_sensitivity" in self:
             entry = anchor_sensitivity.reporting_entry(self)
             rows = entry["scenarios"]
@@ -117,14 +235,16 @@ class Analysis(dict):
                  gd_settings=None, progress=None):
         """Return an analysis with selected outputs added; keep the source intact.
 
-        Choose measures, agreement, scorefile or pca. For Fair Average and
-        reliability, use the result of ``diagnose(outputs="measures")``.
+        Choose measures, agreement, scorefile or pca. Table names such as
+        fair_average and reliability also select their shared calculation.
         The standard selection includes the first three and any explicitly
         requested PCA. Already computed sections are reused.
         For interval_requests give a facet and either a difference pair or a
         contrasts mapping of names to zero-sum severity weights. Select the
         resulting tables with kind="intervals" and plots with kind="interval".
         """
+        if "bayes_analysis" in self:
+            raise ValueError("Bayesian diagnostics are included at fit time. Use tables('sampling') after sampling")
         if isinstance(outputs, str) and outputs == "standard":
             outputs = basic_analysis.standard_outputs(self.get("fit_settings", {}))
         out = desktop_analysis.complete_requests(
@@ -135,6 +255,9 @@ class Analysis(dict):
     @jmle_boundary.reuse_calibration_rank
     def tables(self, kind=None):
         """Return (title, DataFrame, interpretation note) tuples without refitting.
+
+        Bayesian fits add "sampling", "variance", "performances" and
+        optional "predictions" where applicable. Check "design" first.
 
         Explicitly requesting pending diagnostics warns and returns only
         available tables. To compute the Fair Average table, use
@@ -156,12 +279,31 @@ class Analysis(dict):
         avail_tables, interval_frames = table_selection.table_overview(self)
         avail_plots = ", ".join(plot_selection.available_plot_kinds(self))
         inventory = [("AvailableTables", avail_tables), ("AvailablePlots", avail_plots)]
+        if scale := self.get("rating_scale"):
+            inventory.extend([("RatingLevels", str(scale["rating_levels"])),
+                              ("MissingCodes", str(scale["missing_codes"])),
+                              ("CodedMissing", str(scale["missing_counts"]))])
+        if entry := self.get("anchor_calibration"):
+            inventory.extend([("AnchorCalibration", entry["status"]), ("CalibrationSource", entry["source"]),
+                              ("CalibrationMethod", entry["method"]), ("CalibrationInput", entry["mode"]),
+                              ("CalibrationRefits", str(entry["refits"])), ("CalibrationHold", entry["reason"])])
+        if rule := self.get("rating_selection"):
+            inventory.append(("RatingSelection", rule))
         if avail_plots:
             try:
                 distribution("matplotlib")
             except PackageNotFoundError:
                 inventory.append(("PlotRequirement", plot_selection.FIGURES_HINT))
 
+        if "bayes_analysis" in self:
+            entry = self["bayes_analysis"]
+            return pd.DataFrame([
+                ("Workflow", "Bayesian facets"), ("AnalysisID", self["analysis_id"]),
+                ("Status", entry["status"]), ("Reason", entry["reason"]),
+                ("Caution", entry["tables"]["design"].iloc[0].Caution),
+                ("SupportsFormalInference", "False"), ("CoverageQualified", "False"),
+                *((k, str(v)) for k, v in entry["settings"].items()), *inventory,
+            ], columns=["Field", "Value"])
         if "drift_analysis" in self:
             table = self["drift_analysis"]["table"]
             return pd.DataFrame([
@@ -200,6 +342,11 @@ class Analysis(dict):
                 ("PhiIntervalStatus", ci.get("observed", {}).get("Phi_interval_status", "withheld")),
                 *inventory,
             ]
+            if avail and gd_cfg.get("selected_plan"):
+                plan = gd_res.get("selected_plan") or {}
+                rows.append(("SelectedPlan", str(gd_cfg["selected_plan"])))
+                rows.extend((f"Projected{k}", f"{float(plan[k]):.4f}" if pd.notna(plan.get(k)) else "")
+                            for k in ("G", "Phi"))
             if "score_cols" in gd_cfg:
                 diagnostics = gd_res.get("multivariate", {}).get("component_diagnostics")
                 rows.extend([("ScoreColumns", ", ".join(gd_cfg["score_cols"])),
@@ -356,6 +503,8 @@ class Analysis(dict):
         No estimator is rerun to draw results.
         """
         project.validate_analysis(self)
+        if "bayes_analysis" in self:
+            raise ValueError("Bayesian facet results are available as tables only")
         if kind is None:
             kind = {"gd-analysis-v2": "gd", "drift-analysis-v1": "drift"}.get(self["kind"], "wright")
         from mfrmpy._core.desktop_outputs import analysis_figure

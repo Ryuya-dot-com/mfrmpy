@@ -12,7 +12,8 @@ from mfrmpy._core import basic_analysis as basic, bias_analysis as bias, engine,
 from mfrmpy._core import generalizability as gd, gd_intervals, multivariate_gd, unbalanced_gd, project, structural_intervals as intervals, joint_interaction as joint
 from mfrmpy._core import anchor_sensitivity, contrast_intervals, design_formula, interval_precision, jmle_boundary, rater_dff
 from mfrmpy._core._resources import metric_note
-from . import interval_reporting, measure_reporting, mml_support
+from .._rubric import prepare, retained_selection, selection_rule
+from . import interval_reporting, measure_reporting, mml_support, prediction_calibration
 from .interval_reporting import category_gap as category_gap, interval_text as _interval_text
 from mfrmpy._core._selection import (
     WEIGHT_NOTE, WEIGHT_NOTE_JA, column_issue, ignored_weight, names, outside_rubric, rating_frame,
@@ -1281,13 +1282,17 @@ def _resolve_facet_design(data, settings, *, joint_settings=None):
     settings.update(facet_cols=record["facet_cols"], design=record)
 
 
-def _paired_jmle_screen(screen, persons, raters, scores):
+def _paired_jmle_screen(screen, persons, raters, scores, selection):
     """Analytic profile for the two-observation binary, unrestricted-person case."""
     pairs = pd.DataFrame(dict(p=persons.to_numpy(), r=raters.to_numpy(), y=scores.to_numpy()))
     if pairs.duplicated(["p", "r"]).any():
         return
     panel = pairs.pivot(index="p", columns="r", values="y")
-    x, y = panel.to_numpy().T
+    complete = panel.dropna()
+    partial = len(panel)-len(complete)
+    screen.update(complete_pairs=len(complete), incomplete_pairs=partial,
+                  hold_reason=selection_rule(selection, partial > 0))
+    x, y = complete.to_numpy().T
     a, b = int((x < y).sum()), int((x > y).sum())
     gap = float(np.log(a/b)) if a and b else None
     screen.update(paired_binary_candidate=True, recommendation="paired_rater_interval",
@@ -1295,16 +1300,31 @@ def _paired_jmle_screen(screen, persons, raters, scores):
                   conditional_gap=gap, profile_jmle_gap=2*gap if gap is not None else None)
 
 
+def _save_notice(issues, *, ready):
+    if not ready or not issues:
+        return ""
+    return (" Default project saving is blocked by " + ", ".join(issues)
+            + ". Before fitting, check for omitted facets. Read only required columns, "
+              "review unused categories and metadata, and reset the row index.")
+
+
 def check_design(
     data,
     *,
     workflow="mfrm",
+    random=None,
+    hierarchy=None,
+    population_sd=None,
     person_col=None,
     facet_cols=None,
     design=None,
     score_col=None,
     rating_min=None,
     rating_max=None,
+    rating_levels=None,
+    missing_codes=None,
+    selection=None,
+    model=None,
     step_facet=None,
     noncenter_facet="Person",
     positive_facets=None,
@@ -1314,8 +1334,20 @@ def check_design(
     person=None,
     facets=None,
     score=None,
+    interval_requests=None,
 ) -> dict:
     """Check MFRM connectivity, structural rank and category support or G/D balance.
+
+    For an additive MFRM, reuse the same interval_requests list of facet
+    pairs in check_design and fit. Inspect summary and comparisons before
+    fitting. The assignment check alone cannot qualify an interval.
+    Reuse model="PCM" and step_facet together for criterion-specific steps,
+    or model="RSM" for common steps. Omitting model preserves the original
+    design check. Provide estimator options only to fit.
+
+    Supply random or hierarchy to screen a Bayesian facet design without
+    running a sampler. Check the exact assignment rank, shared grades and
+    replicated levels. An accepted plan still depends on the stated priors.
 
     For MFRM, ``design=`` accepts the same facet formula as ``fit()``,
     including JMLE interaction terms in the structural rank audit. With
@@ -1338,7 +1370,41 @@ def check_design(
     f_cols = resolved.get("facet_cols")
     s_col = resolved.get("score_col")
 
+    if model is not None:
+        if workflow != "mfrm":
+            raise ValueError("model is available for the MFRM workflow only")
+        basic._check_model_steps(model, step_facet, () if f_cols is None else f_cols)
+    if interval_requests and (workflow != "mfrm" or random is not None or hierarchy is not None
+                              or resolved.get("facet_interactions") or resolved.get("dummy_facets")):
+        raise ValueError("Pair checks require an additive MFRM design without random facets or hierarchy")
+    if random is not None or hierarchy is not None:
+        from . import bayes_facets
+        if (workflow != "mfrm" or noncenter_facet != "Person"
+                or any(v is not None for v in (step_facet, positive_facets, anchors, group_anchors, gd_settings))):
+            raise ValueError("Bayesian facet checks require an additive, unanchored RSM design")
+        resolved.update(rating_min=rating_min, rating_max=rating_max,
+                        population_sd="fixed" if population_sd is None else population_sd)
+        plan = bayes_facets._prepare(data, resolved, random, hierarchy, None, rating_levels,
+                                     missing_codes, selection)
+        audit = plan["audit"]
+        used = [p_col, *f_cols, s_col]
+        if hierarchy:
+            used.append(hierarchy["performance"])
+        issues = project.input_save_issues(data, used)
+        summary = (f"{audit['Model']} · {audit['Units']} units · {audit['SharedUnits']} shared. "
+                   + ("Design withheld · " + audit["Reason"] if audit["Reason"]
+                      else "Design screen passed. Check sampling and priors separately."))
+        if audit["Caution"]:
+            summary += " Design cautions · " + audit["Caution"]
+        return dict(workflow="mfrm", method="Bayes", ok=not audit["Reason"],
+                    status=audit["Status"], reason=audit["Reason"], design=audit,
+                    save_input_issues=issues,
+                    summary=summary + _save_notice(issues, ready=not audit["Reason"]))
+    if population_sd is not None:
+        raise ValueError("Design checks for population_sd require random or hierarchy")
     if workflow == "gd":
+        if any(x is not None for x in (rating_levels, missing_codes, selection)):
+            raise ValueError("Rating scale and selection settings require the MFRM workflow")
         if gd_settings is not None:
             _check_gd_keys(gd_settings)
         cfg = dict(gd_settings or {})
@@ -1374,7 +1440,7 @@ def check_design(
                         reason_code=reason, design=design, observed_n=design.get("observed_n", {}),
                         estimation=audit, excluded_rows=excluded, score_columns=design["score_columns"],
                         save_input_issues=save_issues,
-                        summary=unbalanced_gd.REASONS.get(reason, "MINQUE(0) covariance components are identifiable; intervals remain withheld."),
+                        summary=unbalanced_gd.REASONS.get(reason, "MINQUE(0) covariance components are identifiable; intervals remain withheld.") + _save_notice(save_issues, ready=not reason),
                         summary_ja="成分の識別監査を実施しました。観測配置と欠測処理、D配置の指定を確認してください。")
         if "score_cols" in cfg:
             _, design, reason = multivariate_gd.prepare(data, cfg)
@@ -1388,7 +1454,7 @@ def check_design(
                         save_input_issues=save_issues,
                         summary_ja=("全ての得点が同じ完全均衡交差セルにそろっています。" if not reason
                                     else "多変量G/Dの入力を確認してください：" + reason),
-                        summary=gd._GD_INPUT_REASONS.get(reason, "All scores share the same complete balanced crossed cells."))
+                        summary=gd._GD_INPUT_REASONS.get(reason, "All scores share the same complete balanced crossed cells.") + _save_notice(save_issues, ready=not reason))
         obj_col = cfg["object_facet"]
         rf_cols = cfg["random_facets"]
         sc_col = cfg["score_col"]
@@ -1425,10 +1491,12 @@ def check_design(
             extra_facets=list(prev["extra_facets"]),
             zero_variance_levels=zv_map,
             save_input_issues=save_issues,
-            summary=summary_en,
+            summary=summary_en + _save_notice(save_issues, ready=prev["ok"]),
             summary_ja=str(prev["summary_ja"]),
         )
 
+    selection = retained_selection(data, selection)
+    data, rating_min, rating_max, scale = prepare(data, s_col, rating_min, rating_max, rating_levels, missing_codes)
     bounds = None
     if (rating_min is None) != (rating_max is None):
         raise ValueError("Specify both rating_min and rating_max together, or omit both")
@@ -1496,9 +1564,9 @@ def check_design(
                     and not resolved.get("dummy_facets") and not prev.get("repeated_cell_rows")):
                 raters = retained[f_list[0]].astype(str).str.strip()
                 raw = pd.to_numeric(retained[s_col], errors="coerce")
-                if (bounds == (0, 1) and sizes.eq(2).all()
+                if (bounds == (0, 1) and sizes.le(2).all()
                         and raters.nunique() == 2 and raw.isin([0, 1]).all()):
-                    _paired_jmle_screen(sparse_jmle, persons, raters, raw)
+                    _paired_jmle_screen(sparse_jmle, persons, raters, raw, selection)
                 elif (raters.nunique() >= 2 and raw.between(0, bounds[1]).all()
                       and raw.eq(raw.round()).all()):
                     spread = raw.groupby(persons).transform("nunique")
@@ -1518,12 +1586,16 @@ def check_design(
                                    "with few observations can bias severity differences.")
                     summary_ja += " 評価者ごとの不一致作品数を確認してください。共通尺度では補助評価者の合計に条件付けられます。"
             if sparse_jmle["paired_binary_candidate"]:
+                if sparse_jmle["hold_reason"]:
+                    summary_en += " Inference withheld. Check how second ratings were selected and retained."
+                    summary_ja += " 追加採点の選択と保存条件を確認するまで推論は保留です。"
                 summary_en += (" With only two binary ratings per person, JMLE can overstate severity "
                                "differences. Consider paired_rater_interval for independent works "
                                "after checking common scoring and directional retention.")
                 summary_ja += " 二値2評定ではJMLEが厳しさの差を過大に推定し得ます。独立性・共通尺度・保存条件を確認し、paired_rater_interval を検討してください。"
             elif sizes.le(2).any():
-                summary_en += (" Some persons have at most two ratings. Check incidental-parameter "
+                summary_en += (f" {sparse_jmle['at_most_two']} of {len(sizes)} {p_col} IDs have at most two ratings. "
+                               "Check incidental-parameter "
                                "bias before using JMLE contrasts. Compare population assumptions for MML.")
                 summary_ja += " 2評定以下の対象があります。JMLEの偏りとMMLの母集団仮定を確認してください。"
         for col_label, col_name in [("Person", p_col), *[(f, f) for f in f_list]]:
@@ -1577,11 +1649,11 @@ def check_design(
             summary_ja += "全評定が最低点または満点で能力に制約のない対象者を除くと、JMLEでは一部の効果を識別できません。"
     used_mfrm = [c for c in (p_col, s_col, *f_cols_list) if c is not None]
     save_issues = project.input_save_issues(original_data, used_mfrm) if isinstance(original_data, pd.DataFrame) else []
-    return dict(
+    result = dict(
         workflow="mfrm",
         ok=bool(conn_ok and cat_ok and calibration_ok),
         jmle_calibration=calibration,
-        jmle_sparsity=sparse_jmle,
+        jmle_sparsity=sparse_jmle, rating_scale=scale, selection=selection,
         connectivity_ok=conn_ok,
         category_support_ok=cat_ok,
         status=status,
@@ -1604,15 +1676,34 @@ def check_design(
         summary=summary_en,
         summary_ja=summary_ja,
     )
+    if interval_requests:
+        from .rater_contrast import _check_requested_pairs
+        requests = _interval_requests(interval_requests, f_cols_list, "MML")
+        # Share the encoded ratings and endpoints. Preserve the raw rubric once on result.
+        _check_requested_pairs(result, requests, original_data, step_facet=step_facet, person=p_col, facets=f_cols_list,
+                               score=s_col, rating_min=rating_min, rating_max=rating_max,
+                               selection=selection, noncenter_facet=norm_nc, positive_facets=norm_pos,
+                               anchors=anchors, group_anchors=group_anchors)
+    result["summary"] += _save_notice(save_issues, ready=result["ok"])
+    return result
 
 
 def run_analysis(data, *, workflow="mfrm", bias_requests=None, interval_requests=None,
-                 gd_settings=None, drift_settings=None, joint_settings=None, progress=None, outputs=None, **fit_settings):
+                 gd_settings=None, drift_settings=None, joint_settings=None, progress=None, outputs=None,
+                 rating_levels=None, missing_codes=None, selection=None, anchor_calibration=None,
+                 random=None, hierarchy=None, control=None, **fit_settings):
     """Compute once in a worker and archive settings, failure states and provenance.
 
     An unsupported G/D design is a retained unavailable result. Interval review
     failures do not discard a fitted calibration or silently refit it.
     """
+    if anchor_calibration is not None and (workflow != "mfrm" or fit_settings.get("method") != "MML"):
+        raise ValueError("anchor_calibration requires MML and anchored levels")
+    if workflow != "mfrm" and any(x is not None for x in (rating_levels, missing_codes, selection)):
+        raise ValueError("Rating scale and selection settings require the MFRM workflow")
+    if gd_settings is not None and (rating_levels is not None or missing_codes is not None):
+        raise ValueError("Run an observed-score G/D study separately on its intended score scale")
+    selection = retained_selection(data, selection)
     request_progress = progress
     progress = progress or (lambda phase: None)
     if not isinstance(data, pd.DataFrame):
@@ -1622,7 +1713,26 @@ def run_analysis(data, *, workflow="mfrm", bias_requests=None, interval_requests
     if drift_settings is not None and workflow != "drift":
         raise ValueError("drift_settings requires workflow='drift'")
     gd_settings = _gd_settings(gd_settings) if gd_settings is not None else None
-    if workflow == "drift":
+    if fit_settings.get("method") == "Bayes":
+        from . import bayes_facets
+        if (workflow != "mfrm" or gd_settings is not None or joint_settings is not None or bias_requests
+                or (outputs and set([outputs] if isinstance(outputs, str) else outputs)-{"measures", "predictions"})):
+            raise ValueError("Bayes accepts only measures and predictions without other workflows")
+        opts = _resolve_column_aliases(fit_settings)
+        _resolve_facet_design(data, opts)
+        plan = bayes_facets._prepare(data, opts, random, hierarchy, control, rating_levels,
+                                     missing_codes, selection, interval_requests)
+        if outputs and "predictions" in outputs:
+            plan["settings"]["predictions"] = True
+        progress("bayesian facets")
+        entry = bayes_facets._fit(plan)
+        analysis = dict(kind="bayes-facets-v1", analysis_id=project.bayes_identity(data, entry["settings"]),
+                        created_at=datetime.now(timezone.utc).isoformat(), source=basic._source_versions(),
+                        input_data=data.copy(deep=True), bayes_analysis=entry,
+                        scope=dict(includes_input=True, optimizer_checkpoint=False, mfrm_fitted=True))
+    elif any(x is not None for x in (random, hierarchy, control)):
+        raise ValueError("random, hierarchy and control require method='Bayes'")
+    elif workflow == "drift":
         from . import drift
         if (fit_settings or bias_requests or interval_requests or joint_settings is not None
                 or gd_settings is not None or outputs or outputs is None):
@@ -1645,6 +1755,10 @@ def run_analysis(data, *, workflow="mfrm", bias_requests=None, interval_requests
     else:
         fit_settings = _resolve_column_aliases(fit_settings)
         _resolve_facet_design(data, fit_settings, joint_settings=joint_settings)
+        data, low, high, scale = prepare(data, fit_settings.get("score_col"), fit_settings.get("rating_min"),
+                                         fit_settings.get("rating_max"), rating_levels, missing_codes)
+        if rating_levels is not None:
+            fit_settings.update(rating_min=low, rating_max=high)
         required = {"person_col": "person", "facet_cols": "facets (or design)", "score_col": "score",
                     "rating_min": "rating_min", "rating_max": "rating_max"}
         missing = [name for key, name in required.items() if key not in fit_settings]
@@ -1669,8 +1783,15 @@ def run_analysis(data, *, workflow="mfrm", bias_requests=None, interval_requests
             # Fit once to the precision needed for the independent score check.
             fit_settings.setdefault("reltol", 1e-11)
         joint_settings = joint.settings(joint_settings, facets, fit_settings.get("method", "JMLE"))
+        if anchor_calibration is not None and outputs is not None:
+            outputs = [*basic._output_names(outputs), "measures"]
         analysis = basic.run_basic_analysis(data, **fit_settings, progress=progress, outputs=outputs,
-                                            _joint_requested=joint_settings is not None)
+                                            _joint_requested=joint_settings is not None,
+                                            _rating_scale=scale, _selection=selection)
+        if anchor_calibration is not None:
+            analysis["anchor_calibration"] = prediction_calibration.propagate(
+                analysis, anchor_calibration, data, fit_settings, progress)
+            analysis["content_fingerprint"] = project.content_fingerprint(analysis)
         return complete_requests(analysis, bias_requests=biases, interval_requests=requested_intervals,
                                  gd_settings=gd_settings, joint_settings=joint_settings, progress=request_progress)
     analysis["content_fingerprint"] = project.content_fingerprint(analysis)
@@ -1699,6 +1820,8 @@ def complete_requests(analysis, *, bias_requests=None, interval_requests=None,
     Bias cells and joint models perform their documented separate fits.
     The source envelope and its previously saved sections remain unchanged.
     """
+    if gd_settings is not None and analysis.get("rating_scale"):
+        raise ValueError("Run an observed-score G/D study separately on its intended score scale")
     if progress is not None:
         progress = _checked_progress(analysis, progress)
     if not any((bias_requests, interval_requests, gd_settings is not None, joint_settings is not None)):
@@ -1766,7 +1889,7 @@ def complete_requests(analysis, *, bias_requests=None, interval_requests=None,
         else:
             try:
                 record = intervals.compute_structural_intervals(
-                    analysis["result"], comparison_cache=comparison_cache, **settings)
+                    analysis["result"], comparison_cache=comparison_cache, **{k: v for k, v in settings.items() if k not in ("work_facets", "allocation")})
                 entry = dict(record=record, status="computed", reason="")
             except ValueError as exc:
                 reason = contrast_intervals.level_error(cfg, settings) or str(exc)
@@ -1916,12 +2039,18 @@ def current_additional_tables(analysis, *, extended: bool = False, include=None,
         scores = measure_reporting.fair_scores(analysis) if scale or show_fair or show_people else None
         report = _measures or measure_reporting.MeasureReport(analysis["result"], analysis.get("diagnostics"))
         if show_people and scores is not None:
-            tables.append(measure_reporting.person_score_table(report, scores))
+            table = measure_reporting.person_score_table(report, scores)
+            if "anchor_calibration" in analysis:
+                table = prediction_calibration.display(analysis["anchor_calibration"], table, person=True)
+            tables.append(table)
         if scale:
             if scaled := measure_reporting.rescaled_table(report, scores, *scale):
                 tables.append(scaled)
         if show_fair and scores is not None:
-            tables.append(measure_reporting.fair_average_table(scores, analysis["result"]["config"]))
+            table = measure_reporting.fair_average_table(scores, analysis["result"]["config"])
+            if "anchor_calibration" in analysis:
+                table = prediction_calibration.display(analysis["anchor_calibration"], table, person=False)
+            tables.append(table)
     if any(include(title) for title in ("Residual PCA: Eigenvalues and Stability", "Residual PCA: First-Contrast Loadings")):
         tables.extend(_pca_tables(analysis))
     return [(title, frame, note) for title, frame, note in tables if include(title)]
@@ -1953,6 +2082,9 @@ def current_tables(analysis, *, include=None):
     """Unified core-only qualified table list across MFRM and standalone G/D."""
     project.validate_analysis(analysis)
     include = include or (lambda title: True)
+    if "bayes_analysis" in analysis:
+        from . import bayes_facets
+        return bayes_facets._report(analysis["bayes_analysis"], include)
     if "drift_analysis" in analysis:
         from . import drift
         return [(drift.TITLE, analysis["drift_analysis"]["table"].copy(), drift.NOTE)] if include(drift.TITLE) else []

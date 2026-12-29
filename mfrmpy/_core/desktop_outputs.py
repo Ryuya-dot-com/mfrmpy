@@ -60,6 +60,8 @@ DIAGNOSTIC_GUIDES = {
 
 def request_settings(analysis):
     """The saved calculation request, independent of view choices."""
+    if 'bayes_analysis' in analysis:
+        return analysis['bayes_analysis']['settings']
     if 'drift_analysis' in analysis:
         return dict(workflow='drift', drift_settings=analysis['drift_analysis']['settings'])
     if analysis['kind'] == 'gd-analysis-v2':
@@ -441,7 +443,7 @@ def _contrast_figure(analysis, entry, view, presentation):
         paired = frame.copy()
         finite = paired.ConditionalStatus.eq("finite")
         paired["CIEligible"] = finite
-        paired["Use"] = np.where(finite, "Conditional", "Withheld")
+        paired["Use"] = np.where(finite, paired.ConditionalUse, "Withheld")
         paired["Reason"] = [interval_reporting.conditional_text(r) for r in frame.itertuples()]
         for column in ("Estimate", "Lower", "Upper"):
             paired[column] = paired.get("Conditional" + column, np.nan)
@@ -458,7 +460,8 @@ def _contrast_figure(analysis, entry, view, presentation):
             label += " (fixed)"
         label = textwrap.fill(label, 23, break_on_hyphens=False)
         if hasattr(row, "Estimator"):
-            label += "\n" + ("Conditional · exact" if row.Estimator == "Conditional" else "JMLE · exploratory")
+            conditional = "Conditional · exploratory" if row.SelectionHold else "Conditional · exact"
+            label += "\n" + (conditional if row.Estimator == "Conditional" else "JMLE · exploratory")
         support = getattr(row, "AssignmentSupport", "")
         if support == "population_dependent":
             label += "\n(common population\nrequired)"
@@ -1999,7 +2002,9 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
     gd_swap = (view.get('gd_swap') == '1') if gd_swap is None else bool(gd_swap)
     tables = current_tables(analysis)
     escape = html.escape
-    if 'drift_analysis' in analysis:
+    if 'bayes_analysis' in analysis:
+        title = 'Bayesian facet analysis'
+    elif 'drift_analysis' in analysis:
         title = 'Rater drift across occasions on calibrated works'
     elif analysis['kind'] == 'gd-analysis-v2':
         title = 'Generalizability and decision studies of observed scores'

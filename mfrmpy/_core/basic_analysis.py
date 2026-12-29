@@ -251,18 +251,25 @@ def standard_outputs(settings):
     return outputs + ("pca",) if settings.get("compute_pca") else outputs
 
 
+# Computation, pending-table warnings and selection use one inventory.
+DIAGNOSTIC_TABLES = {
+    "measures": {"measures", "fair_average", "reliability", "person_scores"},
+    "agreement": {"agreement_summary", "pairwise_agreement"},
+    "pca": {"pca"},
+}
+_TABLE_OUTPUT = {kind: output for output, kinds in DIAGNOSTIC_TABLES.items() for kind in kinds}
+
+
 def _output_names(outputs):
     names = [outputs] if isinstance(outputs, str) else list(outputs)
-    for name in names:
-        if isinstance(name, str) and name in {"fair_average", "reliability"}:
-            raise ValueError(f"{name!r} is a table. Use outputs='measures', then call "
-                             f".tables({name!r}) on the returned analysis.")
-        if not isinstance(name, str) or name not in {"measures", "agreement", "scorefile", "pca"}:
+    for i, name in enumerate(names):
+        if not isinstance(name, str) or (name not in _TABLE_OUTPUT and name not in {"agreement", "scorefile"}):
             raise ValueError(f"Unknown output {name!r}. Use 'measures', 'agreement', 'scorefile' or 'pca'.")
+        names[i] = _TABLE_OUTPUT.get(name, name)
     return names
 
 
-def _finish_analysis(result, data, settings, progress, *, outputs=None):
+def _finish_analysis(result, data, settings, progress, *, outputs=None, rating_scale=None, selection=None):
     compute_pca = bool(settings.get("compute_pca", False))
     umean = float(settings.get("umean", 0.0))
     uscale = float(settings.get("uscale", 1.0))
@@ -290,6 +297,8 @@ def _finish_analysis(result, data, settings, progress, *, outputs=None):
         "scope": {"includes_input": True, "optimizer_checkpoint": False,
                   "pca": compute_pca, "marginal_fit": False, "bias_refits": False},
     }
+    if rating_scale or selection is not None:
+        analysis.update(rating_scale=rating_scale, rating_selection=selection)
     if outputs is not None:
         analysis["kind"] = "mfrm-analysis-v3"
         analysis["computed_outputs"] = []
@@ -357,7 +366,8 @@ def complete_analysis(analysis, *, outputs=("measures", "agreement", "scorefile"
         progress("tables")
         out["report_tables"] = engine.calc_facets_report_tbls(
             out["result"], diagnostics, umean=float(analysis["fit_settings"].get("umean", 0.)),
-            uscale=float(analysis["fit_settings"].get("uscale", 1.)))
+            uscale=float(analysis["fit_settings"].get("uscale", 1.)),
+            rating_levels=(analysis.get("rating_scale") or {}).get("rating_levels"))
     if "scorefile" in needed:
         progress("scorefile")
         out["scorefile"] = engine.compute_scorefile(out["result"], obs=obs, probs=probs)
@@ -384,6 +394,15 @@ def require_fixed_population(sd, *, estimate_sd, estimate_mean):
         raise ValueError("Joint interactions require a fixed N(0,1) population")
 
 
+def _check_model_steps(model, step_facet, facet_cols):
+    if model not in {"RSM", "PCM"}:
+        raise ValueError(f"Unknown model {model!r}. Use 'RSM' or 'PCM'.")
+    if model == "PCM" and step_facet not in facet_cols:
+        raise ValueError("PCM requires an explicitly selected step facet")
+    if model == "RSM" and step_facet is not None:
+        raise ValueError("RSM uses common steps; do not select a PCM step facet")
+
+
 _DEFAULT_TOLERANCE = object()
 
 
@@ -397,7 +416,7 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
                        anchors=None, group_anchors=None, design=None,
                        facet_interactions=None, dummy_facets=None,
                        compute_pca=False, umean=0.0, uscale=1.0, progress=None, outputs=None,
-                       _joint_requested=False):
+                       _joint_requested=False, _rating_scale=None, _selection=None):
     """Fit and retain qualified tables. Failure/unknown termination stays so.
 
     Progress identifies phases, not a fabricated percentage. A desktop worker
@@ -430,8 +449,7 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
     if not _is_int(maxit) or int(maxit) < 1 or isinstance(reltol, (bool, np.bool_)) or not np.isfinite(reltol) or float(reltol) <= 0:
         raise ValueError("Invalid iteration limit or stopping tolerance")
     maxit, reltol = int(maxit), float(reltol)
-    if model not in {"RSM", "PCM"}:
-        raise ValueError(f"Unknown model {model!r}. Use 'RSM' or 'PCM'.")
+    _check_model_steps(model, step_facet, facet_cols)
     if method not in {"JMLE", "MML"}:
         raise ValueError(f"Unknown method {method!r}. Use 'JMLE', 'MML' or 'FACETS'.")
     if not isinstance(keep_original, (bool, np.bool_)) or not bool(keep_original):
@@ -450,10 +468,6 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
     if method != "MML" and (mml_engine is not None or population_mean != "auto" or population_sd != "fixed"):
         raise ValueError("Population and MML engine options require method='MML'")
     keep_original = True
-    if model == "PCM" and step_facet not in facet_cols:
-        raise ValueError("PCM requires an explicitly selected step facet")
-    if model == "RSM" and step_facet is not None:
-        raise ValueError("RSM uses common steps; do not select a PCM step facet")
     if isinstance(population_prior_sd, (bool, np.bool_)) or not np.isfinite(population_prior_sd) or float(population_prior_sd) <= 0:
         raise ValueError("MML requires at least three quadrature points and a positive finite fixed SD")
     quad_defaulted = False
@@ -548,9 +562,15 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
                 reltol = 1e-11
         if mean_mode == "auto":
             mean_mode = "estimate" if anchored_facets else "fixed_zero"
-        if auto and (mean_mode != "fixed_zero" or norm_anchors or norm_groups or norm_dummy
-                     or _joint_requested):
-            raise ValueError("Automatic quadrature requires ordinary unanchored MML with fixed zero mean")
+        if anchored_facets and not norm_dummy and not _joint_requested:
+            if default_tolerance:
+                reltol = 1e-11
+            if not quad_specified:
+                auto = True
+            if adaptive:
+                raise ValueError("Adaptive quadrature requires unanchored MML. Use quad_points='auto' with anchors.")
+        if auto and (norm_dummy or _joint_requested or (mean_mode != "fixed_zero" and not anchored_facets)):
+            raise ValueError("Automatic quadrature requires additive MML with a fixed or anchored origin")
         if adaptive and mml_engine not in (None, "Direct"):
             raise ValueError("Adaptive quadrature requires mml_engine='Direct'")
         if _joint_requested:
@@ -648,7 +668,8 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
     if facets_xtreme is not None:
         settings["facets_xtreme"] = result["config"]["facets_xtreme"] = facets_xtreme
         result["facets_scores"] = facets_scoring.score(result, qualification_snapshot(result))
-    return _finish_analysis(result, original, settings, progress, outputs=outputs)
+    return _finish_analysis(result, original, settings, progress, outputs=outputs,
+                            rating_scale=_rating_scale, selection=_selection)
 
 
 def current_tables(analysis, *, extended: bool = False, include=None, _validated=False, _measures=None):
@@ -672,6 +693,8 @@ def current_tables(analysis, *, extended: bool = False, include=None, _validated
             history = pd.DataFrame(record["attempts"])
             note = ("Automatic fitting retained the last row. Each comparison uses the same fitted "
                     "parameters. Numerical stability does not establish identification or interval coverage.")
+            if "anchor_prediction" in record:
+                note += " For anchored fits, acceptance covers conditional predictions only."
             if output_qualification.estimated_sd_at_bound(result["config"]):
                 history["CurrentHoldReason"] = ""
                 history.loc[history.index[-1], "CurrentHoldReason"] = output_qualification.MML_SD_BOUND_HOLD_REASON

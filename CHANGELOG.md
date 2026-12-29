@@ -2,6 +2,354 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev49
+
+- Plan a total number of extra readings before scoring with `allocate_double_ratings(..., plan=...)`.
+  Reconcile the full plan and a separate log with `audit_double_ratings`.
+  Keep missing returns separate from optional, grade-selected practice work.
+- Omitting `plan` preserves the existing random assignment and review routes.
+  Existing estimates, saved projects and `check_rater_contrast(..., additional=...)` use the previous rules.
+
+### 0.5.0.dev48
+
+- Read CSV headers before selecting columns with `read_ratings`. Existing DataFrame inputs remain supported.
+- Declare `work_facets` on pair requests. Record `allocation`. Unknown allocation with different rosters or proficiency-based routing holds the MML interval. Inspect matched work counts, person-level median gaps, profile holds and sensitivity to estimator choice.
+- Reopen prior fits without refitting. A newly detected identical rubric profile can withhold an earlier exploratory interval. Use the original wheel for historical output.
+- Inspect comparator weights in coaching. Composition-sensitive confirmation is held.
+
+### 0.5.0.dev47
+
+- [Prepare original ratings](docs/python_library.md#start-with-the-original-records)
+  and retain the selected group and occasion in the analysis output.
+  `check_design` now accepts the optional `model` keyword used by `fit`.
+  Existing settings still work. Pair checks distinguish shared IDs from
+  matches on all other declared facets. Check the roster when only the
+  requested two levels remain. Custom unit names replace “persons”
+  in short MFRM summaries and overlap counts. Estimators and public function count are unchanged.
+
+### 0.5.0.dev46
+
+- [Choose an extension by question](docs/python_library.md#choose-an-extension-by-question).
+  Thirteen exercises accompany the source distribution. Short summaries distinguish
+  structural support, sampling holds, grade positions, population SDs, interaction
+  directions, calibrated smoothing and selected scoring plans. Bayesian design
+  checks also flag input issues before saving. Public signatures and inference
+  rules are unchanged.
+
+### 0.5.0.dev45
+
+- [Check each CSV and keep its outcome](docs/python_library.md#from-csv-to-a-report).
+  Design summaries flag project input issues before fitting and show an indirect
+  path or an action for unlinked groups. G/D summaries distinguish observed
+  coefficients from selected projections. Estimators and public signatures are unchanged.
+
+### 0.5.0.dev44
+
+- [Find a missing practice example](docs/python_library.md#find-a-missing-practice-example)
+  with `additional` inside `review["coaching"]`. The facilitator sees one
+  proposed reading, a request for new work or a reason to stop. Use
+  `Material` for related versions and `observed` for the separate grade log.
+  Omit this option and column to keep the previous three-table result.
+  The public function signatures and independent comparison are unchanged.
+
+### 0.5.0.dev43
+
+- [Read the workshop decision](docs/python_library.md#choose-a-scoring-workshop-focus)
+  with `print(workshop)`. The same three tables remain available.
+  Reader practice now uses exact adjacent grades for location, both ends
+  for range and disagreement examples for extra splits. A missing example
+  is a reason to collect appropriate work. Only location and boundary rows
+  suggest a grade step.
+- For independent confirmation, supply a stable `Source` column from
+  one register in both initial and fresh grades. Without it the new
+  `source_missing` status withholds the check. `source_overlap` and
+  `source_conflict` also withhold it. Direct work or unit reuse still
+  raises an error. Reproduce older unchecked results with 0.5.0.dev42.
+  Public functions, estimates and the direction test are unchanged.
+
+### 0.5.0.dev42
+
+- [Choose a scoring workshop focus](docs/python_library.md#choose-a-scoring-workshop-focus)
+  through `allocate_double_ratings(..., n=0, review={"coaching": {"levels": 4}})`.
+  Check the same pattern on independent works with `confirm`. The existing
+  `rubric` summaries, other calls, public functions and estimators are unchanged.
+
+### 0.5.0.dev41
+
+- [Choose additional readers for one difference](docs/python_library.md#choose-additional-readers-for-one-difference)
+  with `check_rater_contrast(..., additional=4)`. The proposed cells are kept
+  separate from observed support. Omit `additional` for the earlier result.
+  No estimator, interval rule or public function name changed.
+
+### 0.5.0.dev40
+
+- Reuse ordered facet pairs in [design checking and fitting](docs/python_library.md#first-analysis).
+  Omit `interval_requests` from `check_design` for its original whole-design screen.
+- In [double-rating audits](docs/python_library.md#plan-and-audit-independent-double-ratings),
+  inspect `summary` and the score-free `follow_up` before checking the log.
+- Selected diagnostic table names now work directly as [output requests](docs/python_library.md#save-the-fit-before-diagnostics).
+  Fair Average and reliability previously raised an error as output names.
+  Existing output groups, stored analyses and interpretation restrictions still apply.
+- [Individual decision studies](docs/decision_studies.md) are archived for
+  reproduction. Their modules load only when requested. Ordinary allocation
+  and the existing research calls retain their arguments. No public functions
+  were added or removed.
+
+### 0.5.0.dev39
+
+- Use [local evidence](docs/decision_studies.md#estimate-conditional-errors-from-a-local-study)
+  with `allocate_double_ratings` to bound conditional errors, distance
+  to a panel model and risk on a fixed roster. Use the separate
+  [finite portfolio](docs/decision_studies.md#stop-early-for-a-registered-finite-portfolio)
+  option only for a prespecified performance-count criterion.
+  Existing panel settings and public exports are unchanged.
+
+### 0.5.0.dev38
+
+- Add [sequential corroboration](docs/decision_studies.md#check-decisions-with-fallible-records)
+  through `allocate_double_ratings` with `review["panel"]`. Validate
+  disagreement, bound common errors and inspect forecasts against
+  fallible references. Existing study and audit settings are unchanged.
+
+### 0.5.0.dev37
+
+- Use [paired form comparisons](docs/decision_studies.md#compare-original-and-revised-tasks)
+  in `allocate_double_ratings` with `review["revision"]`. The research
+  workflow compares separate performances and reports outcomes before
+  and after independent near-cut verification. Other modes are unchanged.
+
+### 0.5.0.dev36
+
+- Inspect [prompt and rubric revisions](docs/python_library.md#review-prompts-and-rubric-boundaries)
+  through the existing `allocate_double_ratings` review argument. For
+  pilot-selected layouts an optional `min_separation` can end a weak
+  field study after two fresh rounds. Omit both options to keep the
+  existing plans, IDs and decision rules.
+
+### 0.5.0.dev35
+
+- Use [pilot screening](docs/decision_studies.md#screen-task-variants-near-the-cut)
+  inside `allocate_double_ratings` to choose variants, protect required
+  units and verify slopes on independent fixed pairs. The optional
+  `grade_limit` reserves diagnostic and masked control costs. Omit
+  the new options to reproduce earlier plans.
+
+### 0.5.0.dev34
+
+- Use [prospective layouts and common standard checks](docs/decision_studies.md#plan-shared-standards-and-check-transfer)
+  in `allocate_double_ratings`. Keep fresh local risk panels in linked mode.
+  Omit `field.design` and `history.link_spread` to keep existing behavior.
+
+### 0.5.0.dev33
+
+- Use `matched["field"]["history"]` in `allocate_double_ratings` to
+  [reuse independent school-year records](docs/decision_studies.md#reuse-records-across-schools-and-years).
+  Register transfer bounds and the number of planned approvals. Keep
+  fresh local standards, risk checks and blinded controls. Omit `history`
+  and `screens` to retain the previous workflow.
+
+### 0.5.0.dev32
+
+- Opt into independent performance units, same-route local calibration,
+  residual checks and blinded controls in the live scoring batch with
+  `matched["field"]` in `allocate_double_ratings`. Keep the original
+  settings without `field` to reproduce prior plans. Review the
+  [assumptions for live decisions](docs/decision_studies.md#check-dependence-and-drift-in-a-live-roster).
+
+### 0.5.0.dev31
+
+- [Calibrate tasks with different slopes](docs/decision_studies.md#calibrate-tasks-with-different-slopes)
+  through `matched["floor"]["adaptive"]`. Use earlier waves to plan
+  the next standards, then validate the complete rule with simultaneous
+  task-specific lower bounds. Earlier settings, public functions and
+  dependencies are unchanged.
+
+### 0.5.0.dev30
+
+- [Estimate a local slope bound](docs/decision_studies.md#estimate-a-local-slope-bound)
+  with a mapping in `matched["floor"]`. Use local standards per task,
+  or a supported range across tasks to include validation grades.
+  The matched audit accounts for uncertainty before release.
+- Numeric floors keep the earlier rule and identifiers. Public
+  functions and dependencies are unchanged.
+
+### 0.5.0.dev29
+
+- [Cross scoring routes and plan an interim decision](docs/decision_studies.md#cross-scoring-routes-and-plan-an-interim-decision)
+  through the existing matched settings. Lock the scoring routes, optional
+  paired controls and the stopping rule before independent validation.
+  A change requires a new policy ID and new validation data.
+- Earlier calls without the new columns and settings use the same rule
+  and identifiers. There are no new public functions or dependencies.
+
+### 0.5.0.dev28
+
+- [Confirm against local benchmark performances](docs/decision_studies.md#confirm-against-local-benchmark-performances)
+  through the optional sequential `matched` setting of `allocate_double_ratings`.
+  The new design allows either direction and requires separate matched
+  validation before release. The benchmark grades and the candidate's
+  performances have separate counts.
+- Earlier calls, including `rubric` with `selection="decision"`, retain
+  their original behavior. Public functions and dependencies are unchanged.
+
+### 0.5.0.dev27
+
+- [Plan for a correct decision and the remaining cost](docs/decision_studies.md#plan-for-a-correct-decision-and-the-remaining-cost)
+  in `allocate_double_ratings`. The optional rubric setting
+  `selection="decision"` evaluates task choice and early stopping,
+  rechecks each rule against the original passage allowance, and returns
+  planned correct confirmations and remaining costs. Its default
+  `cost_weight` is .005. Live decisions still require independent validation.
+- Existing information, fixed and binary settings retain their original
+  defaults and result layouts. No new public functions or dependencies.
+
+### 0.5.0.dev26
+
+- [Use independent multilevel confirmation](docs/decision_studies.md#choose-the-next-rubric-task-from-earlier-responses)
+  in `allocate_double_ratings`. Add `rubric` to the sequential settings
+  for adaptive or fixed task choice, cost reservations, calibration and
+  transfer bounds, and an independent local audit. Pilot outcomes are
+  separate from live decisions. Keep the route ID on returned scores.
+- Omit `rubric` to keep binary plans and tables unchanged. Public
+  functions and dependencies are unchanged.
+
+### 0.5.0.dev25
+
+- [Certify one policy across four decision strata](docs/decision_studies.md#certify-one-policy-across-four-decision-strata).
+  In `allocate_double_ratings`, the optional audit criterion can use a
+  fixed joint test or sequential evidence. Integrated validation requires
+  an independently justified conditional response envelope. Use a
+  lower slope or independent calibration counts at known distances.
+  Inspect best-case sample requirements before collecting data. Separate
+  local controls can block approval. The optional direction screen
+  can increase both confirmation workload and releases.
+- Omit the new settings to retain the original simultaneous limits,
+  grade proposals, result tables and plan identifiers. No new public
+  functions or dependencies.
+
+### 0.5.0.dev24
+
+- [Plan independent confirmation one task at a time](docs/decision_studies.md#plan-independent-confirmation-one-task-at-a-time).
+  In `allocate_double_ratings`, supply `review["release"]["sequential"]`
+  instead of fixed probes to reserve a budget and request the next blind
+  task for each active person. The number of holds and releases can
+  change. Return cumulative evidence and stop at the first exit.
+  Validate the locked policy locally when limiting errors among releases.
+- Omit the new settings to retain prior behavior and identifiers.
+  No new public functions or dependencies.
+
+### 0.5.0.dev23
+
+- [Check local calibration and errors among decided cases](docs/decision_studies.md#check-local-calibration-and-errors-among-decided-cases).
+  Use `review["transfer"]` to adjust simultaneous step bands with paired
+  bridge ratings. Unsupported readers can prevent decisions or dispatch.
+  Use `review["release"]` to require independent confirmation. Its optional
+  audit checks local errors among releases on both sides of the cut.
+  Missing evidence or failed checks can increase holds. Fix settings
+  before the first score and use the final decision column. Validation
+  uses confirmed cases by default. With independently established probe
+  calibration, predeclare `method="probe_bound"` in the audit and include
+  wrong proposals even if the confirmation stopped them.
+- Omit both settings to keep prior calls, output columns and plan IDs.
+  No additional public functions or dependencies.
+
+### 0.5.0.dev22
+
+- [Choose a second reader or a new task](docs/decision_studies.md#choose-a-second-reader-or-a-new-task)
+  in the existing `review` settings. Include `new_tasks` to compare
+  eligible readers and independent performances, with a common error
+  allowance and budget. Keep `Action` on returned assignments. Omit the
+  new table to keep the previous review rules, columns and plan IDs.
+- Bayesian facet fits now use float64 with PyTensor's Numba fast math
+  disabled. Cached and newly compiled kernels previously produced
+  different rounding during NUTS adaptation. A refit can change draws
+  and diagnostic holds. Diagnostic limits are unchanged. Load a saved
+  analysis for its original results. The previous candidate retains the
+  old compiler behavior, which depended on the cache and workload.
+- No new public functions.
+
+### 0.5.0.dev21
+
+- [Fit Bayesian random facets and hierarchical raters](docs/python_library.md#fit-crossed-random-facets-and-hierarchical-raters).
+  With `method="Bayes"` give `random`, `hierarchy` or both. Use the same
+  design settings in `check_design()`. PyMC is optional. Save the
+  diagnostic state and results, including a hold on unsupported designs.
+  A hierarchical reader shift is measured in grade positions.
+- No public functions were added. Omit the new settings to reproduce
+  existing calculations. Earlier saved files contain no Bayesian facet
+  estimates. Refit from ratings only to request the new models.
+
+### 0.5.0.dev20
+
+- Plan [one blind review per held person](docs/decision_studies.md#decide-whether-another-reader-could-resolve-a-hold)
+  with `allocate_double_ratings(review=...)`. External simultaneous
+  calibration, a shared performance error model and a fixed eligible
+  roster are required. Inspect all decisions, eligible pairs, possible
+  outcomes and the capacity-constrained dispatch table. Reconcile an
+  additional score with the original plan before updating the decision.
+- Omit `review` for the previous prospective randomization and DataFrame
+  result. Existing fits and saved analyses are unchanged. The public
+  function list stays the same. Calibration-only prediction intervals still do not give
+  individual pass probabilities.
+
+### 0.5.0.dev19
+
+- [Propagate independent anchor uncertainty](docs/python_library.md#allow-for-uncertain-anchors)
+  through `fit(anchor_calibration=...)`. Inspect the calibration component
+  of person predictions and its limits separately from individual precision.
+- [Allow for external variance and task calibration uncertainty](docs/python_library.md#use-an-external-variance-sample)
+  in one-task analysis and planning. A dictionary in `max_population_variance`
+  supplies independent reference data. The new `task_calibration` option
+  accepts a simultaneous rectangle. External evidence activates the adjusted
+  binomial bands. Numeric ceilings alone retain the earlier calculation.
+- All public function and method names are unchanged. Omit these new inputs
+  to reproduce dev18 settings. Reopening older projects keeps their
+  conditional results. Refit with external evidence to request propagation.
+
+### 0.5.0.dev18
+
+- [Anchored MML predictions](docs/python_library.md#predict-with-fixed-anchors)
+  retain fixed locations and check all free parameters. Omitted integration
+  orders now refine automatically for supported anchored fits. The default
+  tolerance is 1e-11. Specify the former engine, order and tolerance to hold
+  those settings constant. Keep dev17 and the original settings for exact
+  historical output. Reopening does not refit a saved analysis.
+- [One-task group comparisons](docs/python_library.md#use-all-three-rating-frequencies-for-one-task)
+  use category bounds by default. Linear score diagnostics remain specific
+  to the bounded-score method. An independently justified
+  `max_population_variance` also returns the comparison without the bound.
+  Use `score_margin` to request a separate decision in rating points.
+  Planning uses the same rules. No public functions added.
+
+### 0.5.0.dev17
+
+- [Declare grades and selection](docs/python_library.md#keep-the-original-grades-and-the-sampling-rule)
+  on existing functions. Use `rating_levels` for every rubric grade,
+  including empty stages, and `missing_codes` for nonresponse.
+  Previously a gap such as 0, 1, 99 could enter a paired comparison.
+  Check source records before treating a code as missing.
+- Save `first` on the roster or specify it in the audit. Without this
+  information, an unplanned single mark has an unresolved role.
+  Use `selection="planned"` on incomplete pairs only with justified
+  exchange symmetry. A known directional bound yields sensitivity
+  limits. Fixed score quotas require a separate design analysis.
+- Binary two-rater JMLE intervals retain the complete-pair comparison
+  with single ratings. Review counts, selection, and disagreement about
+  zero before reporting. Reopening an old project applies current
+  display rules. Refit from original scores to change coding or selection.
+- The editable table for one binary two-rater coefficient difference
+  places both methods, evidence counts and holds together. For declared
+  grades, editable person tables show RawFairM. CSV retains the details.
+- Conditional profile estimates now check the Newton step after initial
+  convergence. Refit from the same data for the additional precision.
+  Saved fits retain their existing numbers.
+- [Single-task population comparisons](docs/python_library.md#compare-populations-using-calibrated-tasks)
+  include distribution sensitivity when a normal core is specified.
+  With external grounds for the previous assumption, set
+  `sensitivity_bound=contamination` in both estimation and planning.
+  For exact historical reproduction use dev16 and the original settings.
+  No public functions added.
+
 ### 0.5.0.dev16
 
 - [Calibrated group comparisons](docs/python_library.md#compare-populations-using-calibrated-tasks)

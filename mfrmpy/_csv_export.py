@@ -114,6 +114,16 @@ def write_csv(analysis, directory, qualified_tables):
             payload = out_frame.to_csv(index=False).encode("utf-8")
             project.write_bytes_atomic(target, payload)
             written_paths.append(target)
+            has_interval = _table_has_interval(title, frame)
+            if "bayes_analysis" in analysis:
+                basis = "posterior_equal_tailed" if has_interval else ""
+                state = "bayes_" + analysis["bayes_analysis"]["status"]
+            elif title == drift.TITLE:
+                basis, state = "conditional_posterior", "posterior_smoothing"
+            else:
+                basis = (analysis.get("gd_analysis", {}).get("result", {}).get(
+                    "coefficient_intervals", {}).get("method", "not_requested") if title.startswith("G/D: ") else "")
+                state = "" if has_mfrm else "gd_observed_scores"
             manifest_rows.append({
                 "AnalysisID": analysis_id,
                 "TableIndex": idx,
@@ -125,10 +135,9 @@ def write_csv(analysis, directory, qualified_tables):
                 "Rows": int(len(frame)),
                 "SupportsFormalInference": False,
                 "CoverageQualified": False,
-                "CIEligible": _table_has_interval(title, frame),
-                "IntervalBasis": "conditional_posterior" if title == drift.TITLE else (analysis.get("gd_analysis", {}).get("result", {}).get(
-                    "coefficient_intervals", {}).get("method", "not_requested") if title.startswith("G/D: ") else ""),
-                "RunQualificationState": str(current_snap.get("run_state", "posterior_smoothing" if title == drift.TITLE else "gd_observed_scores" if not has_mfrm else "")),
+                "CIEligible": has_interval,
+                "IntervalBasis": basis,
+                "RunQualificationState": str(current_snap.get("run_state", state)),
                 "FormalHoldReason": str(current_snap.get("calibration_hold_reason", "")),
                 "ScreeningBlockReason": str(current_snap.get("screening_block_reason", "")),
                 "SavedHoldReason": str(saved_snap.get("calibration_hold_reason", "")),

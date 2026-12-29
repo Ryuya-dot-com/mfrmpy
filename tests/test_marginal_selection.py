@@ -18,7 +18,8 @@ def panel(differences, ids):
 
 def compare(data, ratio=1., difference=("A", "B"), **kw):
     return mf.paired_rater_interval(data, work="work", cluster="person", difference=difference,
-                                    method="marginal", retention_ratio=ratio, **kw)
+                                    method="marginal", retention_ratio=ratio, selection="planned",
+                                    rating_levels=range(4098), **kw)
 
 
 def test_exact_expectation_under_dependent_retention():

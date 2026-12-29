@@ -147,9 +147,10 @@ def test_person_scores_unavailable_models_warn_without_misleading_hint():
         data, **COLUMNS, method="MML", outputs="measures",
         anchors=[dict(Facet="Rater", Level="R1", Anchor=0.0)],
     )
-    assert "person_scores" not in anchored.summary().set_index("Field").Value.AvailableTables
-    with pytest.warns(UserWarning, match="unanchored additive MML"):
-        assert anchored.tables("person_scores") == []
+    assert "person_scores" in anchored.summary().set_index("Field").Value.AvailableTables
+    scores = anchored.tables("person_scores")[0][1]
+    assert scores.FairM.notna().all() and scores.PosteriorSD.isna().all()
+    assert not scores.SupportsFormalInference.any()
 
     dummy = mf.fit(data, **COLUMNS, method="MML", dummy_facets=["Task"], outputs="measures")
     assert "person_scores" not in dummy.summary().set_index("Field").Value.AvailableTables
@@ -233,3 +234,13 @@ def test_save_allows_anchor_sensitivity_rating_id_without_extra_flag(tmp_path):
     target = tmp_path / "linked.mfrm"
     linked.save(target)
     assert target.is_file()
+
+
+def test_overlap_names_the_supplied_unit():
+    data = mf.load_example()
+    subset = data.loc[~(data.Person.eq("E01") & data.Rater.eq("R1"))].rename(columns={"Person": "Essay"})
+    fit = mf.fit(subset.reset_index(drop=True), **dict(COLUMNS, person="Essay"), **MML,
+                 interval_requests=[dict(facet="Rater", difference=("R1", "R2"))])
+    row = fit.tables("interval")[0][1].iloc[-1]
+    assert row.PersonOverlap.startswith("29 shared IDs in Essay")
+    assert row.PersonOverlap in str(fit) and "different people" not in str(fit)

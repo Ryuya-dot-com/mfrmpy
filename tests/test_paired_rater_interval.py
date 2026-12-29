@@ -22,7 +22,7 @@ def compare(d, **kwargs):
 @pytest.mark.parametrize("wins", [0, 1, 4, 8])
 def test_equal_gaps_match_binomial_limits(wins, g):
     a = [0]*wins + [2]*(8-wins)
-    ans = compare(panel(a, [2-x for x in a]), level=.9, retention_ratio=g)
+    ans = compare(panel(a, [2-x for x in a]), level=.9, retention_ratio=g, rating_levels=[0,1,2])
     lo = (logit(beta.ppf(.05, wins, 9-wins))-np.log(g))/2 if wins else -np.inf
     hi = (logit(beta.ppf(.95, wins+1, 8-wins))+np.log(g))/2 if wins<8 else np.inf
     np.testing.assert_allclose([ans.lower, ans.upper], [lo, hi], atol=1e-11, rtol=0)
@@ -62,7 +62,7 @@ def test_all_orientations_exact_tails_and_coverage(g):
 def test_unequal_gaps_reversal_missing_data_ties_and_sensitivity():
     d = panel([0,0,1,1,0,0,1,0,1,None,None,2], [2,1,2,2,1,0,3,2,1,1,0,1])
     before = d.copy()
-    primary = compare(d)
+    primary = compare(d, selection="planned")
     assert (primary.works, primary.complete, primary.discordant) == (12, 10, 8)
     assert "10/12" in str(primary) and "equal retention" in str(primary)
     np.testing.assert_allclose([primary.estimate, primary.lower, primary.upper],
@@ -114,4 +114,4 @@ def test_duplicate_columns_invalid_pairs_and_cost_limit():
         with pytest.raises(ValueError):
             mf.paired_rater_interval(d, work="Work", difference=pair)
     with pytest.raises(ValueError, match="4096"):
-        compare(panel([0], [4097]))
+        compare(panel([0], [4097]), rating_levels=range(4098))

@@ -147,6 +147,9 @@ def category_design(analysis, *, levels, theta=0.0, joint=False):
                 if pair in masked:
                     terms.loc[i, "Estimate"] = np.nan
 
+    if grades := (analysis.get("rating_scale") or {}).get("rating_levels"):
+        categories["RawScore"] = grades
+        categories["RawContribution"] = categories.RawScore * categories.Probability
     origins = {}
     for facet, spec in {"Person": cfg["theta_spec"], **cfg["facet_specs"]}.items():
         origins[facet] = spec.get("origin_constraint", "sum_to_zero" if spec["centered"] else "free")

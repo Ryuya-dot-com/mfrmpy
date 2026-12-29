@@ -48,8 +48,8 @@ def test_csv_preserves_confounded_tasks_and_literal_rater(tmp_path, monkeypatch,
     subset["Task"] = subset.Task.replace({"Task1": "01", "Task2": "1"})
     subset["Rater"] = subset.Rater.replace({"R4": "NA"})
     subset.to_csv("ratings.csv", index=False)
-    load = re.search(r'`(pd.read_csv\("ratings.csv".*?\))`', readme)[1]
-    ratings = eval(load, {"pd": pd})
+    load = re.search(r'`(mf.read_ratings\("ratings.csv".*?\))`', readme)[1]
+    ratings = eval(load, {"mf": mf})
     assert set(ratings.Task) == {"01", "1"} and "NA" in set(ratings.Rater)
     columns = dict(person="Person", facets=["Rater", "Task", "Criterion"],
                    score="Score", rating_min=0, rating_max=5)

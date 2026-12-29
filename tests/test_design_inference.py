@@ -35,7 +35,8 @@ def test_allocation_and_losses():
     assert report["directions"].loc["unknown", "unrecorded"] == 1
     assert report["pairs"].work.tolist() == [a, b, c, d]
     ci = mf.paired_rater_interval(report["pairs"], work="work", difference=("A", "B"))
-    assert ci.complete == ci.discordant == 1 and np.isposinf(ci.upper)
+    assert ci.complete == ci.discordant == 1 and ci.upper is None
+    assert ci.status == "selection_conflict" and "off_plan" in report["selection_issues"]
     assert audit(log.iloc[:0])["unknown_direction"] == 4
     with pytest.raises(ValueError):
         audit(log.assign(work=["z", "a", "b", "c"]))
@@ -103,7 +104,8 @@ def test_jmle_information_uses_retained_rows_only():
     assert check(d.assign(s=0))["jmle_sparsity"]["profile_jmle_gap"] is None
     d.loc[0, "s"] = np.nan
     val = check(d)["jmle_sparsity"]
-    assert val["ratings_per_person"] == {1: 1, 2: 23} and not val["paired_binary_candidate"]
+    assert val["ratings_per_person"] == {1: 1, 2: 23} and val["paired_binary_candidate"]
+    assert val["complete_pairs"] == 23 and val["hold_reason"] == "selection_unconfirmed"
     assert not val["bias_assessed"]
 
 
@@ -490,7 +492,7 @@ def test_irregular_paths_and_unordered_ordinal_sets():
         pairs = [[maximum*v if v is not None else None for v in row] for row in rows]
         d = pd.DataFrame(pairs, columns=list("ABCD")).reset_index()
         exact = mf.paired_rater_interval(d, work="index", difference=("A","B"),
-                                          additional_raters=("C","D"))
+                                          additional_raters=("C","D"), rating_levels=range(maximum+1))
         fit = panel_gap(pairs, maximum, method="rater_totals")
         assert fit["estimate"] == pytest.approx(exact.estimate)
     mixed = [[0,2],[1,0],[0,1],[2,0],[0,2],[1,1]]
@@ -1006,7 +1008,7 @@ def test_calibrated_wide_core_ambiguity_and_solver_recovery(monkeypatch):
 
 
 def test_calibrated_inverse_shrinks_and_checks_each_group():
-    model = dict(tasks={"u": (0., .5)}, location_bounds=(-3.,3.), normal_sd=1., contamination=0.)
+    model = dict(tasks={"u": (0., .5)}, location_bounds=(-3.,3.), normal_sd=1., contamination=0., sensitivity_bound=0.)
     lengths = []
     for n in (1000, 10000):
         # Rounded N(0,1) integrated probabilities for b=0, t=.5.
@@ -1071,7 +1073,7 @@ def test_calibrated_robust_interval_intersection_and_conditional_power():
     plan = mf.plan_calibrated_contrast(designs={"one":{"u":(0.,.5)}, "pair":{"u":(0.,.5),"v":(.5,.5)}},
         scenarios={"zero":(pop,pop),"outside":([(1.,2.,1.)],pop)}, budget=400000,
         ability_bounds=(-4,4), normal_sd=1., location_bounds=(-1.,1.), contamination=0.,
-        margin=.1, replicates=100, seed=4)
+        margin=.1, replicates=100, seed=4, sensitivity_bound=0.)
     for name,row in plan["designs"].items():
         a,b = row["scenarios"]["zero"], row["scenarios"]["outside"]
         assert b["returned"] == 0 and b["coverage_if_returned"] is None

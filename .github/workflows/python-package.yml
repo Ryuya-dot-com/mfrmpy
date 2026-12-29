@@ -12,6 +12,7 @@ on:
       - "examples/peer_pymc/**"
       - "examples/qa_essay/**"
       - "docs/python_library.md"
+      - "docs/decision_studies.md"
       - "docs/analysis_scope.md"
       - "CHANGELOG.md"
       - "tests/**"

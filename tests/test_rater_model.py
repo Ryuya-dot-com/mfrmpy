@@ -421,3 +421,40 @@ def test_population_origin_follows_design_not_report_reference(loading, origin):
         np.testing.assert_allclose(values,rows.y.to_numpy()*eta-np.logaddexp(0.,eta),atol=1e-12)
         return graph.compile_logp()(point)
     assert logp("A") == pytest.approx(logp("B"), abs=1.e-10)
+
+
+def test_bayesian_facet_likelihood_uses_one_shared_latent_rating():
+    pytest.importorskip("pymc", minversion="6.4")
+    from mfrmpy._core import bayes_facets as b
+    frame = pd.DataFrame(dict(person="P",work="W",Rater=["A","B"],y=[1,3]))
+    opts = dict(person_col="person",facet_cols=["Rater"],score_col="y",rating_min=0,rating_max=3)
+    plan = b._prepare(frame,opts,["Rater"],dict(performance="work",spread="rater"),None,None,None,None)
+    graph = b._graph(plan)
+    point = graph.initial_point()
+    point.update(z0=np.array([0.]),z1=np.array([.35,-.35]),sd1_log__=np.array(0.),
+                 steps=np.array([-1.,0.,1.]),log_noise=np.log([.8,.55]))
+    latent = np.exp([0.,1.,1.,0.])
+    latent /= latent.sum()
+    def emission(v,s):
+        p = np.exp(-.5*((np.arange(4)-v)/s)**2)
+        return p/p.sum()
+    expected = sum(p*emission(k-.35,.8)[1]*emission(k+.35,.55)[3] for k,p in enumerate(latent))
+    assert np.exp(graph.compile_logp(vars=graph.potentials)(point)) == pytest.approx(expected,abs=1.e-12)
+
+
+def test_facet_sampler_scopes_strict_arithmetic_even_on_error(monkeypatch):
+    pm = pytest.importorskip("pymc", minversion="6.4")
+    import pytensor
+    from mfrmpy._core import bayes_facets as b
+    from contextlib import nullcontext
+
+    def stop(**kw):
+        assert not pytensor.config.numba__fastmath and pytensor.config.floatX == "float64"
+        raise RuntimeError("test sampler stop")
+
+    monkeypatch.setattr(pm, "sample", stop)
+    monkeypatch.setattr(b, "_graph", lambda plan: nullcontext())
+    with pytensor.config.change_flags(numba__fastmath=True):
+        with pytest.raises(RuntimeError, match="test sampler stop"):
+            b._sample({"settings":{"control":b._settings(None)}})
+        assert pytensor.config.numba__fastmath

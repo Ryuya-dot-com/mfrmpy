@@ -5,47 +5,39 @@ Use the [960 synthetic ratings](#quick-start) to compare two raters, or
 [analyze published fluency ratings from OSF](docs/python_library.md#analyze-published-fluency-ratings-from-osf).
 Both examples use the core library.
 
-## Development preview on GitHub
+**Starting with a research dataset?** [Choose the records and the unit of
+analysis](docs/python_library.md#start-with-the-original-records) before
+copying an example. Two experiments can have identical counts. Keep the
+experiment or day and the ordered comparison beside the estimates.
+Keep the full eligible roster in the analysis. Request the two levels to
+compare with `interval_requests`. Filtering the data to that pair changes
+the evidence and can change the estimate.
 
-This development candidate identifies itself as `0.5.0.dev16`. From a checkout
-of this version in a fresh environment, use `python -m pip install .`. The next
-planned PyPI release is 1.0.0. The installation instructions below are for
-the stable GitHub release.
+| Your task | Start here |
+|---|---|
+| Compare raters on existing ratings | [Check the design and fit one comparison](#quick-start) |
+| Compare raters in your CSV files | [Keep a separate result or reason to stop for each file](docs/python_library.md#from-csv-to-a-report) |
+| Compare present and future scoring plans | [Read observed and projected G and Phi](docs/python_library.md#g-study-and-d-study-without-an-mfrm-fit) |
+| Allocate a fixed budget across readers | [Use a score-free roster and reconcile the returns](docs/python_library.md#assign-readers-before-scoring) |
+| Plan or reconcile second ratings | [Choose works before scoring and check missing entries](docs/python_library.md#plan-and-audit-independent-double-ratings) |
+| Plan a scoring workshop | [Read the decision and find matching practice examples](docs/python_library.md#choose-a-scoring-workshop-focus) |
+| Choose a model for a new question | [Run an extension and read the limits](docs/python_library.md#choose-an-extension-by-question) |
+| Read an existing result | [Reopen it, check restrictions and select a table](#inspect-or-save-the-result) |
 
-- [Plan and analyze calibrated task batteries](docs/python_library.md#compare-populations-using-calibrated-tasks).
-  Compare alternative difficulty spreads under a fixed budget. Examine
-  sensitivity to latent distributions and discrete support choices.
-- [Check rater equivalence and latent distribution assumptions](docs/python_library.md#check-the-two-raters-and-the-population-distribution).
-  Choose a fixed rater pair or bounds for a population with finite support.
-- [Compare severity with sparse raters](docs/python_library.md#conditional-severity-with-several-raters).
-  Inspect exact conditional limits and use pooled category counts when justified.
-- [Compare populations scored by different panels](docs/python_library.md#link-the-two-scoring-panels-with-common-works)
-  using independent common works. Check how the decision changes if severity
-  shifts between calibration and population scoring.
-- [Plan sample sizes and costs](docs/python_library.md#plan-a-group-difference-before-collecting-scores)
-  and estimate a practical population difference with profile limits.
-  Use `method="legacy"` to reproduce the previous moment bounds.
-- [Plan and audit independent double ratings](docs/python_library.md#plan-and-audit-independent-double-ratings),
-  test a change in severity, compare parallel group ratings, plan replays
-  or check residual PCA stability under refitting.
-- Ordinary unanchored MML now estimates the overall difficulty through
-  the first facet. For the previous centered fit specify
-  `noncenter_facet="Person"`. See [model assumptions and changes](CHANGELOG.md#050dev6).
-- Before fitting, select the required columns and reset the row index.
-  The [project save check](docs/python_library.md#choose-what-goes-into-a-project)
-  also flags unused categorical labels. Ratings and IDs are still retained.
-- Check for repeated ratings before interpreting uncertainty. Resolve duplicate
-  imports and identify real occasions in your design.
-- Request the exact [rater difference](docs/python_library.md#which-ratings-support-a-rater-comparison)
-  you need. A difference can remain estimable when individual locations are blank.
-- For a requested MML comparison across different sets of people, check the
-  overlap and assignment advice before interpreting the interval.
-- For an unanchored additive MML fit, read the [person score table](docs/python_library.md#read-person-scores)
-  to see which posterior means, precision estimates and reference ratings are available.
+## Development preview
+
+This checkout is `0.5.0.dev49`. [Install the local preview](docs/python_library.md#choose-dependencies-for-your-analysis)
+in a fresh environment. A folder containing only a wheel needs the filename.
+Use `python -m pip install .` only inside the source directory with `pyproject.toml`.
+The [guide](docs/python_library.md#where-to-start) covers other designs,
+including hierarchical raters, calibration and G/D studies. See the
+[changes and migration notes](CHANGELOG.md) before updating a project.
 
 ## Installation
 
-Use Python 3.11–3.14. In a [fresh virtual environment](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#choose-dependencies-for-your-analysis),
+Use Python 3.11–3.14. **For the stable release only**, follow the
+[0.4.1 quick start](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/README.md#quick-start).
+In a [fresh virtual environment](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md#choose-dependencies-for-your-analysis),
 install [mfrmpy 0.4.1 from GitHub](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) and check the version in your terminal.
 
 ```bash
@@ -62,6 +54,10 @@ See the [migration examples](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1
 
 ## Quick start
 
+Use the local preview `0.5.0.dev49` for the work key, matched score summary
+and CSV reader below. For version 0.4.1 follow the
+[stable quick start](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/README.md#quick-start).
+
 How did R1 and R2 differ in scoring severity? The synthetic data contain
 960 ratings of 30 writers on a 0–5 scale. The rating scale model (RSM)
 uses marginal maximum likelihood (MML) to estimate the standard deviation
@@ -77,7 +73,8 @@ columns = dict(
     person="Person", facets=[rater, "Task", "Criterion"],
     score="Score", rating_min=0, rating_max=5,
 )
-check = mf.check_design(data, **columns)
+pairs = [dict(facet=rater, difference=pair, work_facets=["Task"])]
+check = mf.check_design(data, **columns, interval_requests=pairs)
 print(check["summary"])
 if not check["ok"]:
     raise ValueError("Review the design check before fitting.")
@@ -85,21 +82,28 @@ if not check["ok"]:
 analysis = mf.fit(
     data, **columns,
     method="MML", population_sd="estimate", quad_points="adaptive",
-    interval_requests=[dict(facet=rater, difference=pair)],
+    interval_requests=pairs,
 )
 print(analysis)
 ```
 
 ```text
-All facets are connected (960 valid ratings, 100.0% cell density).
-RSM · MML · 30 persons · 960 ratings
+All facets are connected (960 valid ratings, 100.0% cell density). Rater R1 − R2 · direct · 30 shared IDs. Check the fitted interval and its permitted use. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
+RSM · MML · 30 persons · 960 ratings · mfrmpy 0.5.0.dev49
 Rater (4), Task (2), Criterion (4)
+30 shared IDs. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
+Median paired score gap per ID, first minus second: 0.5 [0.25, 0.875] points. Check independent sampling of IDs.
 Rater coefficient · R1 − R2 = -0.614 logits · 95% interval [-0.812, -0.416]
 At otherwise equal settings, the point estimate predicts higher ratings for the first level.
 Exploratory use only
 ```
 
-Here R1 was less strict by an estimated 0.614 logits. With the default
+Here each writer produced one essay per task. The matched median is a
+separate raw-score comparison across writers. Its direction is opposite to
+the usual severity convention. Keep the work key only for this design.
+Both raters scored the same 30 writers. This checks the assignment link.
+It cannot establish how precisely the difference is estimated. Here R1
+was less strict by an estimated 0.614 logits. With the default
 coding, a higher rater coefficient predicts a lower score for the same
 work. Use the interval for exploration only.
 
@@ -110,19 +114,27 @@ your [rating design](#choosing-a-model) before interpreting the results.
 
 ### Use your own ratings
 
+Use [the complete CSV example](docs/python_library.md#from-csv-to-a-report)
+for private columns or multiple files. The exception in the quick start
+stops a single analysis. In a batch, record the reason and skip that file.
 Use one row per rating. Remove unnecessary personal details before fitting.
 Version 0.4.1 saves unused columns too. Exported tables can include IDs.
-For a CSV, replace `mf.load_example()` with
-`pd.read_csv("ratings.csv", dtype=str, keep_default_na=False)` after
-`import pandas as pd`. Match the ID columns, `rater`, `pair` and `columns`
-to your file. Check `pd.crosstab(data[rater], data["Task"])` against your roster.
+In the preview replace `mf.load_example()` with
+`mf.read_ratings("ratings.csv")`. Match the ID columns, `rater`, `pair` and `columns`
+to your file. With `import pandas as pd`, check `pd.crosstab(data[rater], data["Task"])` against your roster.
 Two raters can have identical counts and still have scored disjoint sets of work.
 Text input keeps task IDs `01` and `1` distinct and preserves literal `NA`.
 Correct unreadable scores or mark verified missing values explicitly.
 Use the full score range of the rubric, even if some scores
 never occur. [Check the design](docs/python_library.md#first-analysis) before
-interpreting a difference. To see whether the pair shares ratings directly
-or through another rater, [inspect the links with `check_rater_contrast()`](docs/python_library.md#which-ratings-support-a-rater-comparison).
+interpreting a difference. In the preview, read `check["summary"]` for the link and advice.
+Detailed `comparisons` may include IDs and can be empty on invalid input. To locate a missing assignment, [compare the
+original plan with the returned scores](docs/python_library.md#compare-planned-and-observed-scoring).
+For a fixed number of extra readings, [choose works and readers for one
+difference](docs/python_library.md#choose-additional-readers-for-one-difference)
+with `check_rater_contrast(..., additional=4)` in 0.5.0.dev41.
+For workshop practice, [find a missing example](docs/python_library.md#find-a-missing-practice-example)
+with one blind reading at a time. Keep targeted readings separate from estimation.
 A link between raters can coexist with large differences in writer ability.
 If work was assigned by proficiency, [inspect the assignment and compare
 MML with JMLE](docs/python_library.md#compare-assignments-and-estimators).
@@ -140,6 +152,7 @@ rater column name, for example `rater = "Rater"`. Check the run status and look 
 and `AvailablePlots`. You can also call `analysis.tables()` for all current tables.
 
 ```python
+print(analysis)
 print(analysis.summary().to_string(index=False))
 ```
 
@@ -167,10 +180,11 @@ for title, frame, note in analysis.tables("interval"):
 ### Optional figures and reports
 
 The core install supports text, CSV, LaTeX and saved projects. For figures,
-PDF, SVG and HTML, run the following command in the same environment.
+PDF, SVG and HTML, stay on the same version. Next to the local preview
+wheel, run the following command in your activated environment.
 
 ```bash
-python -m pip install "mfrmpy[figures] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"
+python -m pip install "./mfrmpy-0.5.0.dev49-py3-none-any.whl[figures]"
 ```
 
 Add `word` inside the brackets for editable Word tables. Bayesian models

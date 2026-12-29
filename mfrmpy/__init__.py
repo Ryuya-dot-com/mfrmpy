@@ -1,9 +1,13 @@
 """Many-facet Rasch models and observed-score G/D studies.
 
-Use fit() or load_project() to obtain an Analysis. Inspect or export results
-through its methods. Retained raw values do not override reporting limits.
+Start with check_design(data, **settings), then fit(data, **settings).
+Print the analysis for a short interpretation and use tables() for details.
+Use load_project() to reopen saved results without refitting.
+
+For double scoring use allocate_double_ratings() before scoring and
+audit_double_ratings() on the original roster and returned scores.
 """
-__version__ = "0.5.0.dev16"
+__version__ = "0.5.0.dev49"
 
 from importlib.resources import files as _files
 from pathlib import Path as _Path
@@ -33,7 +37,7 @@ from ._resampling import bootstrap_residual_pca
 
 __all__ = [
     "__version__", "Analysis", "RatingDesign", "ProjectError",
-    "fit", "load_project", "load_example", "check_design", "check_rater_contrast",
+    "fit", "read_ratings", "load_project", "load_example", "check_design", "check_rater_contrast",
     "prepare_rater_dff_data", "generate_rating_schedule", "check_rating_schedule",
     "compare_rating_schedules", "compare_assumptions", "paired_rater_interval",
     "allocate_double_ratings", "audit_double_ratings", "paired_task_contrast",
@@ -47,48 +51,22 @@ __all__ = [
 def fit(data, *, outputs=(), **settings) -> Analysis:
     """Fit an MFRM, an observed-score G/D study or a calibrated rater drift model.
 
-    For an ordinary rating scale, give person, facets (or design), score,
-    rating_min and rating_max. The defaults are model="RSM", method="JMLE",
-    maxit=400 and reltol=1e-6. JMLE with interval_requests at fit time and
-    automatic or adaptive MML quadrature default to reltol=1e-11. Explicit
-    tolerances take precedence. Nonblank scores must be numeric. Check
-    original scores before marking missing values. Use functools.partial(fit, **options) to
-    reuse your choices locally. Override a keyword on any single call.
-    Inspect the retained settings with result.summary().
+    Reuse the columns and interval_requests checked by check_design().
+    Print the result and keep the restrictions with each estimate.
+    Supply person, facets (or design), score and the complete rating
+    scale using rating_min and rating_max or ordered rating_levels.
+    Identify missing_codes explicitly. Declare selection when second
+    ratings depend on a sampling or retention rule.
 
-    By default MFRM fits stop before observation diagnostics. Specify
-    outputs="standard" for measures, agreement and scorefile, or request
-    individual outputs such as outputs=["measures", "pca"]. Use
-    result.diagnose() to add them later. A standalone workflow="gd"
-    takes gd_settings and calculates the G/D study directly. With
-    workflow="drift", supply drift_settings for retrospective smoothing
-    of rater severity on externally calibrated works.
+    The default is RSM with JMLE and fixed person parameters. Choose MML
+    only with a defensible population model. Bayes requires the pymc extra.
+    The guide covers PCM, anchors, interaction terms and estimator settings.
 
-    Select method="MML" for a population model or "JMLE" (default) for
-    fixed person parameters. method="FACETS" selects JMLE plus a separate
-    FACETS-style person score table with facets_xtreme=0.3. Only unanchored
-    additive designs with Person noncentered are supported for this option.
-    Use result.tables("facets") for the conditional measures in logits.
-    Scoring uses the same tolerance as JMLE. Set reltol
-    separately. An adjustment must be in (0, 1) and below half the score
-    range of each extreme record.
-
-    With JMLE, use ``facet_interactions=[("Rater", "Group")]`` to fit a
-    two-way interaction in the model. Use ``dummy_facets=["Group"]`` to
-    fix the Group main effect at zero. The facet design may instead be specified
-    once with ``design="Rater + Task + Rater:Group"`` (an optional leading
-    ``~`` is accepted), which resolves to the same facet selection,
-    in-model interactions and dummy facets as the explicit arguments. For
-    MML, ``population_sd="estimate"`` estimates the person population SD
-    instead of fixing it at ``population_prior_sd`` (the default
-    ``population_sd="fixed"``), in the EM, Direct and Hybrid engines. With
-    ``population_sd="estimate"``, an unspecified ``mml_engine`` defaults to
-    Hybrid and unspecified ``quad_points`` to 61. Explicit engine and
-    quadrature choices take precedence. For ordinary
-    unanchored MML, ``quad_points="auto"`` checks successively finer rules
-    and refits when needed. Use quad_points="adaptive" for per-person
-    mode and curvature adaptation with the same review. Inspect ``result.tables("quadrature")`` for the
-    attempts. This option defaults to Direct and reltol=1e-11.
+    A default fit omits observation diagnostics. Request outputs="standard"
+    or just one calculation, e.g. outputs="reliability". Use diagnose()
+    on the fitted result to add diagnostics later without a new base fit.
+    Use workflow="gd" for observed-score G/D studies or workflow="drift"
+    for externally calibrated longitudinal ratings.
     """
     for key in settings:
         # Retain legacy validation for saved flags without advertising them as fit options.
@@ -113,3 +91,36 @@ def load_example():
         resource = _Path(__file__).resolve().parents[1] / "examples" / "desktop_writing.csv"
     with resource.open("r", encoding="utf-8") as handle:
         return _pd.read_csv(handle)
+
+
+def read_ratings(path, *, usecols=None):
+    """Read a rectangular UTF-8 CSV as text, checking original headers before projection.
+
+    Preserve leading zeros, blanks and literal NA. Reconcile the study, roster,
+    score coding and missing values separately before calling check_design.
+    """
+    import csv
+
+    with _Path(path).open(encoding="utf-8-sig", newline="") as source:
+        reader = csv.reader(source, strict=True)
+        try:
+            names = next(reader, [])
+            if not names or any(not k.strip() or k != k.strip() for k in names):
+                raise ValueError("Use nonblank CSV headers without surrounding whitespace.")
+            if len(set(names)) != len(names):
+                raise ValueError("Duplicate CSV headers. Identify the intended columns before analysis.")
+            columns = names if usecols is None else usecols
+            if (not isinstance(columns, (tuple, list)) or not columns
+                    or any(c not in names for c in columns) or len(set(columns)) != len(columns)):
+                raise ValueError("Select distinct column names present in the CSV header.")
+            indices = [names.index(c) for c in columns]
+            rows = []
+            for row in reader:
+                if len(row) != len(names):
+                    raise ValueError(f"Wrong number of fields at CSV line {reader.line_num}.")
+                rows.append([row[i] for i in indices])
+        except csv.Error as exc:
+            raise ValueError(f"Invalid CSV near line {reader.line_num}.") from exc
+    if not rows:
+        raise ValueError("No rating records after the header.")
+    return _pd.DataFrame(rows, columns=columns, dtype=str)

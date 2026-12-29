@@ -48,6 +48,8 @@ def render_text(analysis, qualified_tables):
     from . import __version__
 
     config = analysis.get("result", {}).get("config", {})
+    if "bayes_analysis" in analysis:
+        config = dict(model=analysis["bayes_analysis"]["tables"]["design"].iloc[0].Model, method="Bayes")
     if "drift_analysis" in analysis:
         config = dict(model="Calibrated RSM rater drift", method="Gaussian random walk posterior smoothing")
     lines = [

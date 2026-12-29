@@ -166,6 +166,8 @@ def sd_hold(result):
         return ""
     record = numerical_qualification.valid_record(result) or {}
     checks = {r["check"]: r["passed"] for r in record.get("checks", ())}
+    if record.get("anchor_prediction") is False:
+        return SD_UNKNOWN
     orders = record.get("points", ())
     if len(orders) != 2 or not all(checks.get(f"GH{q}:{key}") is True
                                    for q in orders for key in ("positive_information", "inverse_residual")):

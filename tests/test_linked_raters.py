@@ -40,7 +40,8 @@ def check_enumerated(rows, level):
     target,counts = enumerate_totals(rows)
     extra = ("C",) if len(rows[0])==3 else ("C","D")
     d = frame(rows)
-    result = compare(d,extra,level=level)
+    levels = range(-4,4)
+    result = compare(d,extra,level=level,rating_levels=levels)
     support = np.array(sorted(counts))
     assert result.support_size == len(support)
     if len(support)==1:
@@ -61,7 +62,7 @@ def check_enumerated(rows, level):
         assert support @ prob(result.estimate) == pytest.approx(target,abs=1e-11)
     else:
         assert result.estimate is None
-    reverse = compare(d.iloc[::-1],list(reversed(extra)),("B","A"),level=level)
+    reverse = compare(d.iloc[::-1],list(reversed(extra)),("B","A"),level=level,rating_levels=levels)
     assert (reverse.lower, reverse.upper) == pytest.approx((-result.upper,-result.lower),abs=1e-10)
     if result.estimate is not None:
         assert reverse.estimate == pytest.approx(-result.estimate,abs=1e-10)
@@ -112,7 +113,7 @@ def test_distinct_holds_and_separation():
 def test_reduction_to_original_and_irrelevant_component():
     d = frame([(0,2,None,None),(2,1,None,None),(0,0,None,None),(2,3,None,None),
                (None,None,-1,0),(None,None,1,3),(None,1,2,2)])
-    a = compare(d,())
+    a = compare(d,(),selection="planned")
     b = compare(d.iloc[:6],("C","D"))
     assert b.linked_works == 3 and (b.complete,b.discordant)==(4,3)
     assert (a.lower,a.upper,a.estimate)==pytest.approx((b.lower,b.upper,b.estimate),abs=1e-11)
@@ -133,7 +134,7 @@ def test_no_unsupported_selection_or_silent_approximation(monkeypatch):
     with pytest.raises(ValueError,match="symmetric retention"):
         compare(d, retention_ratio=2)
     with pytest.raises(ValueError,match="ranges"):
-        compare(frame([(0,4097,1)]))
+        compare(frame([(0,4097,1)]),rating_levels=range(4098))
     monkeypatch.setattr(_linked,"_MAX_STATES",1)
     with pytest.raises(ValueError,match="state limit"):
         compare(d)

@@ -2,6 +2,8 @@
 from collections import defaultdict
 from itertools import product
 from typing import Literal
+from collections.abc import Sequence
+from ._rubric import Selection, encode, selection_rule
 
 import numpy as np
 import pandas as pd
@@ -99,13 +101,15 @@ def _fit(terms, size, level):
         return loss, score, info
 
     limit = np.full(rank, 25.)
-    result, points = profile(likelihood, np.zeros(rank), (-limit, limit), basis[0], level)
+    result, points = profile(likelihood, np.zeros(rank), (-limit, limit), basis[0], level, refine=True)
     theta = [float(x) if ok else None for x, ok in zip(basis@points[0], visible)]
     return dict(result, rank=rank, parameters=size, removed_patterns=removed), theta
 
 
 def conditional_rater_contrast(data: pd.DataFrame, *, work: str, difference: tuple[str, str],
-                                rating_max: int, additional_raters: tuple[str, ...] = (),
+                                rating_max: int | None = None, rating_levels: Sequence[float] | None = None,
+                                missing_codes: float | Sequence[float] | None = None, selection: Selection | None = None,
+                                additional_raters: tuple[str, ...] = (),
                                 level: float = .95, method: Literal["auto", "profile", "rater_totals", "shared_steps"] = "auto",
                                 interval: Literal["auto", "exact", "likelihood_ratio"] = "auto",
                                 step_groups: dict[str, str] | None = None) -> dict:
@@ -129,7 +133,14 @@ def conditional_rater_contrast(data: pd.DataFrame, *, work: str, difference: tup
     _columns(data, work, *columns)
     _ids(data, work)
     level = _confidence(level)
+    data, scale = encode(data, columns, rating_levels, missing_codes)
+    if scale and scale["rating_levels"]:
+        if rating_max is not None:
+            raise ValueError("Supply either rating_max or rating_levels")
+        rating_max = len(scale["rating_levels"])-1
     maximum = _integer(rating_max, "rating_max")
+    if scale and not scale["rating_levels"] and any(0 <= x <= maximum for x in scale["missing_codes"]):
+        raise ValueError("missing_codes overlap the rating scale")
     if method not in ("auto", "profile", "rater_totals", "shared_steps"):
         raise ValueError("Choose auto, profile, rater_totals or shared_steps")
     if step_groups is not None and (maximum == 1 or not isinstance(step_groups, dict)
@@ -168,6 +179,11 @@ def conditional_rater_contrast(data: pd.DataFrame, *, work: str, difference: tup
     origins = components(labels for labels, _ in rows)
     out = dict(difference=pair, level=level, linked_works=0, estimate=None, lower=None, upper=None,
                method="rater_totals" if condition else "shared_steps" if pooled else "conditional_profile")
+    hold = selection_rule(selection, len(columns) == 2 and data[list(columns)].isna().any().any(),
+                          audit=data.attrs.get("mfrmpy_selection"))
+    if hold:
+        return dict(out, status=hold, used_works=0, excluded_works=len(rows),
+                    uninformative_works=len(data)-len(rows))
     if origins.get(1) != 0:
         return dict(out, status="disconnected", used_works=0, excluded_works=len(rows),
                     uninformative_works=len(data)-len(rows))

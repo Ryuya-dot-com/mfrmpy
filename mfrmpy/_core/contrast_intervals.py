@@ -32,9 +32,9 @@ REASONS = {
 def normalize(request, facets, method):
     if not isinstance(request, dict):
         raise ValueError("interval_requests must be a list of dictionaries.")
-    unknown = [k for k in request if k not in {"facet", "difference", "contrasts", "level"}]
+    unknown = [k for k in request if k not in {"facet", "difference", "contrasts", "level", "work_facets", "allocation"}]
     if unknown:
-        raise ValueError(f"Unknown interval field {unknown[0]!r}. Valid fields are facet, difference, contrasts and level.")
+        raise ValueError(f"Unknown interval field {unknown[0]!r}. Valid fields are facet, difference, contrasts, level, work_facets and allocation.")
     facet, level = request.get("facet"), request.get("level", .95)
     if not isinstance(facet, str) or facet not in facets:
         problem = "Missing facet" if facet is None else f"Unknown facet {facet!r}"
@@ -49,6 +49,19 @@ def normalize(request, facets, method):
                 or any(not isinstance(x, str) for x in pair) or pair[0] == pair[1]):
             raise ValueError(f"difference requires two distinct {facet} labels as strings, in subtraction order.")
         pair = list(pair)
+    if "allocation" in request and "work_facets" not in request:
+        raise ValueError("Declare work_facets when specifying allocation.")
+    if "work_facets" in request:
+        from .pair_review import check_work
+        if pair is None:
+            raise ValueError("work_facets requires a difference pair.")
+        work = check_work(request["work_facets"], facets, facet)
+        out = dict(facet=facet, level=float(level), difference=pair, work_facets=work)
+        if "allocation" in request:
+            if request["allocation"] not in ("independent", "unknown", "ability"):
+                raise ValueError("Use independent, ability or unknown for allocation.")
+            out["allocation"] = request["allocation"]
+        return out
     if "contrasts" not in request:
         if method == "JMLE" and pair is None:
             raise ValueError("JMLE interval requests require difference or contrasts")
@@ -364,11 +377,13 @@ def _mml_rows(result, request, *, directions=None, hold_reason=""):
 
 ASSIGNMENT_WARNINGS = {
     "population_dependent": ("This comparison requires a common population across assignments. "
-                             "It is not identified with separate work locations."),
-    "unverified": "Support for this comparison with separate work locations is unverified.",
-    "different_persons": ("The compared levels cover different people. Check the ability mix across assignments. "
+                             "It is not identified with separate person locations."),
+    "unverified": "Support for this comparison with separate person locations is unverified.",
+    "no_matches": "No same-condition pairs. Check the work key before interpreting additive model estimates.",
+    "one_matched_id": "Only one ID has direct matches. Check sensitivity before drawing conclusions.",
+    "different_persons": ("The sets of rated IDs differ. Check the ability mix across assignments. "
                           "MML may attribute ability differences to the facet. "
-                          "Do not use this interval as a test. Review how people were assigned."),
+                          "Do not use this interval as a test. Review the allocation of work."),
 }
 
 
@@ -376,6 +391,8 @@ def assignment_warnings(row):
     support = getattr(row, "AssignmentSupport", "")
     if support in ASSIGNMENT_WARNINGS:
         yield support
+    if getattr(row, "Review", "") in ("no_matches", "one_matched_id"):
+        yield row.Review
     if getattr(row, "DifferentPersons", False):
         yield "different_persons"
 
@@ -389,8 +406,8 @@ def requested_rows(request, table):
     return table.tail(1) if request.get("difference") else table
 
 
-def assignment_support(result, request, table):
-    """Test each explicit MML comparison with a free location for every work.
+def assignment_support(result, request, table, unit=None):
+    """Test an MML contrast with a separate location per person and additive facets.
 
     A connected rater graph alone cannot rule out confounding with other
     facets. Level estimates use a model origin and are not comparisons.
@@ -434,6 +451,8 @@ def assignment_support(result, request, table):
             first, second = (people.get(label, set()) for label in overlap_pair)
             shared = len(first & second)
             noun = "person" if shared == 1 else "people"
+            if unit and unit != "Person":
+                noun = f"ID in {unit}" if shared == 1 else f"IDs in {unit}"
             overlaps[index] = f"{shared} shared {noun} ({len(first)} in the first level, {len(second)} in the second)."
     # Keep the original schema when no comparison needs the new caution.
     if any(differences.values()):

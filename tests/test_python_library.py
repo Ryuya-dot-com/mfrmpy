@@ -427,6 +427,7 @@ def test_joint_interaction_and_its_qualified_table(tmp_path, monkeypatch, missin
     implementation = joint_interaction._implementation
     monkeypatch.setattr(joint_interaction, "_implementation",
                         lambda prepared: dict(implementation(prepared), joint_source="other"))
+    assert "Joint result withheld" in str(mfrmpy.load_project(path))
     held = mfrmpy.load_project(path).tables("joint")
     assert len(held) == 1 and held[0][1].Use.item() == "Withheld"
     assert "numerical source or runtime changed" in held[0][1].Reason.item()
@@ -444,6 +445,8 @@ def test_joint_panels_exclude_contrast_and_reuse_cell_intervals(tmp_path, monkey
     fit.save(tmp_path / "joint.mfrm", include_extra_data=True)
     forbid_refit(monkeypatch)
     restored = mfrmpy.load_project(tmp_path / "joint.mfrm")
+    assert "positive interaction raises" in str(restored)
+    assert "interaction contrast only" in str(restored)
     table = restored.tables("joint")[0][1]
     assert table.Kind.eq("difference").sum() == 1
     rows = table[table.Kind.eq("cell") & table.CIEligible.eq(True)]
@@ -613,6 +616,7 @@ def test_group_dff_saved_request_tables_and_csv(group_dff_fit, monkeypatch, tmp_
             [-before.Estimate.item(), before.SE.item(), -before.Upper.item(), -before.Lower.item(), before.WaldP.item()])
         old = mfrmpy.Analysis(fit, interval_analyses=[])
         old["content_fingerprint"] = project.content_fingerprint(old)
+        assert "No group contrast interval" in str(old.with_rater_dff(**args))
         point = old.with_rater_dff(**args).tables("rater_dff")[0][1].iloc[0]
         assert point.Status == "point_only" and pd.isna(point.SE)
         assert "No retained information" in point.Reason

@@ -27,7 +27,7 @@ def test_public_result_methods_have_no_module_aliases():
                "export_bundle", "save_project"} | methods
     assert not removed.intersection(vars(mf))
     functions = {k for k in mf.__all__ if inspect.isfunction(getattr(mf, k))}
-    assert functions == {"fit", "load_project", "load_example", "check_design", "check_rater_contrast",
+    assert functions == {"fit", "read_ratings", "load_project", "load_example", "check_design", "check_rater_contrast",
                          "prepare_rater_dff_data", "generate_rating_schedule", "check_rating_schedule",
                          "compare_rating_schedules", "compare_assumptions", "paired_rater_interval",
                          "allocate_double_ratings", "audit_double_ratings", "paired_task_contrast",
@@ -94,7 +94,7 @@ def test_fit_keywords_match_the_workflow_and_calibration_layers(monkeypatch):
 
     workflow = keywords(desktop_analysis.run_analysis) - {"outputs"}
     calibration = keywords(desktop_analysis.basic.run_basic_analysis) - {
-        "outputs", "progress", "_joint_requested",
+        "outputs", "progress", "_joint_requested", "_rating_scale", "_selection",
         "estimate_population_sd", "mml_engine_defaulted", "quad_points_defaulted",
     }
     aliases = {"person", "facets", "score"}
@@ -295,7 +295,7 @@ def test_fit_diagnose_save_and_reopen_preserve_the_result_api(tmp_path, monkeypa
     monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **kw: pytest.fail("unexpected refit"))
     print(fitted)
     text = capsys.readouterr().out.strip()
-    assert text == repr(fitted) and "12 persons" in text and "36 ratings" in text
+    assert text == repr(fitted) and "12 Work IDs" in text and "36 ratings" in text
     assert "private-" not in text and "input_data" not in text and "Exploratory" in text
     assert fitted["computed_outputs"] == []
     assert project.serialize_project(fitted) == project.serialize_project(dict(fitted))
@@ -360,8 +360,9 @@ def test_pending_measure_tables_explain_how_to_read_them(tmp_path, monkeypatch):
     for kind in ("fair_average", "reliability"):
         with pytest.warns(UserWarning, match=rf"outputs='measures'.*details.tables\('{kind}'\)"):
             assert kind in hint and saved.tables(kind) == []
-        with pytest.raises(ValueError, match=rf"outputs='measures'.*tables\('{kind}'\)"):
-            saved.diagnose(outputs=kind)
+        requested = saved.diagnose(outputs=kind)
+        assert requested.tables(kind) and requested["computed_outputs"] == ["measures"]
+        assert requested.diagnose(outputs=kind) is requested
     details = saved.diagnose(outputs="measures")
     assert details.tables("fair_average") and details.tables("reliability")
     assert "MeasuresHint" not in details.summary().Field.values

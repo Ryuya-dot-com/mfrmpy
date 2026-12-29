@@ -181,7 +181,10 @@ def test_conditional_orientation_and_incomplete_panel():
     a = fit(long, **fit_pair)
     assert a.tables("intervals")[0][1].ConditionalEstimate.item() == pytest.approx(-log(26/14))
     b = fit(long.iloc[:-1], **fit_pair)
-    assert "ConditionalEstimate" not in b.tables("intervals")[0][1]
+    row = b.tables("intervals")[0][1].iloc[0]
+    assert row.ConditionalEstimate == pytest.approx(-log(26/13))
+    assert (row.CompletePairs, row.IncompletePairs, row.DiscordantPairs) == (39, 1, 39)
+    assert not row.CIEligible and row.SelectionHold == "selection_unconfirmed"
 
 
 def test_one_estimable_contrast_inside_an_aliased_facet():

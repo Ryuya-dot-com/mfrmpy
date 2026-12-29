@@ -114,7 +114,7 @@ def test_drift_project_and_reports(tmp_path, monkeypatch):
     monkeypatch.setattr(drift, "fit", lambda *args: pytest.fail("unexpected refit"))
     b = mfrmpy.load_project(tmp_path / "drift.mfrm")
     pd.testing.assert_frame_equal(table(a), table(b))
-    assert "Rater drift" in str(b)
+    assert "Rater drift" in str(b) and "earlier ratings only" in str(b)
     assert "conditional_posterior_equal_tailed" in b.summary().Value.tolist()
     assert "credible intervals" in b.report()
     assert "observed-score G/D" not in b.report()

@@ -8379,7 +8379,7 @@ def calc_ptmea(obs_df, facet_cols):
     return pd.DataFrame(rows)
 
 
-def expected_score_from_eta(eta, step_cum, rating_min, slope=1.0):
+def expected_score_from_eta(eta, step_cum, rating_min, slope=1.0, *, rating_levels=None):
     """Expected score under the slope-aware GPCM / PCM / RSM kernel.
 
     At ``slope == 1`` the body reduces byte-for-byte to the PCM/RSM Linacre
@@ -8404,6 +8404,8 @@ def expected_score_from_eta(eta, step_cum, rating_min, slope=1.0):
         return np.nan
     log_denom = logsumexp(log_num)
     probs = np.exp(log_num - log_denom)
+    if rating_levels:
+        return float(probs @ rating_levels)
     return float(rating_min + np.sum(probs * k_vals))
 
 
@@ -8497,6 +8499,7 @@ def calc_facets_report_tbls(
     udecimals=2,
     omit_unobserved=False,
     xtreme=0,
+    rating_levels=None,
 ):
     if res is None or diagnostics is None:
         return {}
@@ -8731,6 +8734,17 @@ def calc_facets_report_tbls(
             for e, step, slope in zip(eta_z, step_cum_list, slope_list)
         ]
 
+        if rating_levels:
+            # E[grade(K)] generally differs from grade(E[K]).
+            for label, locations in (("RawFairM", eta_m), ("RawFairZ", eta_z)):
+                tbl[label] = [expected_score_from_eta(e, step, rating_min, slope, rating_levels=rating_levels)
+                              for e, step, slope in zip(locations, step_cum_list, slope_list)]
+            grades = score_source.Observed.map(dict(enumerate(rating_levels)))
+            weights = score_source.get("Weight", pd.Series(1., index=grades.index))
+            raw_means = ((grades*weights).groupby(score_source[facet], observed=True).sum()
+                         / weights.groupby(score_source[facet], observed=True).sum())
+            tbl["RawObservedAverage"] = tbl["Level"].map(raw_means).astype(float)
+
         xtreme_target = np.where(
             tbl["Status"] == "Minimum",
             rating_min + xtreme,
@@ -8794,6 +8808,7 @@ def calc_facets_report_tbls(
             "ObservedAverage",
             "FairM",
             "FairZ",
+            *(["RawObservedAverage", "RawFairM", "RawFairZ"] if rating_levels else []),
             "Measure",
             "ModelSE",
             "RealSE",

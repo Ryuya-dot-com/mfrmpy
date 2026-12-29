@@ -3,11 +3,14 @@ from dataclasses import dataclass
 import math
 from numbers import Real
 from typing import Literal
+from collections.abc import Sequence
 
 import numpy as np
 import pandas as pd
 from scipy.optimize import brentq
 from scipy.special import expit
+
+from ._rubric import Selection, _score, encode, selection_rule
 
 
 @dataclass(frozen=True)
@@ -30,8 +33,13 @@ class PairedInterval:
     informative_clusters: int | None = None
     method: Literal["conditional", "marginal"] = "conditional"
 
+    hold_reason: str | None = None
+    rating_levels: tuple[float, ...] = ()
+
     @property
     def status(self) -> str:
+        if self.hold_reason:
+            return self.hold_reason
         if self.additional_raters:
             if not self.linked_works:
                 return "disconnected"
@@ -51,6 +59,9 @@ class PairedInterval:
         a, b = self.difference
         label = f"{a} − {b} severity (logits)"
         support = f"{self.complete}/{self.works} complete pairs, {self.discordant} unequal."
+        if self.hold_reason:
+            return (f"{label} · Withheld ({self.hold_reason}). {support} "
+                    "Review assignment and losses on the full roster before interpreting the difference.")
         if self.cluster is not None:
             support += f" {self.informative_clusters}/{self.clusters} clusters with unequal pairs ({self.cluster})."
         if self.additional_raters:
@@ -148,15 +159,6 @@ def _number(value, name):
     return float(value)
 
 
-def _score(value):
-    if value is None or value is pd.NA or (isinstance(value, (float, np.floating)) and np.isnan(value)):
-        return None
-    if (isinstance(value, bool) or not isinstance(value, Real) or not -2**53 < value < 2**53
-            or value != int(value)):
-        raise ValueError("Use integer ratings or missing values")
-    return int(value)
-
-
 def _panel(data, work, difference, additional, level):
     from . import _linked
 
@@ -206,6 +208,9 @@ def _cluster_ids(ids):
 
 
 def paired_rater_interval(data: pd.DataFrame, *, work: str, difference: tuple[str, str] | list[str],
+                          rating_levels: Sequence[float] | None = None,
+                          missing_codes: float | Sequence[float] | None = None,
+                          selection: Selection | None = None,
                           level: float = .95, retention_ratio: float = 1.,
                           additional_raters: tuple[str, ...] | list[str] = (),
                           cluster: str | None = None,
@@ -215,6 +220,12 @@ def paired_rater_interval(data: pd.DataFrame, *, work: str, difference: tuple[st
     Supply one row per work and two integer score columns in subtraction order.
     Higher scores indicate better work. Positive severity means the first rater
     scores more strictly. Incomplete rows and ties contribute no signs.
+
+    Declare all ordered rating_levels for decimal or skipped stages and
+    missing_codes for nonresponse. For incomplete pairs, selection="planned"
+    affirms exchange-symmetric assignment and retention. For score-dependent
+    retention use selection="score" and a justified sensitivity bound.
+    Unknown selection and fixed score quotas do not justify ordinary limits.
 
     The ratio bounds the probability of retaining both scores relative to the
     probability under the exchanged scores, in either direction. A bound of
@@ -276,10 +287,20 @@ def paired_rater_interval(data: pd.DataFrame, *, work: str, difference: tuple[st
             raise ValueError("For cluster with selective retention use method='marginal' "
                              "and include all planned works")
         codes, count = _cluster_ids(data[cluster])
+    audit = data.attrs.get("mfrmpy_selection")
+    data, scale = encode(data, (*difference, *additional_raters), rating_levels, missing_codes, infer=True)
+    levels = scale["rating_levels"]
     if additional_raters:
         if ratio != 1:
             raise ValueError("Additional raters require retention_ratio=1 and symmetric retention")
-        return _panel(data, work, difference, additional_raters, level)
+        from dataclasses import replace
+        hold = selection_rule(selection, False, audit=audit)
+        if hold:
+            direct = data[list(difference)].dropna()
+            return PairedInterval(tuple(difference), level, ratio, len(data), len(direct),
+                                  int(direct.iloc[:, 0].ne(direct.iloc[:, 1]).sum()),
+                                  None, None, None, tuple(additional_raters), hold_reason=hold, rating_levels=levels)
+        return replace(_panel(data, work, difference, additional_raters, level), rating_levels=levels)
     gaps = []
     target = complete = 0
     left, right = difference
@@ -294,7 +315,12 @@ def paired_rater_interval(data: pd.DataFrame, *, work: str, difference: tuple[st
                 if codes is not None:
                     groups.setdefault(codes[i], []).append(y-x if marginal else gap)
                 target += max(0, y-x)
-    if marginal and groups:
+    hold = selection_rule(selection, complete < len(data) and bool(gaps), ratio, audit)
+    if not hold and ratio < data.attrs.get("mfrmpy_ratio", 1.):
+        hold = "insufficient_retention_bound"
+    if hold:
+        estimate = lo = hi = None
+    elif marginal and groups:
         from . import _marginal
         if sum(gaps) > 4096:
             raise ValueError("Calculation supports a sum of absolute score gaps up to 4096")
@@ -306,4 +332,4 @@ def paired_rater_interval(data: pd.DataFrame, *, work: str, difference: tuple[st
     return PairedInterval((left, right), level, ratio, len(data), complete, len(gaps),
                           estimate, lo, hi, cluster=cluster, clusters=count,
                           informative_clusters=len(groups) if codes is not None else None,
-                          method=method)
+                          method=method, hold_reason=hold, rating_levels=levels)

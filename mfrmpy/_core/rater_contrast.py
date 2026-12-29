@@ -9,7 +9,7 @@ from scipy.sparse.csgraph import maximum_flow
 from mfrmpy._core.design_rank import RowSpace, incidence_design
 from mfrmpy._core._selection import numeric_id_issue, rating_frame, validate_rating_values, warn_ignored_weight
 
-from mfrmpy._core import basic_analysis, engine
+from mfrmpy._core import basic_analysis, engine, pair_review
 from mfrmpy._core.contrast_intervals import ASSIGNMENT_WARNINGS
 
 
@@ -100,6 +100,14 @@ def _assignment(rows, rater, pair, overlap, prior):
     result = dict(group_level=overlap["group_level"], first_persons=len(first), second_persons=len(second),
                   shared_persons=shared, min_link_persons=cut,
                   different_persons=not (len(first) == shared == len(second)))
+    # Already deduplicated by all facets. Repeated scoring creates no extra matches.
+    keys = [c for c in rows if c != rater]
+    both = rows.loc[rows[rater].isin(pair)]
+    matches = both.loc[both.duplicated(keys), "Person"]
+    counts = edges["Person"].value_counts()
+    result.update(matched_cells=len(matches), matched_persons=matches.nunique(),
+                  single_level_ids=int(counts.eq(1).sum()), total_ids=int(counts.gt(0).sum()),
+                  observed_levels=edges[rater].nunique())
     if result["different_persons"]:
         result["caution"] = ASSIGNMENT_WARNINGS["different_persons"]
     if prior is not None:
@@ -109,10 +117,13 @@ def _assignment(rows, rater, pair, overlap, prior):
     return result
 
 
-def _sensitivity(data, settings, rater, pair, status):
+def _sensitivity(data, settings, rater, pair, status, work_facets, allocation):
     from mfrmpy import fit
 
     request = dict(facet=rater, difference=pair)
+    if work_facets is not None:
+        request.update(work_facets=work_facets, allocation=allocation)
+    conditional = None
     rows = []
     for method, options in (("MML", dict(population_sd="estimate", quad_points="adaptive")), ("JMLE", {})):
         row = dict(Method=method, Estimate=None, SE=None, Lower=None, Upper=None, IncludesZero=None,
@@ -127,6 +138,11 @@ def _sensitivity(data, settings, rater, pair, status):
             else:
                 # Only the last row is the difference. A level may share its label.
                 target = model.tables("interval")[0][1].iloc[-1]
+                if "ConditionalStatus" in target:
+                    conditional = {key: target[key] for key in (
+                        "ConditionalStatus", "ConditionalUse", "CompletePairs", "IncompletePairs",
+                        "DiscordantPairs", "ConditionalEstimate", "ConditionalLower", "ConditionalUpper",
+                        "ZeroDecisionDiffers", "SelectionHold") if key in target}
                 row["Converged"] = bool(model["result"]["convergence"].iloc[0].Converged)
                 for key in ("Estimate", "SE", "Lower", "Upper", "Status", "Reason", "CIUse"):
                     if pd.notna(target.get(key)):
@@ -137,7 +153,13 @@ def _sensitivity(data, settings, rater, pair, status):
         rows.append(row)
     mml, jmle = rows
     both = all(row["IncludesZero"] is not None for row in rows)
-    return dict(estimates=pd.DataFrame(rows), difference=pair,
+    finite = all(pd.notna(row["Estimate"]) and np.isfinite(row["Estimate"]) for row in rows)
+    signed = finite and min(abs(mml["Estimate"]), abs(jmle["Estimate"])) > 1.e-10
+    changed = bool(mml["Estimate"] * jmle["Estimate"] < 0) if signed else None
+    decision = "reversed" if changed else "incomplete" if not both else (
+        "same_sign" if signed else "undetermined")
+    return dict(estimates=pd.DataFrame(rows), difference=pair, conditional=conditional,
+                sign_changed=changed, direction=decision, hold_direction=decision != "same_sign",
                 mml_minus_jmle=float(mml["Estimate"] - jmle["Estimate"]) if both else None,
                 zero_inclusion_changed=mml["IncludesZero"] != jmle["IncludesZero"] if both else None)
 
@@ -310,8 +332,9 @@ def _compare_plan(observed, planned, levels, signs, rater, group, weights, perso
 
 def check_rater_contrast(data, *, person, facets, score, rater, difference,
                          group=None, group_difference=None, rating_min=None, rating_max=None, positive_facets=None,
+                         rating_levels=None, missing_codes=None, selection=None,
                          noncenter_facet="Person", anchors=None, group_anchors=None, planned_assignments=None,
-                         shared_work_locations=False, assignment_score=None, compare_methods=False):
+                         shared_work_locations=False, assignment_score=None, work_facets=None, allocation="unknown", compare_methods=False, additional=None):
     """Trace shared persons/works and check structural support. By default no model is fitted.
 
     `difference=(a, b)` always means severity of a minus severity of b.
@@ -326,17 +349,32 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     Supply both rubric endpoints to report category use and check design
     support after excluding works whose scores are all at one endpoint.
     The assignment summary counts distinct people and the smallest number
-    whose removal disconnects the raters. A connected path does not imply
+    whose removal disconnects the raters. matched_cells counts distinct
+    combinations of person and all remaining facets recorded for both
+    levels. matched_persons counts people with at least one such match.
+    single_level_ids counts IDs with just one observed level of the
+    comparison facet across the entire group, including other raters.
+    These counts cannot detect differences outside the declared columns.
+    A connected path does not imply
     comparable ability distributions. Optionally name an external, pre-rating
     score column in assignment_score to compare means, first minus second.
+    work_facets lists identifiers in addition to the person for one performance.
+    With a work key, keep allocation unknown unless assignment is documented.
+    Proficiency routing (ability) or unknown allocation with different person
+    sets holds the MML interval. Independent allocation requires a study record.
     With compare_methods=True, fit estimated-SD MML and JMLE on the same
     ratings for an observed, unanchored additive RSM pair. Exploratory only.
+    For an unanchored pair, additional=4 proposes up to four new readings,
+    one per person, on the same works. Read additional["assignments"] and
+    check the effect of one missing return. Scores never rank candidates.
     See the package guide for the meanings of the returned support states.
     """
     if not isinstance(data, pd.DataFrame) or (data.empty and planned_assignments is None):
         raise ValueError("A nonempty long-form ratings table is required")
     if not isinstance(facets, (list, tuple)) or rater not in facets:
         raise ValueError("rater must be one of the selected facets")
+    if group is not None and (work_facets is not None or allocation != "unknown"):
+        raise ValueError("Use work_facets for a single pair without a group contrast.")
     if (group is None) != (group_difference is None):
         raise ValueError("Supply group and group_difference together")
     if group is not None and (group not in facets or group == rater):
@@ -346,6 +384,10 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     facets = list(facets)
     if not isinstance(compare_methods, (bool, np.bool_)):
         raise ValueError("compare_methods must be True or False")
+    from .._rubric import prepare, retained_selection, selection_rule
+    selection = retained_selection(data, selection)
+    hold = selection_rule(selection, False)
+    data, rating_min, rating_max, scale = prepare(data, score, rating_min, rating_max, rating_levels, missing_codes)
     if compare_methods and (group is not None or anchors is not None or group_anchors is not None
                             or positive_facets is not None or noncenter_facet != "Person" or rating_min is None):
         raise ValueError("compare_methods requires both rubric endpoints, an unanchored pair and default coding")
@@ -451,7 +493,132 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     if planned is not None:
         result["plan"] = _compare_plan(rows.astype(str), planned, known, signs, rater, group, weights, person,
                                        result["observation_estimable"])
+    if scale or selection is not None:
+        result.update(rating_scale=scale, selection=selection, hold_reason=hold)
+    if additional is not None:
+        if group is not None or fixed or means or rater in positive or origin != "Person":
+            raise ValueError("Additional readings require an unanchored severity pair with default orientation")
+        from .additional_ratings import _plan
+        result["additional"] = _plan(additional, data, ratings, keep, person, facets,
+                                     score, rater, pair, planned, hold)
+    if group is None:
+        info = pair_review.inspect(ratings, scores, rater, pair, work_facets, person, allocation=allocation)
+        if hold or scale:
+            for k in ("MedianScoreGap", "MedianLower", "MedianUpper"):
+                info.pop(k, None)
+        result["pair_evidence"] = info
+        result["review"] = pair_review.message(info)
     if compare_methods:
         settings = dict(person=person, facets=facets, score=score, rating_min=rating_min, rating_max=rating_max)
-        result["sensitivity"] = _sensitivity(data, settings, rater, pair, result["status"])
+        if selection is not None:
+            settings["selection"] = selection
+        comparison = result["sensitivity"] = _sensitivity(data, settings, rater, pair, hold or result["status"], work_facets, allocation)
+        reasons = []
+        if comparison["direction"] != "same_sign":
+            reasons.append(comparison["direction"])
+        if info.get("AllocationHold"):
+            reasons.append("allocation_review")
+        if comparison["zero_inclusion_changed"]:
+            reasons.append("zero_inclusion_changed")
+        if info["Review"] != "matched":
+            reasons.append(info["Review"])
+        if assignment[0]["min_link_persons"] == 1:
+            reasons.append("single_link")
+        if info.get("ProfileCheck"):
+            reasons.append("profile_review")
+        comparison.update(hold_direction=bool(reasons), review_reasons=reasons)
+        if comparison["hold_direction"]:
+            result["review"] += (" Hold the direction. MML and JMLE give opposite signs."
+                                 if comparison["sign_changed"] else " Hold the direction. Review " + ", ".join(reasons) + ".")
+        if assignment[0]["min_link_persons"] == 1:
+            result["review"] += " Removing one ID breaks the link. Seek blind readings on other IDs."
     return result
+
+
+def _check_requested_pairs(result, requests, data, *, step_facet=None, **columns):
+    """Separate a whole-design check from the support for each named pair."""
+    if any(not request.get("difference") for request in requests):
+        raise ValueError("For check_design, give a facet and a difference pair in each interval request")
+    result["design_ok"] = result["ok"]
+    result["comparisons"] = []
+    if not result["included_rows"] or result["status"] in {"invalid_input", "score_out_of_range"}:
+        return
+    for request in requests:
+        facet, pair = request["facet"], request["difference"]
+        if any(label != label.strip() for label in pair):
+            raise ValueError("Use trimmed level labels in interval_requests")
+        check = check_rater_contrast(data, rater=facet, difference=pair,
+                                     work_facets=request.get("work_facets"),
+                                     allocation=request.get("allocation", "unknown"), **columns)
+        if result["rating_scale"]:
+            check["rating_scale"] = result["rating_scale"]
+        status = check["status"]
+        link = check["overlap"][0]["kind"]
+        shared = check["assignment"][0]["shared_persons"]
+        ready = result["design_ok"] and status == "observed" and not check.get("hold_reason")
+        evidence = check["pair_evidence"]
+        if facet == step_facet:
+            for field in ("DependenceP", "GapSize", "GapCells", "DependenceCheck"):
+                evidence.pop(field, None)
+            if evidence["Review"] == "within_work_dependence":
+                evidence["Review"] = "matched" if evidence["MatchedIDs"] > 1 else "one_matched_id"
+            check["review"] = pair_review.message(evidence)
+        if pair_review.interval_issue(evidence):
+            ready = False
+            advice = check["review"].split("shared IDs. ", 1)[-1]
+        elif check.get("hold_reason"):
+            advice = "Review second-rating selection and losses before interpreting this comparison."
+        elif status == "common_location_only" and link == "none":
+            advice = ("Withhold the difference. A common population cannot supply missing ratings. "
+                      "Check assignment records or arrange independent ratings of the same work across groups.")
+        elif status in {"common_location_only", "unsupported"}:
+            advice = "Check missing shared assignments and confounding with other facets."
+        elif status == "audit_size_limit":
+            advice = "Structural support could not be verified."
+        elif status != "observed":
+            advice = "Review the constraints determining this comparison."
+        elif check.get("score_support", {}).get("observation_estimable_without_endpoint_works") is False:
+            advice = "The link depends on extreme scores. Check JMLE calibration."
+            ready = False
+        elif not result["design_ok"]:
+            advice = "Review the overall design warning before fitting."
+        elif link == "indirect":
+            path = check["overlap"][0]["path"]
+            route = " → ".join([pair[0], *(edge["to_rater"] for edge in path)])
+            advice = (f"The pair is connected indirectly via {route}. Verify work IDs and the ability mix across assignments. "
+                      "A link alone cannot establish precision.")
+        elif check["assignment"][0]["different_persons"]:
+            advice = "Review the allocation of work and whether the sampled populations differ."
+        else:
+            advice = "Check the fitted interval and its permitted use."
+        check.update(facet=facet, difference=pair, ready=ready, advice=advice)
+        result["comparisons"].append(check)
+        if not ready and result["ok"]:
+            result.update(ok=False, status="comparison_review")
+        if len(result["comparisons"]) <= 3:
+            result["summary"] += f" {facet} {pair[0]} − {pair[1]} · {link} · {shared} shared IDs. {advice}"
+            a = check["assignment"][0]
+            if ready and ("work_facets" in request or evidence.get("ProfileCheck")):
+                result["summary"] += " " + check["review"].split("shared IDs. ", 1)[-1]
+            if a["observed_levels"] == 2 and shared:
+                result["summary"] += (f" Only the two requested {facet} levels are present."
+                                      " If the study includes more eligible levels, keep them in the data"
+                                      " and specify the pair in interval_requests.")
+            if a["single_level_ids"]:
+                result["summary"] += (f" Across all levels, {a['single_level_ids']} of {a['total_ids']} "
+                                      f"{columns['person']} IDs occur with only one {facet} level.")
+            if shared and len(columns["facets"]) > 1 and "work_facets" not in request:
+                others = ", ".join(c for c in columns["facets"] if c != facet)
+                result["summary"] += (f" Matching on {columns['person']} and {others} gives "
+                                      f"distinct combinations = {a['matched_cells']}, "
+                                      f"IDs with matches = {a['matched_persons']}.")
+                if not a["matched_cells"]:
+                    result["summary"] += " No same-condition pairs. Interpret the model adjustment separately."
+                result["summary_ja"] += (f" {columns['person']} と {others} の組合せまで共通するのは"
+                                         f"{a['matched_cells']}組（{a['matched_persons']} ID）です。")
+            result["summary_ja"] += (f" {facet} {pair[0]} − {pair[1]} の共通IDは{shared}件です。"
+                                     + ("推定後に区間の用途を確認してください。" if ready else "比較の根拠を確認してください。"))
+    if len(requests) > 3:
+        held = sum(not pair["ready"] for pair in result["comparisons"])
+        result["summary"] += f" {held} of {len(requests)} pairs need review. See comparisons for all pairs."
+        result["summary_ja"] += f"全{len(requests)}組中{held}組は要確認です。comparisons を確認してください。"

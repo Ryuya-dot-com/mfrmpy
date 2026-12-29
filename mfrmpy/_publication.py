@@ -173,8 +173,69 @@ def _bias_panels(number, frame, entry, result):
                  section="Panel B. Shift Estimates and Exploratory Tests")
 
 
+def _paired_panel(number, title, frame, note, analysis):
+    """Keep the complete-pair comparison and its limitations on the same page."""
+    r = frame.iloc[0]
+    level = interval_reporting.interval_percent(r.IntervalLevel)
+    status = r.ConditionalStatus
+    bounds = (interval_reporting.interval_text(r.ConditionalLower, r.ConditionalUpper)
+              if status in ("finite", "one_sided") else _DASH)
+    use = "Exploratory" if r.SelectionHold else "Check assumptions"
+    if status == "no_discordance":
+        use = "No unequal pairs"
+    elif status == "one_sided":
+        use = "One-sided" + (" only, exploratory" if r.SelectionHold else "")
+    reason = "Exploratory" if r.CIEligible else interval_reporting.brief_hold(
+        analysis, r.Reason, fallback=r.Reason)
+    rows = [
+        [_plain(r.Target), "Conditional", _number(r.get("ConditionalEstimate")), bounds,
+         f"{r.DiscordantPairs} unequal of {r.CompletePairs} pairs", use],
+        [_plain(r.Target), "JMLE", _number(r.get("Estimate")), r.Interval if r.CIEligible else "Withheld",
+         f"{r.CompletePairs} pairs, {r.IncompletePairs} single", _plain(reason)],
+    ]
+    if r.get("ZeroDecisionDiffers"):
+        includes = "conditional" if r.ConditionalLower <= 0 <= r.ConditionalUpper else "JMLE"
+        note += f" Only the {includes} interval includes zero in the exploratory calculations."
+    if any(_DASH in row for row in rows):
+        note += " " + _MISSING
+    return _Panel(number, _plain(title),
+                  ["Contrast", "Method", "Logits", f"{level}% interval", "Evidence", "Use"],
+                  rows, [False, False, True, False, False, False],
+                  [.13, .16, .10, .21, .17, .23], _plain(note))
+
+
 def _person_scores_panel(number, frame, note):
     """Display individual MML scores in one clean APA-style panel."""
+    score = "RawFairM" if "RawFairM" in frame else "FairM"
+    if "EAPCalibrationSD" in frame:
+        interval = "EAPCalibrationLow" in frame
+        rows = []
+        for r in frame.itertuples(index=False):
+            row = [_plain(r.Person), _cell(r.Ratings, "Ratings"), _number(r.EAP),
+                   _number(r.EAPCalibrationSD), _number(getattr(r, score)),
+                   _number(getattr(r, score+"CalibrationSD"))]
+            if interval:
+                row.append(f"[{_number(r.EAPCalibrationLow)}, {_number(r.EAPCalibrationHigh)}]")
+            else:
+                row.append(_number(getattr(r, score+"CalibrationShift")))
+            rows.append(row)
+        source = _plain(frame.iloc[0].CalibrationSource)
+        method = _plain(frame.iloc[0].Calibration)
+        scale = "declared points" if score == "RawFairM" else "ordinal points"
+        detail = (f"External calibration from {source} ({method}). "
+                  f"EAP is in logits. Ratings use {scale}. "
+                  "Both SDs concern calibration only. The table excludes person uncertainty. "
+                  "Use these predictions for exploration only. ")
+        detail += ("The 95% interval concerns EAP at the true origin under independent normal "
+                   "calibration blocks." if interval else
+                   "Shift gives the change in mean predicted rating across joint perturbations.")
+        if interval:
+            detail += f" The absolute bias allowance is {_number(frame.iloc[0].CalibrationBiasBound)} logits."
+        return _Panel(number, "Person predictions and external calibration",
+                      ["Person", "Count", "EAP", "EAP SD (cal.)", "Rating", "Rating SD (cal.)",
+                       "95% EAP limits (cal.)" if interval else "Rating shift (cal.)"], rows,
+                      [False, True, True, True, True, True, not interval],
+                      [.15, .10, .11, .12, .12, .14, .26], detail)
     rows = []
     for r in frame.itertuples(index=False):
         rows.append([
@@ -182,7 +243,7 @@ def _person_scores_panel(number, frame, note):
             _cell(r.Ratings, "Ratings"),
             _number(r.EAP),
             _number(r.PosteriorSD),
-            _number(r.FairM),
+            _number(getattr(r, score)),
             _plain(r.Use),
             _plain(r.HoldReason) if pd.notna(r.HoldReason) and str(r.HoldReason) else _DASH,
         ])
@@ -208,7 +269,7 @@ def _person_scores_panel(number, frame, note):
     return _Panel(
         number,
         _plain(PERSON_TITLE),
-        ["Person", "Ratings", "EAP", "Posterior SD", "FairM", "Use", "Hold reason"],
+        ["Person", "Ratings", "EAP", "Posterior SD", score, "Use", "Hold reason"],
         rows,
         [False, True, True, True, True, False, False],
         [.11, .09, .10, .18, .10, .22, .20],
@@ -230,6 +291,10 @@ def _panels(tables, context, analysis=None) -> Iterator[_Panel]:
             continue
         if title == PERSON_TITLE and "Person" in frame:
             yield _person_scores_panel(number, frame, note)
+            continue
+        if (title.startswith("Specified intervals: ") and "ConditionalStatus" in frame
+                and len(frame) == 1 and frame.iloc[0].get("Scale") == "Facet coefficient"):
+            yield _paired_panel(number, title, frame, context + " " + note, analysis)
             continue
         if title in pairs:
             entry = pairs[title].popleft()

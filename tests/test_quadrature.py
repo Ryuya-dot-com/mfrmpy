@@ -259,7 +259,7 @@ def test_auto_scope_is_explicit():
     with pytest.raises(ValueError, match="only to MML"):
         mfrmpy.fit(data, **dict(WRITING, method="JMLE"), quad_points="auto")
     with pytest.raises(ValueError, match="unanchored"):
-        mfrmpy.fit(data, **WRITING, quad_points="auto", anchors=[dict(Facet="Rater", Level="R1", Anchor=0.)])
+        mfrmpy.fit(data, **WRITING, quad_points="adaptive", anchors=[dict(Facet="Rater", Level="R1", Anchor=0.)])
 
 
 def test_public_fixed_sd_table_keeps_numerical_precision_and_interval_flags(tmp_path):

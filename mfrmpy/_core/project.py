@@ -458,6 +458,12 @@ def _encoded_chunks(value):
         yield _json_bytes(_encode(value))
 
 
+def bayes_identity(data, settings):
+    return "bayes_" + engine.stable_json_fingerprint(dict(
+        data=fingerprint_dataframe(data, length=64), settings=settings,
+        calculation_version="bayes-facets-v1"), length=24)
+
+
 def drift_identity(data, settings):
     return "drift_" + engine.stable_json_fingerprint(dict(
         data=fingerprint_dataframe(data, length=64), settings=settings,
@@ -591,7 +597,7 @@ def _validate_gd_entry(data, entry):
 
 
 def validate_analysis(analysis, *, _computed_fingerprint=None):
-    kinds = ("basic-rsm-jmle-v1", "mfrm-analysis-v2", "gd-analysis-v2", "mfrm-analysis-v3", "drift-analysis-v1")
+    kinds = ("basic-rsm-jmle-v1", "mfrm-analysis-v2", "gd-analysis-v2", "mfrm-analysis-v3", "drift-analysis-v1", "bayes-facets-v1")
     if not isinstance(analysis, dict) or analysis.get("kind") not in kinds:
         got_kind = analysis.get("kind") if isinstance(analysis, dict) else type(analysis).__name__
         prod_ver = _archive_producer_label(analysis=analysis if isinstance(analysis, dict) else None)
@@ -616,9 +622,33 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
                 or view.get("gd_swap", "0") not in ("0", "1")
                 or any(not isinstance(value, str) for value in view.values())):
             raise ProjectError("Invalid saved view settings")
+    if "anchor_calibration" in analysis and analysis.get("result", {}).get("config", {}).get("method") != "MML":
+        raise ProjectError("External prediction calibration requires MML")
     if "jmle_contrasts" in analysis:
         if analysis.get("result", {}).get("config", {}).get("method") != "JMLE":
             raise ProjectError("Legacy JMLE contrasts require a JMLE fit")
+    if analysis["kind"] == "bayes-facets-v1":
+        from .bayes_facets import _TITLES
+        entry = analysis.get("bayes_analysis")
+        if (not isinstance(entry, dict) or not isinstance(entry.get("settings"), dict)
+                or analysis["analysis_id"] != bayes_identity(analysis["input_data"], entry["settings"])
+                or {"result", "gd_analysis", "drift_analysis", "fit_settings", "interval_analyses",
+                    "computed_outputs", "joint_analysis", "rater_dff", "anchor_sensitivity"} & analysis.keys()):
+            raise ProjectError("Bayesian facet identity or workflow does not match")
+        tables = entry.get("tables")
+        if (not isinstance(tables, dict) or "design" not in tables or set(tables)-_TITLES.keys()
+                or any(not isinstance(x, pd.DataFrame) or x.empty for x in tables.values())):
+            raise ProjectError("Invalid Bayesian facet tables")
+        state = tables.get("sampling", tables["design"]).iloc[0]
+        if (state.get("Status") != entry.get("status") or state.get("Reason") != entry.get("reason")
+                or entry["status"] not in ("sampled", "withheld")
+                or (entry["status"] == "sampled") == bool(entry["reason"])
+                or (entry["reason"] and set(tables)-{"design", "sampling"})
+                or (not entry["reason"] and not {"sampling", "measures", "person_scores", "steps"} <= tables.keys())):
+            raise ProjectError("Invalid Bayesian facet reporting state")
+        return
+    if "bayes_analysis" in analysis:
+        raise ProjectError("Unexpected Bayesian facet analysis")
     if analysis["kind"] == "drift-analysis-v1":
         entry = analysis.get("drift_analysis")
         if (not isinstance(entry, dict) or not isinstance(entry.get("settings"), dict)
@@ -907,6 +937,12 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
                 contrast_intervals.validate_request(cfg, request)
             except ValueError as exc:
                 raise ProjectError(str(exc)) from exc
+        if "work_facets" in request or "allocation" in request:
+            try:
+                if contrast_intervals.normalize(request, cfg["facet_names"], cfg["method"]) != request:
+                    raise ValueError("Invalid work definition")
+            except ValueError as exc:
+                raise ProjectError(str(exc)) from exc
         if entry.get("status") == "derived":
             if entry.get("record") is not None or entry.get("reason"):
                 raise ProjectError("Derived intervals must use the retained fit")
@@ -914,7 +950,7 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
                 contrast_intervals.validate_request(cfg, request)
             except ValueError as exc:
                 raise ProjectError(str(exc)) from exc
-        elif (cfg["method"] != "MML" or (not named and set(request) != {"facet", "difference", "level"})
+        elif (cfg["method"] != "MML" or (not named and set(request) - {"work_facets", "allocation"} != {"facet", "difference", "level"})
                 or request["facet"] not in cfg["facet_names"]):
             raise ProjectError("Incomplete specified interval settings")
         elif entry.get("status") == "computed":
@@ -961,6 +997,9 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
     if "rater_dff" in analysis:
         from mfrmpy._core import rater_dff
         rater_dff.validate_entry(analysis, analysis["rater_dff"])
+    if "anchor_calibration" in analysis:
+        from . import prediction_calibration
+        prediction_calibration.validate(analysis)
     if "anchor_sensitivity" in analysis:
         from mfrmpy._core import anchor_sensitivity
         anchor_sensitivity.validate_entry(analysis, analysis["anchor_sensitivity"])
@@ -1059,6 +1098,11 @@ def _check_project_input(analysis):
         used.update(gd["score_cols"] if "score_cols" in gd else [gd["score_col"]])
         if "fixed_condition" in gd:
             used.add(gd["fixed_condition"]["facet"])
+    if "bayes_analysis" in analysis:
+        cfg = analysis["bayes_analysis"]["settings"]
+        used.update([cfg["person"], cfg["score"], *cfg["facets"]])
+        if cfg["hierarchy"]:
+            used.add(cfg["hierarchy"]["performance"])
     if "drift_analysis" in analysis:
         drift = analysis["drift_analysis"]["settings"]
         used.update(drift[key] for key in ("rater", "work", "occasion", "score"))

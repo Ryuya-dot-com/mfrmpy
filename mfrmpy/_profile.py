@@ -61,12 +61,32 @@ def _solve(fun, start, transform, bounds, direction=None, cutoff=None):
     return x, loss, info
 
 
-def profile(fun, start, bounds, contrast, level):
+def profile(fun, start, bounds, contrast, level, *, refine=False):
     """Extrema on the LR region. All nuisance coordinates vary on each side."""
     def whitening(info):
         return np.linalg.inv(np.linalg.cholesky(info)).T
 
     center, loss, info = _solve(fun, start, whitening(fun(start)[2]), bounds)
+    if refine:
+        # The conditional likelihood is convex with an exact Hessian.
+        # A tiny objective change can leave several micro-logits of error.
+        # Check the Newton step and keep the original boundary guards.
+        for _ in range(4):
+            gradient = fun(center)[1]
+            step = np.linalg.solve(info, gradient)
+            if np.linalg.norm(step, ord=np.inf) < 1e-10:
+                break
+            trial = center - step
+            if np.any(trial <= bounds[0]+1e-7) or np.any(trial >= bounds[1]-1e-7):
+                raise ArithmeticError("parameter_boundary")
+            value, next_score, curvature = fun(trial)
+            if (not np.isfinite(value) or value > loss + 64*np.spacing(max(1., abs(loss)))
+                    or not np.isfinite(next_score).all() or not np.isfinite(curvature).all()
+                    or np.linalg.cond(curvature) > 1e12):
+                raise ArithmeticError("score_failure")
+            center, loss, info = trial, value, curvature
+        else:
+            raise ArithmeticError("score_failure")
     transform = whitening(info)
     cutoff = loss + .5*critical(level)**2
     ends = [_solve(fun, center, transform, bounds, sign*contrast, cutoff)[0]

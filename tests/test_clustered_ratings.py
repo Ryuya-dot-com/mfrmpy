@@ -11,7 +11,7 @@ from mfrmpy._clustered import _tail_function
 
 
 def compare(frame, difference=("A", "B"), **kw):
-    return mf.paired_rater_interval(frame, work="work", difference=difference, cluster="ID", **kw)
+    return mf.paired_rater_interval(frame, work="work", difference=difference, cluster="ID", selection="planned", **kw)
 
 
 def panel(a, b, ids):
@@ -45,7 +45,7 @@ def test_dependence_extremes(delta):
 def test_paired_guide_and_reversal():
     d = panel([0,0,1,1,0,0,1,0,1,None,None,2], [2,1,2,2,1,0,3,2,1,1,0,1],
               np.repeat(range(6), 2))
-    plain = mf.paired_rater_interval(d, work="work", difference=("A", "B"))
+    plain = mf.paired_rater_interval(d, work="work", difference=("A", "B"), selection="planned")
     ans = compare(d)
     assert ans == compare(d.sample(frac=1, random_state=3))
     assert ans.estimate == plain.estimate
@@ -60,7 +60,7 @@ def test_paired_guide_and_reversal():
 
 def test_singletons_and_incomplete_clusters():
     d = panel([0, 0, 1, 2, 1], [1, None, 1, 0, 3], ["a","a","b","b","c"])
-    plain = mf.paired_rater_interval(d, work="work", difference=("A", "B"))
+    plain = mf.paired_rater_interval(d, work="work", difference=("A", "B"), selection="planned")
     ans = compare(d)
     assert (ans.lower, ans.upper, ans.estimate) == (plain.lower, plain.upper, plain.estimate)
     assert ans.informative_clusters == 3
@@ -74,10 +74,10 @@ def test_singletons_and_incomplete_clusters():
 def test_separation_with_identical_copies(copies):
     ids = np.repeat(range(4), copies)
     d = panel([0]*len(ids), [2]*len(ids), ids)
-    ans = compare(d, level=.9)
+    ans = compare(d, level=.9, rating_levels=[0,1,2])
     assert ans.lower == pytest.approx(logit(.05**.25)/2, abs=2e-12)
     assert ans.status == "unbounded" and ans.upper == np.inf and ans.estimate is None
-    rev = compare(d, ("B","A"), level=.9)
+    rev = compare(d, ("B","A"), level=.9, rating_levels=[0,1,2])
     assert (rev.lower, rev.upper) == (-np.inf, -ans.lower)
 
 
@@ -96,4 +96,4 @@ def test_unsupported_options():
         with pytest.raises(ValueError, match="cluster"):
             compare(d, **kw)
     with pytest.raises(ValueError, match="4096"):
-        compare(d.assign(B=4096))
+        compare(d.assign(B=4096), rating_levels=range(4097))

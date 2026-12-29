@@ -2079,7 +2079,9 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
         if title.startswith("Specified intervals: "):
             heading = escape(_interval_heading(analysis, next(interval_tables)["settings"], include_levels=True))
             # Keep unavailable overlap counts distinct from observed zeros, as in Word and LaTeX.
-            table = table.astype(object).where(table.notna(), "—")
+            # Preserve numeric formatters on complete columns, especially IntervalLevel in pandas 2.
+            table = table.assign(**{key: col.astype(object).where(col.notna(), "—")
+                                    for key, col in table.items() if col.hasnans})
         else:
             heading = escape(text(title, language))
         contents.append(f'<li><a href="#table-{number}">Table {number}. {heading}</a></li>')

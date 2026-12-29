@@ -89,7 +89,7 @@ def test_fitted_network_survives_archiving(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="facet"):
         restored.plot("rater_network", facet="Missing")
     restored.export(tmp_path / "net.svg", format="svg", kind="rater_network")
-    assert "Observed shared units" in (tmp_path / "net.svg").read_text()
+    assert "Observed shared units" in (tmp_path / "net.svg").read_text(encoding="utf-8")
     assert "Observed shared units" in restored.report("html", plots=["rater_network"])
 
 

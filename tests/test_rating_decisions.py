@@ -153,7 +153,7 @@ def test_singleton_does_not_erase_exact_interval(tmp_path):
     fig = b.plot("interval")
     assert any("exploratory" in tick.get_text() for ax in fig.axes for tick in ax.get_yticklabels())
     assert "ConditionalLower" in b.report("html")
-    tex = b.export(tmp_path/"mixed.tex",format="tex",kind="intervals",presentation="explained").read_text()
+    tex = b.export(tmp_path/"mixed.tex",format="tex",kind="intervals",presentation="explained").read_text(encoding="utf-8")
     assert tex.count(r"\begin{longtable}") == 1
     # LaTeX permits wrapping inside long labels. Check the visible text.
     plain = tex.replace(r"\allowbreak{}", "")

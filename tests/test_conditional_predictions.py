@@ -172,7 +172,7 @@ def test_separate_blocks_give_only_origin_interval_and_reopen(monkeypatch, tmp_p
     pytest.importorskip("matplotlib")
     assert "EAPCalibrationSD" in b.report("html", plots=[])
     tex = b.export(tmp_path/"people.tex", format="latex", kind="person_scores", presentation="explained")
-    assert "EAP SD" in tex.read_text()
+    assert "EAP SD" in tex.read_text(encoding="utf-8")
     b["anchor_calibration"]["results"].iloc[0, 1] += 1
     b["content_fingerprint"] = project.content_fingerprint(b)
     with pytest.raises(mf.ProjectError, match="calibration evidence"):

@@ -62,7 +62,7 @@ def test_declared_units(tmp_path,spec):
     assert (row.MedianScoreGap,row.MedianLower,row.MedianUpper)==(.5,.25,.875)
     out=tmp_path/"trial.out"
     restored.export(out,format="out",kind="interval")
-    assert "60 shared works" in out.read_text()
+    assert "60 shared works" in out.read_text(encoding="utf-8")
     restored.export(tmp_path/"tables",format="csv",kind="interval")
     info=pd.read_csv(tmp_path/"tables/00_manifest.csv")
     assert pd.read_csv(tmp_path/"tables"/info.File.iloc[0]).iloc[-1].SharedWorks==60
@@ -113,11 +113,11 @@ def test_work_spec(bad):
 
 def test_csv(tmp_path):
     file=tmp_path/"a.csv"
-    file.write_text('\ufeffID,Score,Note\n01,2,"a,b"\nNA,,z\n')
+    file.write_text('\ufeffID,Score,Note\n01,2,"a,b"\nNA,,z\n', encoding="utf-8")
     frame=mf.read_ratings(file,usecols=["Score","ID"])
     assert frame.values.tolist()==[["2","01"],["","NA"]]
     for text in ["ID,Score,Score\n1,0,1","ID,Score\n2,1,3","ID,Score\n1", "ID,Score\n", "ID, Score\n01,1"]:
-        file.write_text(text)
+        file.write_text(text, encoding="utf-8")
         with pytest.raises(ValueError):
             mf.read_ratings(file,usecols=["Score"])
 

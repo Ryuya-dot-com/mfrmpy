@@ -120,3 +120,15 @@ def _diagnose(frame, work, n, seed, review):
     return dict(rubrics=pd.DataFrame(summaries), boundaries=pd.DataFrame(edges),
                 categories=pd.DataFrame(categories), changes=pd.DataFrame(changes),
                 examples=pd.DataFrame(examples, columns=["Probe", "Work", "Below", "AtOrAbove"]))
+
+
+def review_rubric(data: pd.DataFrame, *, work: str, levels: int, boundary: int,
+                  min_separation: float | None = None) -> dict[str, pd.DataFrame]:
+    """Review grade use and disagreements on a rubric before a fresh pilot.
+
+    Use work ID, Probe, Rater and Grade. Include Pair and Side for paired materials.
+    """
+    options = dict(levels=levels, boundary=boundary)
+    if min_separation is not None:
+        options["min_separation"] = min_separation
+    return _diagnose(data, work, 0, 0, {"rubric": options})

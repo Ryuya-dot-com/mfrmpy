@@ -86,7 +86,7 @@ def _paired_banks(banks, width):
 
 def calibrate(options, pair, columns, scale, endpoints, excluded, finite):
     """Condition on the original roster. Never use the external band to narrow a result."""
-    allowed = {"pilot", "distance", "width", "external", "tolerance", "drift"}
+    allowed = {"pilot", "pilot_reader", "distance", "width", "external", "tolerance", "drift"}
     if not options or set(options)-allowed or "pilot" not in options:
         raise ValueError("Supply a pilot and optional distance, width, external with tolerance, or drift")
     def number(x, name):
@@ -147,7 +147,15 @@ def calibrate(options, pair, columns, scale, endpoints, excluded, finite):
     wide = table.pivot(index=["person","bank"],columns="reader",values="y").sort_index(axis=1)
     if wide.isna().any().any() or wide.index.get_level_values(0).has_duplicates:
         raise ValueError("Use the same pilot reader set throughout and one boundary per person")
-    source = wide.columns[0]
+    source = options.get("pilot_reader")
+    if source is None:
+        if len(wide.columns) != 1:
+            return dict(people=len(wide), reader=None, reason="pilot_reader_required", steps=[],
+                        step_spacing=None, transfer="not_checked", reader_check=None,
+                        summary="Hold local calibration. Specify the pilot_reader designated before scoring.")
+        source = wide.columns[0]
+    if not isinstance(source, str) or source not in wide.columns:
+        raise ValueError("Use the planned pilot_reader from the pilot table")
     marks = wide[source].to_numpy(dtype=int)
     check = None
     if anchored:

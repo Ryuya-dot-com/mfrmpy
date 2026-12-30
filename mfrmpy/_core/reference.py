@@ -148,7 +148,7 @@ def _positions(y):
     return _relative(y,ii,jj,gaps), upper
 
 
-def _location_report(frame, banks, limit):
+def _location_report(frame, banks, limit, split):
     if len(frame.columns)>1 and frame.T.duplicated().any():
         return dict(reason="identical_reference_profiles", positions=[], widths=[], level=.95,
                     summary="Hold group limits. Check identical reference profiles for repeated ratings.")
@@ -175,7 +175,7 @@ def _location_report(frame, banks, limit):
                       if hi is not None and hi <= limit else "inconclusive")
         widths.append(dict(bank=name, people=len(group), lower=lo, upper=hi, status=status,
                      estimate=None if point is None else float(np.ptp(point[group]))))
-    floor = _span_floor(frame.to_numpy(dtype=float), banks, len(frame.columns)//2)
+    floor = _span_floor(frame.to_numpy(dtype=float), banks, split)
     floor = max(floor, max(t["lower"] for t in widths))
     ceiling = number(max(t["upper"] if t["upper"] is not None else np.inf for t in widths))
     span = dict(lower=floor, upper=ceiling, level=.95, status="not_checked")
@@ -200,12 +200,34 @@ def _location_report(frame, banks, limit):
                 widths=widths, max_width=limit, level=.95, summary=text)
 
 
+def _plan(panel, options):
+    """The plan travels with the ratings through a relabeling. Never break ties by ID."""
+    primary = options.get("primary_reader")
+    if primary is None and len(panel.columns) == 1:
+        primary = panel.columns[0]
+    if primary is not None and (not isinstance(primary, str) or primary not in panel.columns):
+        raise ValueError("primary_reader must identify a reference reader in the plan")
+    groups, order = options.get("reader_groups"), options.get("person_order")
+    if groups is None and order is None:
+        return primary, panel, 0
+    if (not isinstance(groups, (list, tuple)) or len(groups) != 2
+            or any(not isinstance(g, (list, tuple)) or not g for g in groups)):
+        raise ValueError("Give nonempty selection and confirmation reader_groups")
+    readers = [*groups[0], *groups[1]]
+    for labels, expected, name in ((readers, panel.columns, "reader_groups"),
+                                   (order, panel.index, "person_order")):
+        if (not isinstance(labels, (list, tuple)) or len(labels) != len(expected)
+                or any(not isinstance(x, str) for x in labels) or set(labels) != set(expected)):
+            raise ValueError(f"Specify every observed ID exactly once in the prespecified {name}")
+    return primary, panel.loc[list(order), readers], len(groups[0])
+
+
 def assess(options, rows, marks, pair, columns, scale, endpoints, block, evidence, finite):
     from .rater_contrast import _observed_assignments
     person, facets, reader, grade = columns
     ref = options["independent_reference"]
-    if set(options)-{"independent_reference", "max_width"}:
-        raise ValueError("Use only independent_reference and optional max_width")
+    if set(options)-{"independent_reference", "max_width", "primary_reader", "reader_groups", "person_order"}:
+        raise ValueError("Use only the reference grades, span limit and prespecified reader or work roles")
     limit = finite(options["max_width"], "max_width") if "max_width" in options else None
     if limit is not None and limit < 0:
         raise ValueError("Use a nonnegative max_width in logits")
@@ -243,18 +265,29 @@ def assess(options, rows, marks, pair, columns, scale, endpoints, block, evidenc
     if groups.groupby(level=0).nunique().max() > 1:
         raise ValueError("Use one prespecified Boundary group per person")
     panel = frame.assign(Score=scores).pivot(index="Person",columns=reader,values="Score")
-    panel = panel.sort_index().sort_index(axis=1)
+    chosen, panel, split = _plan(panel, options)
     ids = frame[keys].drop_duplicates().sort_values("Person")
     target = rows.assign(Score=marks)
     target = target[target[reader].isin(pair)].merge(ids,on=keys,how="inner")
     if len(target)!=2*len(ids) or target.duplicated(["Person",reader]).any():
         raise ValueError("Both readers must score the same person, work and criterion as the reference")
     peers = target.pivot(index="Person",columns=reader,values="Score").loc[panel.index,list(pair)]
-    # Selection uses the planned overlap and ID order only, never the grades.
-    chosen = panel.count().idxmax()
+    banks = groups.groupby(level=0).first().loc[panel.index].to_numpy()
+    location = _location_report(panel, banks, limit, split)
+    location["span_method"] = "joint_and_split" if split else "joint_only"
+    if split:
+        location.update(selection_readers=tuple(panel.columns[:split]),
+                        confirmation_readers=tuple(panel.columns[split:]), person_order=tuple(panel.index))
+    elif panel.shape[1] > 1:
+        location["summary"] += " Joint limits only. No independent split was specified."
+    if chosen is None:
+        return dict(reader=None, people=None, difference=pair, reference_readings=len(frame),
+                    locations=location, reason="primary_reader_required", use="withheld",
+                    lower=None, upper=None, supports_formal_inference=False, hold_direction=True,
+                    summary="Hold severity. Specify the primary reader designated before scoring. "
+                            + location["summary"])
     matched = peers.join(panel[chosen]).dropna()
     check = _reader_check(matched.to_numpy(dtype=float), pair, chosen)
-    location = _location_report(panel, groups.groupby(level=0).first().loc[panel.index].to_numpy(),limit)
     n = len(matched)
     lead = f"Reference reader {chosen}, {n} shared performances. "
     return dict(check, locations=location, reference_readings=len(frame),

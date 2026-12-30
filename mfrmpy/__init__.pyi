@@ -19,6 +19,9 @@ from ._planning import plan_group_contrast as plan_group_contrast
 from ._conditional import conditional_rater_contrast as conditional_rater_contrast
 from ._parallel import parallel_group_contrast as parallel_group_contrast
 from ._replay import plan_replay as plan_replay
+from ._comparison import compare_raters as compare_raters
+from ._rubric_review import review_rubric as review_rubric
+from ._coaching import plan_workshop as plan_workshop
 from ._resampling import bootstrap_residual_pca as bootstrap_residual_pca
 
 __version__: str
@@ -58,9 +61,13 @@ def check_design(data: pd.DataFrame, **settings: Unpack[DesignSettings]) -> dict
 class _ReferenceCheck(TypedDict):
     independent_reference: pd.DataFrame
     max_width: NotRequired[float]
+    primary_reader: NotRequired[str]
+    reader_groups: NotRequired[tuple[Sequence[str], Sequence[str]]]
+    person_order: NotRequired[Sequence[str]]
 
 class _LocalSpacing(TypedDict):
     pilot: pd.DataFrame
+    pilot_reader: NotRequired[str]
     distance: NotRequired[tuple[float, float]]
     width: NotRequired[float]
     external: NotRequired[tuple[float, float]]

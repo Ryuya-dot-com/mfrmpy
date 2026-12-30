@@ -22,7 +22,7 @@ the evidence and can change the estimate.
 
 | Your task | Start here |
 |---|---|
-| Compare raters on existing ratings | [Check the design and fit one comparison](#quick-start) |
+| Compare raters on existing ratings | [Choose one comparison](#which-reader-gave-higher-scores) or [inspect a full fit](#quick-start) |
 | Compare raters in your CSV files | [Keep a separate result or reason to stop for each file](docs/python_library.md#from-csv-to-a-report) |
 | Compare present and future scoring plans | [Read observed and projected G and Phi](docs/python_library.md#g-study-and-d-study-without-an-mfrm-fit) |
 | Allocate a fixed budget across readers | [Use a score-free roster and reconcile the returns](docs/python_library.md#assign-readers-before-scoring) |
@@ -31,9 +31,46 @@ the evidence and can change the estimate.
 | Choose a model for a new question | [Run an extension and read the limits](docs/python_library.md#choose-an-extension-by-question) |
 | Read an existing result | [Reopen it, check restrictions and select a table](#inspect-or-save-the-result) |
 
+## Which reader gave higher scores?
+
+Start with the observed difference on the same work. Keep the full roster.
+Use the integer scale endpoints and define one essay by person and task.
+
+```python
+import mfrmpy as mf
+
+ratings = mf.load_example()
+pair_settings = dict(
+    person="Person", facets=["Rater", "Task", "Criterion"], score="Score",
+    rating_min=0, rating_max=5, rater="Rater", difference=("R1", "R2"),
+    work_facets=["Task"],
+)
+print(mf.compare_raters(ratings, **pair_settings))
+```
+
+R1 scored higher by a median of 0.5 points per writer. For severity under
+a common normal writer population and conditionally independent reader
+errors, request the full model explicitly.
+
+```python
+answer = mf.compare_raters(ratings, **pair_settings, target="severity",
+                           reader_errors="independent")
+print(answer)
+print(answer.evidence)
+```
+
+Positive values in this comparison mean higher scores by R1. The MML
+estimate is **+0.614 logits** in this direction (SE 0.101, exploratory
+95% interval [0.416, 0.812]). The native severity coefficient in
+`fit()` is **−0.614**. Both say that R1 appears less severe.
+[Choose the question before seeing estimates](docs/python_library.md#choose-one-reader-question).
+Use [rubric review](docs/python_library.md#review-prompts-and-rubric-boundaries)
+or [workshop planning](docs/python_library.md#choose-a-scoring-workshop-focus)
+for training. Experimental reference and pilot analyses require separate designs.
+
 ## Development preview
 
-This checkout is `0.5.0.dev54`. [Install the local preview](docs/python_library.md#choose-dependencies-for-your-analysis)
+This checkout is `0.5.0.dev55`. [Install the local preview](docs/python_library.md#choose-dependencies-for-your-analysis)
 in a fresh environment. A folder containing only a wheel needs the filename.
 Use `python -m pip install .` only inside the source directory with `pyproject.toml`.
 The [guide](docs/python_library.md#where-to-start) covers other designs,
@@ -65,7 +102,7 @@ See the [migration examples](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1
 
 ## Quick start
 
-Use the local preview `0.5.0.dev54` for the work key, matched score summary
+Use the local preview `0.5.0.dev55` for the work key, matched score summary
 and CSV reader below. For version 0.4.1 follow the
 [stable quick start](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/README.md#quick-start).
 
@@ -100,12 +137,12 @@ print(analysis)
 
 ```text
 All facets are connected (960 valid ratings, 100.0% cell density). Rater R1 − R2 · direct · 30 shared IDs. Check the fitted interval and its permitted use. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
-RSM · MML · 30 persons · 960 ratings · mfrmpy 0.5.0.dev54
+RSM · MML · 30 persons · 960 ratings · mfrmpy 0.5.0.dev55
 Rater (4), Task (2), Criterion (4)
 30 shared IDs. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
-Median paired score gap per ID, first minus second: 0.5 [0.25, 0.875] points. Check independent sampling of IDs.
+R1 scored higher on matched work. Median paired score gap per ID, first minus second: 0.5 [0.25, 0.875] points. Check independent sampling of IDs.
 Rater coefficient · R1 − R2 = -0.614 logits · 95% interval [-0.812, -0.416]
-At otherwise equal settings, the point estimate predicts higher ratings for the first level.
+At otherwise equal settings, the point estimate predicts higher ratings for the first level. SE 0.101 logits.
 Exploratory use only
 ```
 
@@ -195,7 +232,7 @@ PDF, SVG and HTML, stay on the same version. Next to the local preview
 wheel, run the following command in your activated environment.
 
 ```bash
-python -m pip install "./mfrmpy-0.5.0.dev54-py3-none-any.whl[figures]"
+python -m pip install "./mfrmpy-0.5.0.dev55-py3-none-any.whl[figures]"
 ```
 
 Add `word` inside the brackets for editable Word tables. Bayesian models

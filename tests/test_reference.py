@@ -52,16 +52,16 @@ def test_paths_and_unlinked_positions():
 
 def test_hold_and_sparse_reference_choice():
     main,ref=sample()
-    q=review(main,ref)
+    q=review(main,ref,dict(primary_reader="C"))
     assert q["reader"]=="C" and q['people']==24
     assert q['lower'] is not None and q['supports_formal_inference'] is False
-    sparse=review(main,ref.iloc[1:])
+    sparse=review(main,ref.iloc[1:],dict(primary_reader="D"))
     assert sparse['reader']=='D'
-    alt=review(main.iloc[::-1],ref.iloc[::-1],difference=('B','A'))
+    alt=review(main.iloc[::-1],ref.iloc[::-1],dict(primary_reader="C"),difference=('B','A'))
     assert alt['upper']==pytest.approx(-q['lower'])
     assert alt['locations']==q['locations']
     assert review(main,ref[ref.Judge=='C'],dict(max_width=.5))['locations']['span']['status']=='inconclusive'
-    assert review(main,ref[ref.ID.isin(['P1','P2'])])['reason']=='few_people'
+    assert review(main,ref[ref.ID.isin(['P1','P2'])],dict(primary_reader='C'))['reason']=='few_people'
     assert review(main,ref,allocation='unknown')['reason']=='allocation_review'
     assert review(main,ref,selection='score')['lower'] is None
     assert _reader_check(np.zeros((14,3)),('A','B'),'C')['reason']=='all_tied'
@@ -91,7 +91,7 @@ def test_duplicate_references_and_recoding():
     main,ref=sample(1)
     q=review(main,ref)
     copies=pd.concat([ref,ref.assign(Judge='Z')])
-    duplicate=review(main,copies)
+    duplicate=review(main,copies,dict(primary_reader="C"))
     assert duplicate['locations']['reason']=='identical_reference_profiles'
     assert duplicate['lower']==q['lower']
     def scale(x):
@@ -104,15 +104,43 @@ def test_duplicate_references_and_recoding():
 
 def test_span_check_does_not_recycle_or_change_the_target():
     main,ref=sample(5)
-    narrow=review(main,ref,dict(max_width=0))
-    broad=review(main,ref,dict(max_width=30))
+    narrow=review(main,ref,dict(max_width=0,primary_reader="C"))
+    broad=review(main,ref,dict(max_width=30,primary_reader="C"))
     assert narrow['lower']==broad['lower'] and narrow['upper']==broad['upper']
     assert narrow['locations']['positions']==broad['locations']['positions']
     ref=ref.assign(Task='essay',Criterion='voice')
     m=main.assign(Task='essay',Criterion='voice')
-    q=review(m,ref,facets=['Judge','Task','Criterion'],work_facets=['Task'])
+    q=review(m,ref,dict(primary_reader='C'),facets=['Judge','Task','Criterion'],work_facets=['Task'])
     assert q['people']==24
     assert q['lower']==narrow['lower']
     one=ref.iloc[:1].assign(Criterion='other')
     with pytest.raises(ValueError):
         review(m,pd.concat([ref,one]),facets=['Judge','Task','Criterion'],work_facets=['Task'])
+
+
+def test_plan_is_equivariant_including_ties_and_partial_panels():
+    main, ref = sample(4)
+    ref = ref.iloc[1:]  # the designated reader has fewer readings than the others
+    plan = dict(primary_reader="C", reader_groups=(["C", "D"], ["E", "F"]),
+                person_order=list(main.ID.unique()), max_width=.5)
+    q = review(main, ref, plan)
+    assert q["reader"] == "C" and q["people"] == 23
+    ids = dict(zip(plan["person_order"], plan["person_order"][::-1]))
+    names = dict(zip("CDEF", "FEDC"))
+    alt = review(main.replace({"ID":ids}).iloc[::-1], ref.replace({"ID":ids, "Judge":names}).iloc[::-1],
+                 dict(primary_reader="F", reader_groups=(["F", "E"], ["D", "C"]),
+                      person_order=list(ids.values()), max_width=.5))
+    for key in ("estimate", "lower", "upper", "hold_direction", "reason"):
+        assert q[key] == alt[key]
+    assert q["locations"]["span"] == alt["locations"]["span"]
+    for x, y in zip(q["locations"]["positions"], alt["locations"]["positions"], strict=True):
+        assert dict(x, person=ids[x["person"]]) == y
+    unplanned = review(main, ref, dict(max_width=.5))
+    assert unplanned["reason"] == "primary_reader_required"
+    assert unplanned["locations"]["positions"] and unplanned["locations"]["span_method"] == "joint_only"
+    assert unplanned["locations"]["span"]["lower"] == max(r["lower"] for r in unplanned["locations"]["widths"])
+    for bad in [dict(primary_reader="Z"), dict(reader_groups=(["D","E"], ["C","D"])),
+                dict(person_order=None), dict(reader_groups=None),
+                dict(person_order=plan["person_order"][:-1]), dict(reader_groups=([],["C","D","E","F"]))]:
+        with pytest.raises(ValueError):
+            review(main, ref, plan | bad)

@@ -51,6 +51,9 @@ def summarize(groups, pair, evidence, hold):
         return dict(result, reason=code, summary=lead + label + "Hold the interval and direction. " + action)
 
     review = evidence["Review"]
+    if review == "repeated_cells":
+        result["informative_ids"] = None
+        lead = f"{pair[0]} − {pair[1]} severity. Unequal marks cannot be counted until repeated records are resolved. "
     if review in ("repeated_cells", "identical_profiles"):
         return stop(review, "Check repeated records and copied criteria against the original rubric.")
     if not groups:

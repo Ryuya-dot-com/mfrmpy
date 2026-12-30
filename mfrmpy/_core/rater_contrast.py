@@ -377,6 +377,9 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     threshold spacings for a person-level exploratory range. Requires common
     ordered steps per matched cell and constant severity. Read result["review"].
 
+    For experimental blind comparisons prefer mfrmpy.experimental.compare_with_reference.
+    For several readers set primary_reader in advance. Supply reader_groups
+    and person_order together for an independent span check.
     For one blind reference grade per performance use
     compare_methods={"independent_reference": reference_grades}.
     This explicitly assumes conditionally independent reference errors.
@@ -384,7 +387,7 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     in the reference table and max_width in logits to check its observed
     span. Read result["reference"] and result["review"].
 
-    Replace step_spacing with {"pilot": pilot} for local calibration.
+    Replace step_spacing with {"pilot": pilot, "pilot_reader": "A"} for experimental local calibration.
     Provide a separate planned table with person, rater and grade columns,
     one grade per reader per person. Without location evidence a single
     sample provides only lower limits. For independent benchmark banks add
@@ -635,6 +638,8 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
             reasons.append("single_link")
         if info.get("ProfileCheck"):
             reasons.append("profile_review")
+        if info.get("DependenceCheck") == "size_limit":
+            reasons.append("dependence_unchecked")
         if "paired" in result:
             direct = result["paired"]
             if direct["hold_direction"]:

@@ -18,6 +18,45 @@ determine which intervals are available.
 
 ## Where to start
 
+### Choose one reader question
+
+Call `compare_raters` with the [writing example](../README.md#which-reader-gave-higher-scores).
+Supply the full roster, integer scale endpoints and the work key. A person
+with a single performance needs `work_facets=[]`. Repeated tasks need the
+task ID and, when relevant, an attempt ID. Set the target before fitting.
+
+| Question | Target | Primary evidence |
+|---|---|---|
+| Who gave higher scores on this matched sample? | `"scores"` (default) | Average matched criterion gaps within work, then works within person. Take the median across people, including ties. No model fit. |
+| Who appears less severe in the full additive rating model? | `"severity"` | MML with estimated SD in a common normal population. The fixed-person JMLE fit and matched contrast check sensitivity. |
+| What is the common severity difference conditional on paired grades? | `"matched_severity"` | Matched conditional logits, deleting a person with all their ratings for uncertainty. Ties give no directional information. |
+
+The logit targets require independent people and `reader_errors="independent"`
+given performance. With unknown or shared errors, report the observed
+pattern and review the scoring process. Full-model limits also assume
+conditional independence across marks, an ignorable assignment and missingness,
+and a suitable population model. With several criteria on the same essay,
+[review dependence](#multiple-criteria-on-the-same-work) before using them.
+The paired target needs common steps within each pair and a stable reader effect.
+A person with more informative disagreements can contribute more.
+
+Read the printed answer first. In `answer.evidence`, each row identifies the
+target, unit, role, SE where available, limits, use and reason. Positive
+means the first reader gives higher scores. For every native severity row
+we negate the estimate and map [L, U] to [−U, −L]. The SE is unchanged.
+`answer.details` retains the native results and design checks. Keep the unit
+and direction column when exporting the evidence. Score bounds require
+independently sampled comparable people. A median of zero is not equivalence.
+
+`answer.status` distinguishes descriptive evidence, an exploratory direction,
+a held direction and unavailable limits. `answer.less_severe_reader` is empty
+when a direction cannot be supported. Read `answer.reasons` for design and
+sensitivity warnings. Opposite observed and adjusted patterns can reflect
+different weights or assignment. Review them without averaging the answers.
+An unavailable primary analysis stays unavailable even if another interval
+looks decisive. No result certifies a reader or establishes a formal test.
+
+
 [Choose an extension by question](#choose-an-extension-by-question) for worked studies.
 
 For multiple experiments, wide criterion columns or ratings on different
@@ -133,7 +172,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev54-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev55-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -150,7 +189,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev54` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev55` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -173,7 +212,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev54-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev55-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -491,7 +530,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev54.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev55.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -1543,10 +1582,7 @@ ratings = pd.DataFrame({
     "Pair": ["p", "p", "p", "p", "q", "q"],
     "Side": ["low", "low", "high", "high", "low", "high"],
 })
-check = mf.allocate_double_ratings(
-    ratings, work="Work", n=0, seed=43,
-    review={"rubric": {"levels": 4, "boundary": 2, "min_separation": .25}},
-)
+check = mf.review_rubric(ratings, work="Work", levels=4, boundary=2, min_separation=.25)
 print(check["rubrics"])
 print(check["changes"])
 ```
@@ -1586,10 +1622,7 @@ Keep only these columns and the applicable ID columns described below.
 Use nonblank string IDs without surrounding spaces.
 
 ```python
-workshop = mf.allocate_double_ratings(
-    ratings, work="Work", n=0, seed=0,
-    review={"coaching": {"levels": 4}},
-)
+workshop = mf.plan_workshop(ratings, work="Work", levels=4)
 print(workshop)
 ```
 
@@ -1656,10 +1689,7 @@ numbers. Fresh work and unit IDs alone cannot establish independence.
 
 ```python
 # initial and fresh both include Source from the original register.
-checked = mf.allocate_double_ratings(
-    initial, work="Work", n=0, seed=0,
-    review={"coaching": {"levels": 4, "confirm": fresh}},
-)
+checked = mf.plan_workshop(initial, work="Work", levels=4, confirm=fresh)
 print(checked)
 ```
 
@@ -3277,27 +3307,30 @@ Fix the roster first. Use the same rubric, criterion and performance. Keep
 one performance and one criterion per person in the reference table.
 
 ```python
-result = mf.check_rater_contrast(
-    grades, person="Person", facets=["Rater"], score="Score",
+from mfrmpy.experimental import compare_with_reference
+
+reference = compare_with_reference(
+    grades, blind_grades, person="Person", facets=["Rater"], score="Score",
     rater="Rater", difference=("A", "B"), work_facets=[],
     rating_min=0, rating_max=2, selection="planned", allocation="independent",
-    compare_methods={"independent_reference": blind_grades},
+    primary_reader="C", max_width=0.5,
 )
-print(result["review"])
+print(reference["summary"])
 ```
 
 Use `work_facets=[]` only for one work per person. If grades include a task
 or criterion, include its column in both tables and in `facets`. Mark actual
 tasks in `work_facets`. Match person IDs exactly and use different reader IDs
 in the two files. Document planned allocation and check all returns first.
-The name `independent_reference` declares conditional independence of blind
+This experimental analysis assumes conditional independence of blind
 ratings from both original readers and one another. Separate IDs alone
 cannot establish independence.
 
 **Read the first range as a reader comparison.** Positive A minus B severity
-means A is stricter. `result["reference"]` uses the reference reader covering
-the most selected works, with ties resolved by sorted ID. Plan that choice
-before scoring. The two conditional log odds use that same reader. Both
+means A is stricter. With multiple reference readers specify the
+`primary_reader` selected before scoring. If missing, the severity comparison
+is withheld and location evidence remains available. Keep this reader fixed
+even if someone else returns more grades. The two conditional log odds use that same reader. Both
 performance location and the reference reader's constant severity cancel.
 The two estimates share people. Their uncertainty is combined by person.
 This comparison uses only the selected overlap. It does not depend on the
@@ -3318,20 +3351,23 @@ when the directions are unbalanced. This is a simulation-checked approximation.
 **Check the actual benchmark works separately.** Add an optional `Boundary`
 column to the blind table to identify groups defined before scoring. Leave
 it out for one group. To check a prespecified maximum within-group span of
-0.5 logits, use `compare_methods={"independent_reference": blind_grades,
-"max_width": 0.5}`. Choose a limit for your purpose. A single blind grade per
+0.5 logits, use `max_width=0.5`. Choose a limit for your purpose. A single blind grade per
 person may help the reader comparison while leaving the span unresolved.
 
-Under `result["reference"]["locations"]`, `positions` gives relative locations
+Under `reference["locations"]`, `positions` gives relative locations
 in logits centered on the selected works and `widths` describes each group.
 Point estimates are regularized. The limits use separate exact conditional
 comparisons and include uncertainty across all linked pairs. No grading
 information from A or B enters these location estimates. A missing endpoint
 is open. No common point estimate is available for disconnected comparisons.
 
-Read `span` for the largest observed group span. When there are multiple
-reference readers, the first half in sorted ID order selects contrasting
-works within each group. The others check these pairs independently. Combining
+Read `span` for the largest observed group span. The default uses joint
+pairwise limits only. For an additional independent lower limit, supply
+`reader_groups=(["C", "D"], ["E", "F"])` and `person_order=planned_ids`.
+The first team selects work pairs and the second checks them. Specify every
+reader and person exactly once from the plan. The order breaks ties in
+selection-team means. Fix it independently of scores. Carry the plan along
+when anonymizing IDs. The software cannot verify when the plan was made. Combining
 the resulting lower limit with the pairwise limits targets at least 95%
 joint confidence under independent ratings. Identical reference columns
 trigger review. A narrow observed span cannot establish a population limit.
@@ -3382,12 +3418,15 @@ For example, with independently supported benchmark locations, replace
 `local` above with the following illustrative settings.
 
 ```python
-local = dict(pilot=benchmark_grades, distance=(3.5, 4.5), width=0.5,
+local = dict(pilot=benchmark_grades, pilot_reader="A", distance=(3.5, 4.5), width=0.5,
              external=(0.0, 2.0), tolerance=0.5, drift=0.0)
 ```
 
 Read `result["same_work"]["calibration"]` when the design passes review.
-The first reader in sorted ID order supplies the spacing data. `steps`
+With two readers, designate `pilot_reader` before scoring. Without it the
+calibration stays on hold. The dedicated experimental entry point is
+`mfrmpy.experimental.compare_with_pilot`. Its result is the same-work
+comparison itself. `steps`
 reports the middle grade index, relevant counts, limits and a conditional
 estimate using the midpoint of the distance bounds when finite. For banks
 the counts are eligible grades per group. For a mixed sample they are the
@@ -7110,9 +7149,9 @@ Both also accept `"intervals"`. The plot list in `analysis.summary()`
 describes the fitted result. If Matplotlib is missing, `PlotRequirement`
 explains how to enable figures. Tables still work with the core install.
 
-The 26 exported names in `mfrmpy.__all__` consist of 22 functions, two
-classes (`Analysis` and `RatingDesign`), the `ProjectError` exception and
-`__version__`. The package includes type stubs and `py.typed`. Internal
+Use `compare_raters` for a named pair, `review_rubric` for grade boundaries
+and `plan_workshop` for practice. Experimental comparisons are available in
+`mfrmpy.experimental`. The package includes type stubs and `py.typed`. Internal
 modules such as `mfrmpy._core` are outside the supported API.
 
 For [prompt-specific design checks](#can-the-plan-separate-between--and-within-prompt-differences),
@@ -7137,6 +7176,9 @@ mapping. When supplied, the additional `allocation` entry is a
 | `load_project(path)` | Validate and reopen a saved analysis without refitting |
 | `load_example()` | Read a fresh copy of the bundled writing ratings |
 | `check_design(data, **settings)` | Check MFRM connectivity, rank and categories or G/D balance. Use `mfrmpy.types.DesignSettings` for typed keyword dictionaries. |
+| `compare_raters()` | [Compare a prespecified pair](#choose-one-reader-question) |
+| `review_rubric()` | [Inspect boundary decisions](#review-prompts-and-rubric-boundaries) |
+| `plan_workshop()` | [Select practice work](#choose-a-scoring-workshop-focus) |
 | `check_rater_contrast(data, **settings)` | Check assignment evidence or [plan extra readings](#choose-additional-readers-for-one-difference) |
 | `allocate_double_ratings()`, `audit_double_ratings()` | [Plan and reconcile double scoring](#plan-and-audit-independent-double-ratings) |
 | `paired_task_contrast()` | [Test a change in relative severity](#exact-changes-in-relative-severity) |

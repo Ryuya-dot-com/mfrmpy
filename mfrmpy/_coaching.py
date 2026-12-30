@@ -526,3 +526,18 @@ def _coaching(data, work, n, seed, review):
     return _Workshop(**extra, comparisons=pd.DataFrame(comparisons), priorities=_Priorities(priorities, columns=columns),
                      evidence=pd.DataFrame(candidates, columns=details),
                      examples=pd.DataFrame(practice, columns=["Area","Probe","Unit","Works"]))
+
+
+def plan_workshop(data: pd.DataFrame, *, work: str, levels: int,
+                  confirm: pd.DataFrame | None = None, additional: int | _Request | None = None) -> dict:
+    """Find scoring workshop priorities and examples from work, Probe, Rater and Grade.
+
+    Use Source in both rosters for confirmation on independent units.
+    Additional practice grades must stay out of the original calibration.
+    """
+    options = dict(levels=levels)
+    if confirm is not None:
+        options["confirm"] = confirm
+    if additional is not None:
+        options["additional"] = additional
+    return _coaching(data, work, 0, 0, {"coaching": options})

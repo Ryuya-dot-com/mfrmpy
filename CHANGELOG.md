@@ -2,6 +2,25 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev55
+
+- Use `compare_raters` for one prespecified question. The evidence table
+  uses positive values for higher scores by the first reader. Stored
+  coefficients, native severity signs and estimation formulas are unchanged.
+- Use `review_rubric` and `plan_workshop` directly. Prior review calls remain
+  available for compatibility. Individual decision studies are archival.
+- Use `mfrmpy.experimental.compare_with_reference` and `compare_with_pilot`.
+  **Migration for multiple readers** affects the older dictionary calls too.
+  Designate `primary_reader` or `pilot_reader` before scoring. Otherwise
+  the corresponding contrast or calibration stays on hold. Without
+  `reader_groups` and `person_order` the span uses joint pairwise bounds only.
+  To reproduce dev54, use its archived wheel, or explicitly restore its
+  busiest reader (first sorted ID on ties), first sorted pilot reader,
+  sorted half-panels and original sorted person IDs as the historical plan.
+  Preserve those roles when renaming. Never derive a new plan from grades.
+- A copied criterion still blocks the paired interval. Its count of people
+  with unequal grades is now computed before the hold.
+
 ### 0.5.0.dev54
 
 - Pass an independent reference table to `check_rater_contrast` to compare

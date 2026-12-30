@@ -134,12 +134,14 @@ def inspect(rows, scores, facet, pair, work, unit, level=.95, *, common_steps=Tr
         info["ProfileCheck"] = "More than 64 levels. Check profiles separately."
     if repeated:
         info["Review"] = "repeated_cells"
+    if paired is not None and not repeated:
+        # A copied criterion blocks inference, but known discordant IDs still count.
+        for k in sorted(common):
+            paired.setdefault(k[0], []).append(int(cells[b][k])-int(cells[a][k]))
     if common and workcols is not None and not repeated and not exact:
         # One contribution per independent ID, even with unequal numbers of works or criteria.
         by_work = defaultdict(list)
         for k in sorted(common):
-            if paired is not None:
-                paired.setdefault(k[0], []).append(int(cells[b][k])-int(cells[a][k]))
             by_work[k[0], tuple(k[i+1] for i in positions)].append(float(cells[a][k])-float(cells[b][k]))
         if common_steps:
             info.update(concentration(by_work))
@@ -185,6 +187,8 @@ def message(info):
         text += " Model limits assume conditional independence. Multiple marks on one work can be dependent."
     if info.get("AllocationHold"):
         text += " Check allocation. A common population cannot be assumed from these IDs."
+    if info.get("DependenceCheck") == "size_limit":
+        text += " Within-work check exceeded its size limit. Do not assume independent marks."
     if "ProfileCheck" in info:
         text += " Review profiles. " + info["ProfileCheck"]
     return text

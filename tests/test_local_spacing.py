@@ -23,7 +23,7 @@ def check(p,g=None,settings=None,**kw):
     if settings is None:
         settings=dict(distance=(3.5,4.5),width=.5)
     return mf.check_rater_contrast(sample()[0] if g is None else g,**(opts|kw),
-        compare_methods={"step_spacing":dict(pilot=p,**settings)})["same_work"]
+        compare_methods={"step_spacing":dict(pilot=p,pilot_reader="A",**settings)})["same_work"]
 
 
 def test_odds_limits_and_empty_cells():
@@ -109,3 +109,29 @@ def test_order_conflict_is_not_concealed_by_drift():
     assert q["lower"] is None
     assert "too wide" in check(sample()[1],settings=dict(distance=(3.5,4.5),
                                 external=(0.,2.),tolerance=.5))["summary"]
+
+
+def test_pilot_reader_is_a_role_not_an_alphabetic_choice():
+    data, pilot = sample()
+    def run(main, p, pair, **settings):
+        return mf.check_rater_contrast(main, person="ID", facets=["Reader"], rater="Reader",
+            difference=pair, score="Grade", rating_min=0, rating_max=2, work_facets=[],
+            selection="planned", allocation="independent", compare_methods={"step_spacing":
+                dict(pilot=p, distance=(3.5,4.5), width=.5, **settings)})["same_work"]
+    q = run(data, pilot, ("A", "B"))
+    assert q["upper"] is None and q["calibration"]["reason"] == "pilot_reader_required"
+    a = run(data, pilot, ("A","B"), pilot_reader="A")
+    b = run(data.replace({"A":"Z"}), pilot.replace({"A":"Z"}).iloc[::-1], ("Z","B"), pilot_reader="Z")
+    assert a["calibration"]["steps"] == b["calibration"]["steps"]
+    assert a["upper"] == b["upper"]
+    with pytest.raises(ValueError, match="pilot_reader"):
+        run(data, pilot, ("A","B"), pilot_reader="Z")
+
+
+def test_pilot_entry_matches_direct_settings():
+    from mfrmpy.experimental import compare_with_pilot
+    g,p = sample()
+    q = compare_with_pilot(g, p, pilot_reader="A", person="ID", facets=["Reader"], score="Grade",
+        rater="Reader", difference=("A","B"), work_facets=[], rating_min=0, rating_max=2,
+        distance=(3.5,4.5), width=.5, selection="planned", allocation="independent")
+    assert q == check(p)

@@ -1,0 +1,158 @@
+"""One prespecified question, original estimates and a common reporting direction."""
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Literal
+
+import pandas as pd
+
+from ._core.rater_contrast import check_rater_contrast
+from ._core.interval_reporting import brief_number, interval_text
+
+
+@dataclass
+class RaterComparison:
+    """Positive evidence values mean higher scores by the first reader. See details for native signs."""
+    target: str
+    difference: tuple[str, str]
+    status: str
+    less_severe_reader: str | None
+    reasons: tuple[str, ...]
+    summary: str
+    evidence: pd.DataFrame
+    details: dict
+
+    def __repr__(self):
+        return self.summary
+
+
+_ADVICE = {
+    "reader_errors": "Check blind independent scoring before interpreting severity.",
+    "reconcile_roster": "Check missing or unexpected ratings against the planned roster.",
+    "allocation_review": "Review how the two readers were assigned.",
+    "profile_review": "Check similar criterion columns against the original records.",
+    "dependence_unchecked": "The within-work diagnostic exceeded its size limit. Review dependent marks.",
+    "within_work_dependence": "Check clustered marks within performances.",
+    "identical_profiles": "Check copied criteria against the original records.",
+    "repeated_cells": "Resolve repeated scoring occasions.",
+    "no_matches": "Arrange blind ratings of the same work and criterion.",
+    "single_link": "Removing one person breaks the link. Add shared work from other people.",
+    "one_matched_id": "Add matched ratings from more people.",
+    "reversed": "The MML and JMLE point estimates point in opposite directions. Review the assignment and population model.",
+    "paired_sign_changed": "Matched and full-model estimates point in different directions. Check the matched subset.",
+    "different_patterns": "Observed scores and the model point in different directions. Check task mix and weighting.",
+    "incomplete": "Check the missing model interval and its reason in the evidence table.",
+    "includes_zero": "The primary interval includes zero.",
+    "paired_review": "The matched comparison does not resolve the direction.",
+    "zero_inclusion_changed": "The fitted intervals differ on whether they include zero.",
+    "selection_unconfirmed": "Check how the retained ratings were selected.",
+    "score_selection": "Ratings were selected by score. Obtain independently selected work.",
+    "fixed_quota": "Review quota sampling before generalizing.",
+}
+
+
+def _row(name, scope, value, se, lo, hi, use, reason="", *, scores=False):
+    # Both endpoints must change places when severity is expressed toward higher scores.
+    if not scores:
+        value = -value if pd.notna(value) else None
+        lo, hi = (-hi, -lo) if pd.notna(lo) and pd.notna(hi) else (None, None)
+    return dict(Method=name, Target=scope, Unit="points" if scores else "logits",
+                Estimate=value, SE=se, Lower=lo, Upper=hi, Use=use, Reason=reason or "")
+
+
+def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], score: str,
+                   rater: str, difference: Sequence[str], work_facets: Sequence[str],
+                   rating_min: int, rating_max: int,
+                   target: Literal["scores", "severity", "matched_severity"] = "scores",
+                   reader_errors: Literal["independent", "shared", "unknown"] = "unknown",
+                   allocation: Literal["unknown", "independent", "ability"] = "unknown",
+                   selection: Literal["planned", "score", "quota", "unknown"] | None = None,
+                   planned_assignments: pd.DataFrame | None = None) -> RaterComparison:
+    """Compare two readers in the order given. Positive means higher scores by the first.
+
+    scores gives the median matched grade gap per person, without fitting.
+    severity uses all ratings in a common normal population (estimated-SD MML),
+    with JMLE and matched comparisons as sensitivity checks. matched_severity
+    conditions on paired grades and deletes whole people for uncertainty.
+    Both severity targets require independent reader errors given performance.
+    Use one row per grade, integer rubric endpoints and a declared work key.
+    All logit comparisons are exploratory. No fallback to a more favorable estimate.
+    """
+    if target not in ("scores", "severity", "matched_severity"):
+        raise ValueError("Choose scores, severity or matched_severity before inspecting the results")
+    if reader_errors not in ("independent", "shared", "unknown"):
+        raise ValueError("Specify independent, shared or unknown reader_errors")
+    if work_facets is None or rating_min is None or rating_max is None:
+        raise ValueError("Declare both rubric endpoints and work_facets, using [] for one work per person")
+    severity = target != "scores"
+    run = severity and reader_errors == "independent"
+    audit = check_rater_contrast(
+        data, person=person, facets=facets, score=score, rater=rater, difference=difference,
+        work_facets=work_facets, rating_min=rating_min, rating_max=rating_max,
+        allocation=allocation, selection=selection, planned_assignments=planned_assignments,
+        compare_methods=("paired" if target == "matched_severity" else True) if run else False)
+    a, b = difference
+    info = audit["pair_evidence"]
+    gap = info.get("MedianScoreGap")
+    plan = audit.get("plan", {})
+    reasons = []
+    if plan.get("missing") or plan.get("unplanned") or audit["excluded_rows"]:
+        reasons.append("reconcile_roster")
+    if audit.get("hold_reason"):
+        reasons.append(audit["hold_reason"])
+    if info.get("ProfileCheck") and info["Review"] != "identical_profiles":
+        reasons.append("profile_review")
+    if gap is None and not reasons:
+        reasons.append(info["Review"])
+    rows = [_row("Median", "Per-person matched gap", gap, None, info.get("MedianLower"),
+                 info.get("MedianUpper"), "descriptive" if gap is not None else "withheld",
+                 reasons[0] if reasons else "", scores=True)]
+    primary = {"scores":"Median", "severity":"MML", "matched_severity":"Paired"}[target]
+    if severity and not run:
+        reasons.append("reader_errors")
+    if "sensitivity" in audit:
+        models = audit["sensitivity"]
+        reasons.extend(models["review_reasons"])
+        for r in models["estimates"].itertuples():
+            scope = "Full roster, normal population" if r.Method == "MML" else "Full roster, fixed persons"
+            rows.append(_row(r.Method, scope, r.Estimate, r.SE, r.Lower, r.Upper, r.CIUse, r.Reason))
+    if "paired" in audit:
+        p = audit["paired"]
+        if p["hold_direction"]:
+            reasons.append(p["reason"] or "paired_review")
+        rows.append(_row("Paired", "Matched conditional contrast", p["estimate"], p["se"],
+                         p["lower"], p["upper"], p["use"], p["reason"]))
+    if severity and not run:
+        rows.append(_row(primary, "Full roster, normal population" if primary == "MML"
+                         else "Matched conditional contrast", None, None, None, None, "withheld", "reader_errors"))
+    evidence = pd.DataFrame(rows).set_index("Method")
+    evidence["PositiveMeans"] = f"{a} scores higher than {b}"
+    evidence["Role"] = ["primary" if key == primary else "context" if key == "Median" else "sensitivity"
+                        for key in evidence.index]
+    main = evidence.loc[primary]
+    value = main.Estimate
+    if run:
+        if pd.notna(main.Lower) and main.Lower <= 0 <= main.Upper:
+            reasons.append("includes_zero")
+        if gap is not None and pd.notna(value) and gap * value < 0:
+            reasons.append("different_patterns")
+    reasons = tuple(dict.fromkeys(reasons))
+    available = pd.notna(value)
+    resolved = severity and available and not reasons and pd.notna(main.Lower) and main.Lower * main.Upper > 0
+    higher = (a if value > 0 else b) if resolved else None
+    status = ("descriptive" if not severity and available else "exploratory" if resolved else
+              "direction_held" if severity and pd.notna(main.Lower) else "withheld")
+    lines = [f"{a} vs {b} · {info['MatchedIDs']} matched people · {info['MatchedWorks']} works · {info['MatchedCells']} matched marks"]
+    if gap is not None:
+        phrase = f"{a} scored higher" if gap > 0 else f"{b} scored higher" if gap < 0 else "No median gap"
+        lines.append(f"{phrase} on matched work (median per-person gap {abs(gap):g} points).")
+    if severity and available:
+        bounds = f" · 95% {interval_text(main.Lower, main.Upper)}" if pd.notna(main.Lower) else " · interval withheld"
+        se = f" · SE {brief_number(main.SE)}" if pd.notna(main.SE) else ""
+        lines.append(f"{primary} · {main.Target} · {brief_number(value)} logits{se}{bounds}. Positive means higher ratings by {a}.")
+    if severity:
+        lines.append((f"{higher} appears less severe. Check on independent work." if higher else
+                      "Hold the severity direction.") + " Exploratory only.")
+    elif gap is not None:
+        lines.append("Observed score points only. This does not establish severity.")
+    lines.extend(_ADVICE.get(r, "Review " + r.replace("_", " ") + ".") for r in reasons)
+    return RaterComparison(target, (a, b), status, higher, reasons, "\n".join(lines), evidence, audit)

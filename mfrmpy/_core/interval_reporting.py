@@ -418,8 +418,13 @@ def contrast_summary(analysis, *, common_gap=""):
                 if hasattr(row, "MedianScoreGap"):
                     bounds = (f" [{row.MedianLower:g}, {row.MedianUpper:g}]" if hasattr(row, "MedianLower")
                               else " (too few matched IDs for bounds)")
-                    lines.append(f"Median paired score gap per ID, first minus second: {row.MedianScoreGap:g}"
-                                 f"{bounds} points. Check independent sampling of IDs.")
+                    first, second = settings["difference"]
+                    observed = (f"{first} scored higher" if row.MedianScoreGap > 0 else
+                                f"{second} scored higher" if row.MedianScoreGap < 0 else "No median gap")
+                    lines.append(f"{observed} on matched work. Median paired score gap per ID, first minus second: "
+                                 f"{row.MedianScoreGap:g}{bounds} points. Check independent sampling of IDs.")
+                    if row.CIEligible and row.MedianScoreGap * row.Estimate * analysis["result"]["config"]["facet_signs"][facet] < 0:
+                        lines.append("Observed and model directions differ. Check the matched subset, tasks and weighting before reporting.")
             if companion := conditional_text(row):
                 lines.append(f"{label} · {companion}")
                 lines.append("Assumes independent works and ratings given ability, with equal retention under "
@@ -436,7 +441,7 @@ def contrast_summary(analysis, *, common_gap=""):
                         sign = analysis["result"]["config"]["facet_signs"][settings["facet"]]
                         direction = "higher" if row.Estimate * sign > 0 else "lower"
                         lines.append(f"At otherwise equal settings, the point estimate predicts {direction} "
-                                     "ratings for the first level.")
+                                     f"ratings for the first level. SE {brief_number(row.SE)} logits.")
                     elif any(contrast_intervals.assignment_warnings(row)):
                         sign = analysis["result"]["config"]["facet_signs"][settings["facet"]]
                         direction = "higher" if sign > 0 else "lower"

@@ -44,8 +44,11 @@ Read the printed answer first. In `answer.evidence`, each row identifies the
 target, unit, role, SE where available, limits, use and reason. Positive
 means the first reader gives higher scores. For every native severity row
 we negate the estimate and map [L, U] to [−U, −L]. The SE is unchanged.
-`answer.details` retains the native results and design checks. Keep the unit
-and direction column when exporting the evidence. Score bounds require
+`answer.details` retains the native results and design checks. Keep the unit,
+direction, `ComparisonStatus`, `ComparisonReasons` and `LessSevereReader`
+columns when exporting the evidence. A row can have a usable exploratory
+interval while the overall direction is held. For example, a missed
+rating may require checking the assigned roster first. Score bounds require
 independently sampled comparable people. A median of zero is not equivalence.
 
 `answer.status` distinguishes descriptive evidence, an exploratory direction,

@@ -47,6 +47,7 @@ def test_three_logit_rows_have_one_orientation_and_no_pooling():
     assert a.loc["MML","Lower"] == -native.Upper
     assert a.loc["MML","Upper"] == -native.Lower
     assert a.loc["MML","Estimate"] == -native.Estimate
+    assert a.LessSevereReader.eq("R1").all() and a.ComparisonReasons.eq("").all()
     assert a.Unit.tolist() == ["points", "logits", "logits", "logits"]
 
 
@@ -62,6 +63,9 @@ def test_reversal_roster_and_held_direction():
     assert "includes_zero" in q.reasons and not q.less_severe_reader
     q = compare(d.iloc[1:], planned_assignments=d.drop(columns="Score"), selection="planned")
     assert "reconcile_roster" in q.reasons and not q.less_severe_reader
+    assert q.evidence.ComparisonStatus.eq(q.status).all()
+    assert q.evidence.ComparisonReasons.str.contains("reconcile_roster").all()
+    assert q.evidence.LessSevereReader.isna().all()
     assert compare(d, selection="score").status == "withheld"
 
 
@@ -134,3 +138,17 @@ def test_different_estimands_give_opposite_patterns_without_a_vote():
     assert q.evidence.loc["Median","Estimate"] < 0 < q.evidence.loc["Paired","Lower"]
     assert "different_patterns" in q.reasons and q.status == "direction_held"
     assert q.less_severe_reader is None
+
+
+def test_ten_people_missing_grade_and_ties():
+    data = mf.load_example()
+    small = data[data.Person.isin(data.Person.unique()[:10])]
+    missing = small.assign(Score=small.Score.mask(small.index==small.index[0]))
+    q = compare(missing)
+    assert q.status == "direction_held" and q.less_severe_reader is None
+    assert q.evidence.loc["Median", "Estimate"] == .625
+    assert q.evidence.loc["MML", "Lower"] > 0
+    assert "79 matched marks" in q.summary and "reconcile_roster" in q.reasons
+    q = compare(small.assign(Score=2))
+    assert q.status == "withheld" and "All matched marks agree" in q.summary
+    assert "MML unavailable" in q.summary and q.evidence.loc["Median", "Estimate"] == 0

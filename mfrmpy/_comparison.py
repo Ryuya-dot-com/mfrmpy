@@ -42,6 +42,12 @@ _ADVICE = {
     "different_patterns": "Observed scores and the model point in different directions. Check task mix and weighting.",
     "incomplete": "Check the missing model interval and its reason in the evidence table.",
     "includes_zero": "The primary interval includes zero.",
+    "all_tied": "All matched marks agree. Obtain independent performances before comparing severity.",
+    "one_direction": "All disagreements point one way. A finite paired estimate is unavailable.",
+    "few_informative_ids": "Fewer than six people have unequal marks. Seek shared work from more people.",
+    "unstable_deletion": "Removing one person removes a direction of disagreement. Seek more shared work.",
+    "no_spread": "Deleting a person does not change the estimate. Check for repeated profiles.",
+    "undetermined": "The model estimates do not establish a common direction.",
     "paired_review": "The matched comparison does not resolve the direction.",
     "zero_inclusion_changed": "The fitted intervals differ on whether they include zero.",
     "selection_unconfirmed": "Check how the retained ratings were selected.",
@@ -118,6 +124,8 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     if "paired" in audit:
         p = audit["paired"]
         if p["hold_direction"]:
+            if info["Review"] == "within_work_dependence":
+                reasons.append("within_work_dependence")
             reasons.append(p["reason"] or "paired_review")
         rows.append(_row("Paired", "Matched conditional contrast", p["estimate"], p["se"],
                          p["lower"], p["upper"], p["use"], p["reason"]))
@@ -141,10 +149,17 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     higher = (a if value > 0 else b) if resolved else None
     status = ("descriptive" if not severity and available else "exploratory" if resolved else
               "direction_held" if severity and pd.notna(main.Lower) else "withheld")
+    # Carry the overall decision through filtering and CSV export, even on a
+    # sensitivity row whose own interval may look more decisive.
+    evidence["ComparisonStatus"] = status
+    evidence["ComparisonReasons"] = ", ".join(reasons)
+    evidence["LessSevereReader"] = higher
     lines = [f"{a} vs {b} · {info['MatchedIDs']} matched people · {info['MatchedWorks']} works · {info['MatchedCells']} matched marks"]
     if gap is not None:
         phrase = f"{a} scored higher" if gap > 0 else f"{b} scored higher" if gap < 0 else "No median gap"
         lines.append(f"{phrase} on matched work (median per-person gap {abs(gap):g} points).")
+    if severity and not available and main.Reason and main.Reason not in reasons:
+        lines.append(f"{primary} unavailable. {main.Reason}")
     if severity and available:
         bounds = f" · 95% {interval_text(main.Lower, main.Upper)}" if pd.notna(main.Lower) else " · interval withheld"
         se = f" · SE {brief_number(main.SE)}" if pd.notna(main.SE) else ""

@@ -37,6 +37,8 @@ def test_three_logit_rows_have_one_orientation_and_no_pooling():
     x, y = compare(d), compare(d.iloc[::-1], ("R2","R1"))
     assert x.less_severe_reader == y.less_severe_reader == "R1"
     assert x.status == y.status == "exploratory"
+    assert "+0.5 points, R1 minus R2" in x.summary
+    assert "-0.5 points, R2 minus R1" in y.summary and "R1 scored higher" in y.summary
     a, b = x.evidence, y.evidence
     assert list(a.index[a.Role=="primary"]) == ["MML"]
     assert a.Estimate.tolist() == pytest.approx([.5,.614,.633,.632], abs=.001)
@@ -59,6 +61,7 @@ def test_reversal_roster_and_held_direction():
     q = compare(part)
     assert {"reversed","single_link"} <= set(q.reasons) and not q.less_severe_reader
     assert "opposite" in q.summary and "Hold" in q.summary
+    assert "1 matched person · 2 works" in q.summary
     q = compare(d, ("R3","R4"))
     assert "includes_zero" in q.reasons and not q.less_severe_reader
     q = compare(d.iloc[1:], planned_assignments=d.drop(columns="Score"), selection="planned")

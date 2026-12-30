@@ -154,10 +154,16 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     evidence["ComparisonStatus"] = status
     evidence["ComparisonReasons"] = ", ".join(reasons)
     evidence["LessSevereReader"] = higher
-    lines = [f"{a} vs {b} · {info['MatchedIDs']} matched people · {info['MatchedWorks']} works · {info['MatchedCells']} matched marks"]
+    people, works, marks = info["MatchedIDs"], info["MatchedWorks"], info["MatchedCells"]
+    counts = (f"{people} matched {'person' if people == 1 else 'people'} · "
+              f"{works} {'work' if works == 1 else 'works'} · "
+              f"{marks} matched {'mark' if marks == 1 else 'marks'}")
+    lines = [f"{a} vs {b} · {counts}"]
     if gap is not None:
         phrase = f"{a} scored higher" if gap > 0 else f"{b} scored higher" if gap < 0 else "No median gap"
-        lines.append(f"{phrase} on matched work (median per-person gap {abs(gap):g} points).")
+        signed_gap = f"{gap:+g}" if gap else "0"
+        unit = "point" if abs(gap) == 1 else "points"
+        lines.append(f"{phrase} on matched work (median per-person gap {signed_gap} {unit}, {a} minus {b}).")
     if severity and not available and main.Reason and main.Reason not in reasons:
         lines.append(f"{primary} unavailable. {main.Reason}")
     if severity and available:

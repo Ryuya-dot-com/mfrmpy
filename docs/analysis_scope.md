@@ -412,6 +412,108 @@ the uncertainty calculation. It cannot repair a misspecified mean model.
 Check [reader and criterion assumptions](python_library.md#reader-independence-and-criterion-dependence)
 before seeing estimates.
 
+## Reader-by-work effects
+
+The optional [impression comparison](python_library.md#model-a-reader-impression)
+uses one independent work per person. Let t be a mean-zero normal work
+location and u a mean-zero normal shift unique to a work and reader.
+All shifts are independent of one another and of the works. For category
+k starting at zero, the log weight is
+
+`k (t + u − reader severity − criterion difficulty) + category offset[k]`.
+
+Normalize over the declared scale. Both endpoint offsets and the first
+criterion difficulty are zero. Estimate the two SDs along with every
+reader location, remaining difficulties and interior offsets. Conditional
+on t and u, all marks are independent. For a reader, multiply the mark
+probabilities **before** integrating u. For a work, multiply those
+integrals **before** integrating t. A single reader per work cannot
+separate the two normal variances. Repeated marks by the same reader
+and cross-reader overlap are design requirements. A connected design
+alone cannot ensure stable estimation.
+
+The implementation groups work-reader blocks by reader, observed
+criteria and score total while retaining the sufficient statistics for
+the individual marks. At a fixed pair total s the weight of the first
+grade k is proportional to the exponential of the two category offsets
+plus k times the second minus first criterion difficulty. The work,
+reader and impression effects cancel. Expected ties sum the resulting
+probabilities at k = s/2 over non-extreme even totals. Agreement here
+cannot distinguish all dependence mechanisms.
+
+**Numerical checks.** These are implementation choices. We optimize
+log(1 + variance) between 0.000001 and log(101), with fixed coefficients
+bounded by ±30. Hitting an upper or coefficient bound holds the fit.
+Near zero (transformed variance at most 0.00002) there is no Wald
+interval. The normal quadrature starts at 13 points per effect. Orders
+can rise to 385 for works. For reader SD below 1 the inner order can
+remain at 25 or 49 after refinement. Both orders are checked against
+twice the order minus one at the same point. The absolute log likelihood
+change and maximum projected score divided by the square root of works
+must each be at most 0.001. Central differences of analytic scores
+(step 0.00001) give joint observed information, including both estimated
+variance components. We require a positive minimum eigenvalue above
+1e−8 and condition number at most 1e9 on the fine rule. The largest
+relative change in curvature must be at most 0.02 and the score step
+in information units at most 0.005. These are local checks. The
+optimizer uses a single start. Large workspaces, unused categories,
+unresolved rosters and unsupported fits can leave no interval.
+
+**Matched simulation.** With 60 works, two readers and two criteria,
+work SD 1, criterion difficulties ±0.2, steps −0.9, 0, 0.9, each
+condition used 500 draws. The true first minus second severity was
++1.2 logits, hence −1.2 on the higher-score scale. Counts refer to
+the numerical intervals before design warnings. Root mean squared
+errors use the same draws with intervals from both methods.
+
+| Dependence | Ordinary MML hits / returned | Reader-by-work hits / returned | RMSE ordinary / reader-by-work |
+|---|---:|---:|---:|
+| Independent marks | 477 / 500 | 226 / 234 | 0.203 / 0.262 |
+| Normal shift SD 1 | 249 / 500 | 468 / 494 | 0.387 / 0.313 |
+| Shared uniform on 65% of blocks | 355 / 500 | 80 / 497 | 0.482 / 1.862 |
+
+The normal shift model improved absolute error on average in the
+matching condition, though 129 of 494 draws got worse. At zero gap
+in the same model, RMSE rose from 0.182 to 0.253 on 496 common
+returns. The new interval contained zero 475 times. With independent
+marks and gap +1.2, 265 fits hit a variance boundary and one failed.
+A shared uniform preserves single-mark probabilities but violates the
+normal shift model. There the latter overestimated severity by 1.729
+logits on average across 498 points. On 500 fresh normal-shift draws
+at gap −1.2 the new intervals covered 464 of 497 returns. Two fits
+reached a boundary and one failed to converge. These exploratory limits
+do not certify nominal coverage or identify a psychological mechanism.
+
+## Fixed budget exchanges
+
+[Exchange whole reader assignments](python_library.md#exchange-assignments-at-fixed-cost)
+before scoring. For a work with reader incidence vector x and m readers
+the planning matrix adds `diag(x) − xx′/m`. This profiles a separate
+location for every work from a unit-variance linear model. Pair
+resistance is the quadratic form of the contrast in the pseudoinverse
+of the sum. The planning unit is one reader on one work regardless of
+how many marks that reader supplies. Use the proxy for planning only. The ordinal model estimates
+its own uncertainty.
+
+In a four-reader design, each of 120 works kept two readers and two
+criteria. Each reader graded 60 works (480 marks overall). The starting
+counts were 6 each for AB and CD, 48 each for AC and BD and 6 each
+for AD and BC. Both objectives attained their constrained minima
+over 1,888 connected count configurations in this example.
+
+| Priority | AB works | Mean resistance | AB resistance | AB RMSE | Mean width | Hits / returned |
+|---|---:|---:|---:|---:|---:|---:|
+| Original | 6 | 0.08025 | 0.10185 | 0.339 | 1.294 | 477 / 500 |
+| All pairs | 20 | 0.05000 | 0.05000 | 0.315 | 1.216 | 474 / 500 |
+| AB only | 48 | 0.08025 | 0.03704 | 0.311 | 1.157 | 472 / 500 |
+
+The last three columns use the reader-by-work model with normal shift
+SD 1, severity gap +1.2 and the same potential scores on each plan.
+At zero gap, intervals contained zero 465/500, 468/500 and 463/499
+times. More overlap did not reliably improve coverage. Optimizing one
+pair displaced the strongest earlier link. Other panels, restrictions,
+costs or error structures may change these comparisons.
+
 ## Assignment support for a rater comparison
 
 `check_rater_contrast` traces shared works and checks whether the observed

@@ -2,6 +2,17 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev61
+
+- [Model a reader impression](docs/python_library.md#model-a-reader-impression)
+  with `compare_raters(..., target="severity", estimator="MML-impression")`
+  for planned scores on one work per person. This opt-in comparison
+  estimates work and reader-by-work variation. Other dependence can
+  exaggerate contrasts. Existing model selections and saved projects
+  retain their meanings.
+- [Exchange assignments at fixed cost](docs/python_library.md#exchange-assignments-at-fixed-cost)
+  with `plan_overlap`, optionally restricting eligible readers.
+
 ### 0.5.0.dev60
 
 - [Distinguish independent readers from independent criteria](docs/python_library.md#reader-independence-and-criterion-dependence).

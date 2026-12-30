@@ -1,0 +1,215 @@
+"""Two normal intercepts in the rating scale likelihood, one work per person."""
+from functools import lru_cache
+from itertools import combinations
+
+import numpy as np
+from scipy.optimize import minimize
+from scipy.special import roots_hermitenorm
+
+from ._core.engine import normalized_rating_ids
+from ._core.rater_contrast import _observed_assignments
+
+
+@lru_cache(maxsize=8)
+def _rule(order):
+    x, w = roots_hermitenorm(order)
+    # Extreme Hermite weights can underflow at high orders.
+    w = w / w.sum()
+    positive = w > 0
+    return x[positive], np.log(w[positive])
+
+
+def _normalize(x):
+    top = x.max(axis=-1, keepdims=True)
+    p = np.exp(x - top)
+    total = p.sum(axis=-1, keepdims=True)
+    return (top + np.log(total))[..., 0], p / total
+
+
+class _Likelihood:
+    """Group blocks by reader, observed criterion set and raw total.
+
+    Each mark contributes a category intercept and a linear predictor.
+    Conditional on both intercepts the denominator is common to all
+    response patterns with the same design. Keep the actual observed
+    sufficient statistics separately, including those for the steps.
+    """
+
+    def __init__(self, rows, scores, reader, criterion, maximum):
+        people, readers, criteria = (np.unique(rows[f], return_inverse=True)
+                                     for f in ("Person", reader, criterion))
+        self.names, j = readers
+        self.criteria, k = criteria
+        self.n = len(people[0])
+        r, c = len(self.names), len(self.criteria)
+        if c < 2 or r < 2:
+            raise ArithmeticError("insufficient_blocks")
+        if maximum > 20 or r*c > 128 or r+c+maximum > 64 or r*c*(maximum+1) > 640:
+            raise ArithmeticError("impression_size")
+        self.scale = np.arange(maximum+1)
+        y = scores.astype(int)
+        hist = np.bincount(y, minlength=maximum+1)
+        if not hist.all():
+            raise ArithmeticError("unused_category")
+        # Mean work location and both endpoint offsets are zero.
+        # Reference criterion at zero, one location for each reader.
+        cells, index = np.unique(j*c+k, return_inverse=True)
+        self.design = np.column_stack((np.eye(r)[cells//c], np.eye(c)[cells%c, 1:]))
+        if np.linalg.matrix_rank(self.design) < r+c-1:
+            raise ArithmeticError("rank_deficient")
+        self.observed = np.r_[-y @ self.design[index], hist[1:-1]]
+        groups = {}
+        for i, a, cell, grade in zip(people[1], j, index, y, strict=True):
+            groups.setdefault((i, a), []).append((cell, grade))
+        if len(groups) <= self.n or len(groups) == len(y):
+            raise ArithmeticError("insufficient_blocks")
+        self.blocks = len(groups)
+        self.groups = groups.values()
+        types = {}
+        work, block = [], []
+        for (i, _), marks in groups.items():
+            key = (tuple(sorted(x for x, _ in marks)), sum(v for _, v in marks))
+            work.append(i)
+            block.append(types.setdefault(key, len(types)))
+        if len(types) > 512 or self.n * len(types) > 5_000_000:
+            raise ArithmeticError("impression_size")
+        self.incidence = np.zeros((self.n, len(types)))
+        self.incidence[work, block] = 1.
+        self.mask = np.zeros((len(types), len(cells)))
+        for m, (pattern, _) in enumerate(types):
+            self.mask[m, list(pattern)] = 1.
+        self.totals = np.array([t for _, t in types])
+
+    def tie_check(self, b):
+        """Compare exact ties at fixed pair totals. Both random shifts cancel."""
+        n = self.design.shape[1]
+        offsets = np.r_[0., b[n:-2], 0.]
+        location = self.design @ b[:n]
+        maximum = self.scale[-1]
+        observed = count = 0
+        expected = 0.
+        cache = {}
+        for marks in self.groups:
+            for (i, x), (j, y) in combinations(marks, 2):
+                t = x + y
+                if t % 2 or t == 0 or t == 2*maximum:
+                    continue
+                key = i, j, t
+                if key not in cache:
+                    a = np.arange(max(0, t-maximum), min(maximum, t)+1)
+                    logp = offsets[a]+offsets[t-a] + (location[j]-location[i])*a
+                    cache[key] = _normalize(logp)[1][len(a)//2]
+                count += 1
+                observed += int(x == y)
+                expected += cache[key]
+        return dict(eligible_pairs=count, ties=observed, expected_ties=float(expected))
+
+    def evaluate(self, b, order):
+        """Negative marginal log likelihood and analytic gradient on the same nodes."""
+        outer_order, inner_order = order if isinstance(order, tuple) else (order, order)
+        work_nodes, work_logw = _rule(outer_order)
+        nodes, logw = _rule(inner_order)
+        outer_order, inner_order = len(work_nodes), len(nodes)
+        sd = np.sqrt(np.expm1(b[-2:]))
+        z = (sd[0]*work_nodes[:, None] + sd[1]*nodes).ravel()
+        n = self.design.shape[1]
+        eta = z - (self.design @ b[:n])[:, None]
+        den, p = _normalize(eta[:, :, None]*self.scale + np.r_[0., b[n:-2], 0.])
+        kernel = self.totals[:, None]*z - self.mask @ den
+        # Integrate each reader block before multiplying blocks for one work.
+        log_block, inner = _normalize(kernel.reshape(-1, outer_order, inner_order) + logw)
+        log_work, outer = _normalize(self.incidence @ log_block + work_logw)
+        value = self.observed @ b[:-2] + log_work.sum()
+        inner *= (self.incidence.T @ outer)[:, :, None]
+        mass = inner.reshape(len(self.mask), -1)
+        weighted = self.mask.T @ mass
+        mean = p @ self.scale.astype(float)
+        expected = np.einsum("ij,ijk->k", weighted, p)
+        grad = self.observed - np.r_[-(weighted*mean).sum(axis=1) @ self.design, expected[1:-1]]
+        residual = (self.totals @ mass - (weighted*mean).sum(axis=0)).reshape(outer_order, inner_order)
+        ds = np.array([residual.sum(axis=1) @ work_nodes, residual.sum(axis=0) @ nodes])
+        return -value, -np.r_[grad, ds*(1+sd**2)/(2*sd)]
+
+
+def _information(model, b, order):
+    directions = np.eye(len(b))*1.e-5
+    matrix = np.array([(model.evaluate(b+d, order)[1] - model.evaluate(b-d, order)[1])/2.e-5
+                       for d in directions])
+    return (matrix + matrix.T)/2
+
+
+def _solve(model, pair):
+    c = np.zeros(len(model.observed)+2)
+    for label, sign in zip(pair, (1, -1), strict=True):
+        c[list(model.names).index(label)] = sign
+    b = np.r_[np.zeros(len(model.observed)), np.log1p([1., .5])]
+    # Optimize log(1+variance). A tiny positive floor keeps the SD derivative finite.
+    floor = 1.e-6
+    bounds = [(-30., 30.)]*len(model.observed) + [(floor, np.log(101.))]*2
+    history = []
+    for points in (13, 25, 49, 97, 193, 385):
+        # A work with many readers can require much finer outer integration.
+        inner = points
+        if points > 49 and b[-1] < np.log(2.):
+            inner = 25 if points == 97 else 49
+        order = (points, inner)
+        check = (2*points-1, 2*inner-1)
+        if (max(len(model.mask), len(model.design)*len(model.scale))*np.prod(check) > 6_000_000
+                or model.n*check[0] > 6_000_000):
+            break
+        opt = minimize(model.evaluate, b, args=(order,), jac=True, bounds=bounds,
+                       method="L-BFGS-B", options=dict(ftol=1.e-13, gtol=1.e-7, maxiter=400))
+        b = opt.x
+        if not opt.success or not np.isfinite(opt.fun):
+            return dict(reason="impression_convergence", history=history)
+        if np.any(abs(b[:-2]) >= 30.-1.e-6) or np.any(b[-2:] >= np.log(101.)-1.e-6):
+            return dict(reason="impression_limit", history=history)
+        value, gradient = model.evaluate(b, check)
+        boundary = b[-2:] <= 2.e-5
+        projected = gradient.copy()
+        projected[-2:] = np.where((b[-2:] <= floor*1.01) & (gradient[-2:] > 0), 0., gradient[-2:])
+        row = dict(points=points, inner_points=inner, likelihood_change=float(abs(value-opt.fun)),
+                   scaled_score=float(abs(projected).max()/np.sqrt(model.n)))
+        history.append(row)
+        if row["likelihood_change"] > .001 or row["scaled_score"] > .001:
+            continue
+        sd = np.sqrt(np.expm1(b[-2:]))
+        report = dict(history=history, estimate=float(c @ b), work_sd=float(sd[0]),
+                      impression_sd=float(sd[1]), loglik=float(-value),
+                      works=model.n, reader_works=model.blocks, **model.tie_check(b))
+        if boundary.any():
+            return dict(report, reason="variance_boundary", boundary=tuple(
+                name for name, flag in zip(("work", "impression"), boundary) if flag))
+        info = _information(model, b, order)
+        fine = _information(model, b, check)
+        if np.linalg.eigvalsh(fine)[0] <= 1.e-8 or np.linalg.cond(fine) > 1.e9:
+            return dict(reason="weak_information", history=history)
+        cov = np.linalg.inv(fine)
+        root = np.linalg.cholesky(cov)
+        row["curvature_change"] = float(np.linalg.norm(root.T @ (fine-info) @ root, 2))
+        row["score_step"] = float(np.linalg.norm(root.T @ gradient))
+        if row["curvature_change"] <= .02 and row["score_step"] <= .005:
+            se = float(np.sqrt(c @ cov @ c))
+            point = report["estimate"]
+            return dict(report, reason="", se=se, lower=point-1.95996398454*se,
+                        upper=point+1.95996398454*se)
+    return dict(reason="impression_quadrature", history=history)
+
+
+def estimate(data, person, facets, score, reader, pair, low, high):
+    rows, y, keep = _observed_assignments(data, person, facets, score, low, high)
+    if not keep.all():
+        return dict(reason="reconcile_roster")
+    for name in rows:
+        rows[name] = normalized_rating_ids(rows[name])
+    if rows.duplicated().any():
+        return dict(reason="repeated_cells")
+    criterion, = [f for f in facets if f != reader]
+    try:
+        with np.errstate(over="raise", invalid="raise", divide="raise"):
+            model = _Likelihood(rows, y-low, reader, criterion, int(high)-int(low))
+            return _solve(model, pair)
+    except (np.linalg.LinAlgError, FloatingPointError):
+        return dict(reason="weak_information")
+    except ArithmeticError as error:
+        return dict(reason=str(error))

@@ -27,7 +27,7 @@ def test_public_result_methods_have_no_module_aliases():
                "export_bundle", "save_project"} | methods
     assert not removed.intersection(vars(mf))
     functions = {k for k in mf.__all__ if inspect.isfunction(getattr(mf, k))}
-    assert functions == {"fit", "read_ratings", "load_project", "load_example", "check_design", "check_rater_contrast", "compare_raters", "review_rubric", "plan_workshop",
+    assert functions == {"fit", "read_ratings", "load_project", "load_example", "check_design", "check_rater_contrast", "compare_raters", "plan_overlap", "review_rubric", "plan_workshop",
                          "prepare_rater_dff_data", "generate_rating_schedule", "check_rating_schedule",
                          "compare_rating_schedules", "compare_assumptions", "paired_rater_interval",
                          "allocate_double_ratings", "audit_double_ratings", "paired_task_contrast",

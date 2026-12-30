@@ -8,6 +8,8 @@
 
 ## マイルストーン
 
+**0.5.0.dev61　同じ答案の複数観点と共通採点の計画**　[印象効果を指定する比較](docs/python_library.md#model-a-reader-impression)は、人ごとに1作品を採点し、作品と評価者の組に固有の正規効果が妥当な場合に使えます。依存の仕組みが異なると差が過大になるため、[反例と検証範囲](docs/analysis_scope.md#reader-by-work-effects)を確認してください。[予算を変えない担当交換](docs/python_library.md#exchange-assignments-at-fixed-cost)は採点前の名簿で、全体または指定した2人のつながりを改善します。
+
 **0.5.0.dev60　単独評定と観点間の依存を区別する**　[評価者と観点の前提を分ける実行例](docs/python_library.md#reader-independence-and-criterion-dependence)では単独評定の割合と複数の評価者による採点人数を示します。観点間の独立性を確認できない場合はその旨を指定できます。個人合計に条件付けた推定の一次補正は点の感度分析に限ります。[段階間隔・能力分布・局所依存の比較](docs/analysis_scope.md#step-distance-and-local-dependence)に基づき、推定SDの適応求積は判定限界を保ち、次数による不一致時の再推定を改善しました。
 
 **0.5.0.dev59　単独評定が多いときの評価者差**　[実行例と推定法の選び方](docs/python_library.md#when-most-people-have-one-rating)で、単独評定の人数、一次補正への寄与、複数評定の人だけでの再推定を区別します。共通段階を通じた補正の反転を確認し、通常JMLEと推定SDのMMLを[TAMでも照合](docs/analysis_scope.md#single-ratings-and-sign-reversals)しました。再推定は計画評定で明示した場合に限ります。真差ゼロで誤差が増えたため自動除外はしません。

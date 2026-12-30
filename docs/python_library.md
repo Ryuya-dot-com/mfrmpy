@@ -173,11 +173,11 @@ blind scoring, retention and whether the work identifiers match the roster.
 | Evidence before fitting | Choice in `compare_raters` |
 |---|---|
 | Readers might influence each other | Keep `reader_errors="unknown"` or use `"shared"`. Describe scores. |
-| Independent readers, several marks by the same reader on a work, dependence plausible or unknown | Use `criterion_errors="dependent"` or `"unknown"`. Hold pooled MML and CML. Prespecify one criterion or model the dependence. |
+| Independent readers, several marks by the same reader on a work, dependence plausible or unknown | Use `criterion_errors="dependent"` or `"unknown"`. Hold ordinary MML and CML. Prespecify one criterion or [model a reader impression](#model-a-reader-impression) if justified. |
 | Marginal paired score probabilities still obey the common-step model and people are independent | For a separate sensitivity analysis use `target="matched_severity"`. Deletions remove whole people. A declared concern holds the direction. |
 | Independent marks given person and facet effects | Use `criterion_errors="independent"`. Select [MML or CML](#short-person-records) according to assignment and population assumptions. |
 
-Omitting `criterion_errors` retains earlier behavior. Where multiple
+For the original estimators, omitting `criterion_errors` retains earlier behavior. Where multiple
 marks occur the pooled comparison assumes conditional independence and
 prints a reminder. A negative diagnostic cannot verify this assumption.
 The argument governs `compare_raters`. For a separate `fit` or a saved
@@ -201,6 +201,99 @@ adjusted interval is available. With the binary example above the
 higher-score contrast changes from −1.099 to −0.987 logits. A reversal
 holds the direction. A missing adjustment has its own `AdjustmentReason`.
 [Evidence on sparse and dependent marks](analysis_scope.md#step-distance-and-local-dependence)
+
+### Model a reader impression
+
+When blind readers each score several criteria on one work, each reader
+may carry a common impression across the marks. Use `MML-impression`
+only when a **shared additive shift** is plausible. The comparison
+integrates a normal work location and a separate, independent normal
+shift for every reader on every work. The SD of the shifts is common
+across readers. This cannot tell us when an impression formed or why.
+
+Prespecify one task. In this synthetic example each writer contributes
+one work. Keep the full panel, even when comparing only two readers.
+
+```python
+import mfrmpy as mf
+
+data = mf.load_example()
+essays = data.loc[data.Task == "Task1"]
+result = mf.compare_raters(
+    essays, person="Person", facets=["Rater", "Criterion"], score="Score",
+    rating_min=0, rating_max=5, rater="Rater", difference=("R1", "R2"),
+    work_facets=[], target="severity", estimator="MML-impression",
+    allocation="independent", selection="planned",
+    reader_errors="independent", criterion_errors="dependent",
+)
+print(result)
+print(result.evidence.loc["MML-impression"])
+```
+
+The first reader gives higher scores. The contrast is **+0.473 logits**
+with an exploratory 95% interval [0.182, 0.763]. The fitted work SD is
+0.929 and the reader-by-work SD is 0.160 logits. One work per writer
+combines writer and work differences. Never recode several works from
+one writer as independent people. This comparison uses one criterion
+facet and one reader facet, a common rating scale and common steps.
+Allow different panels across works when allocation is independent.
+Resolve missing or duplicated grades with the roster before fitting.
+
+The estimate is a difference in reader locations **conditional on the
+latent effects**. Positive still means the first reader scores higher.
+A point at a variance boundary is for sensitivity only. No interval or
+direction is supplied there. Read `result.details["impression"]["history"]`
+for the integration checks on a fit. Internal estimates use the native
+severity sign. Use the evidence row for reporting.
+
+The criterion setting alone never selects this model. Explicitly choosing
+`MML-impression` assumes the normal shift. A generic dependence warning
+does not establish that assumption. If unsure, use
+`criterion_errors="unknown"` to keep just the matched summary. Other
+dependence can inflate the estimated difference severely. The observed
+and expected tie counts compare criteria within the same reader and
+work, restricting to pair totals that allow both ties and non-ties.
+They are descriptive, overlap within works and cannot verify the model.
+[Read the counterexample and numerical limits](analysis_scope.md#reader-by-work-effects)
+
+### Exchange assignments at fixed cost
+
+Before collecting scores, use `plan_overlap` on a **two-column roster**
+with one row per work and reader. Every assignment covers the same
+rubric. Limit a reader's possible assignments with an optional two-column
+`eligible` table of allowed pairs, including the starting roster.
+
+```python
+import pandas as pd
+import mfrmpy as mf
+
+pairs = ["AB", "CD"] + ["AC", "BD"] * 8 + ["AD", "BC"]
+roster = pd.DataFrame([(i, r) for i, pair in enumerate(pairs) for r in pair],
+                      columns=["Work", "Reader"])
+plan = mf.plan_overlap(roster, work="Work", rater="Reader",
+                       difference=("A", "B"), seed=61)
+print(plan["metrics"])
+print(plan["swaps"])
+assignments = plan["plan"]
+```
+
+Every work retains two readers. Each reader still grades ten works.
+Lower resistance means more information under an equal-weight linear
+approximation. Omit `difference` to reduce the mean over all pairs.
+Naming one pair can leave other pairs worse off. Inspect the mean,
+worst pair and worst pair after losing any one whole work. `Fragile`
+means that such a loss can disconnect readers. No new grades are created.
+
+Start with a connected roster of 2 to 32 readers. Use one rubric length
+and cost per assignment. Each step tries eligible exchanges and keeps
+the best strict improvement without increasing the worst resistance
+above the initial maximum. Ties in target resistance favor a lower mean,
+then a lower maximum. The current assignments, row order and seed
+determine equivalent choices. `limit_reached` signals that the search
+used all `max_swaps` (default 100). A local solution may miss a better
+joint rearrangement. Randomize work allocation independently of scores
+and check conflicts before using the plan. A seed for ties cannot do this
+for you. [Planning assumptions and validation](analysis_scope.md#fixed-budget-exchanges)
 
 ### When most people have one rating
 
@@ -436,7 +529,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev60-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev61-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -453,7 +546,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev60` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev61` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -476,7 +569,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev60-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev61-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -799,7 +892,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev60.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev61.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -7507,6 +7600,7 @@ mapping. When supplied, the additional `allocation` entry is a
 | `plan_group_contrast()` | [Plan precision, power and allocation](#plan-a-group-difference-before-collecting-scores) |
 | `conditional_rater_contrast()` | [Condition on work totals](#conditional-severity-with-several-raters) |
 | `parallel_group_contrast()` | [Assess a practical mean difference](#parallel-ratings-and-practical-group-differences) |
+| `plan_overlap()` | [Exchange assignments at fixed cost](#exchange-assignments-at-fixed-cost) |
 | `plan_replay()` | [Compare reference budgets](#replay-planning-with-two-windows) |
 | `bootstrap_residual_pca()` | [Check axes and subspaces under refitting](#refit-residual-pca-on-resampled-people) |
 | `paired_rater_interval(data, *, work, difference, rating_levels=None, missing_codes=None, selection=None, level=.95, retention_ratio=1, additional_raters=(), cluster=None, method="conditional")` | [Compare two raters directly](#two-raters-on-the-same-works), [on repeated works](#repeated-works-by-the-same-person), [under selective omissions](#selective-omissions-on-repeated-works) or [through other raters](#a-comparison-through-other-raters) |

@@ -333,7 +333,7 @@ A reversal compares the adjusted and ordinary points on the same roster.
 
 | SD | h | JMLE returned | Reversals with 0 / 45 / 89 singles | Adjusted JMLE bias with 89 | MML RMSE with 89 | MML returned with 89 |
 |---:|---:|---:|---:|---:|---:|---:|
-| 1 | 0.9 | 500 | 0 / 0 / 0 | +0.052 | 0.374 | 500 |
+| 1 | 0.9 | 500 | 0 / 0 / 0 | +0.051 | 0.374 | 500 |
 | 1 | 3.6 | 468 | 0 / 4 / 70 | −0.988 | 0.496 | 499 |
 | 3 | 0.9 | 496 | 0 / 0 / 1 | −0.008 | 0.583 | 500 |
 | 3 | 3.6 | 435 | 0 / 7 / 43 | −0.871 | 0.597 | 500 |
@@ -344,6 +344,24 @@ With 89 singles, widening steps changed the adjusted estimate by
 +0.077 at the two spacings. Some draws were withheld. The observed
 interaction and the [zero-gap result](#single-ratings-and-sign-reversals)
 argue against a universal cutoff on the fraction of single ratings.
+
+**Holding the cost fixed.** We also kept all 135 people, 274 marks,
+each reader's workload and the two target readers' assignments fixed.
+We moved other readers' marks from heavily rated works to singletons
+without using the scores. At SD 1 and h = 3.6 the adjustment reversed
+70 of 468, 73 of 429 and 76 of 410 returned JMLE contrasts with 89, 45
+and 0 singletons, respectively. Each roster had 500 draws. With no
+singletons, 132 people still had only two marks. Conditional on
+these 219 reversals, the part of the change transmitted through the
+common steps alone would have reversed 203, the direct reader term
+alone none. This is a decomposition at the fitted point. It does
+not estimate what would happen with externally calibrated steps.
+
+For the same three rosters ordinary CML RMSE was 0.601, 0.586 and
+0.547 (all 500 returned). MML RMSE was 0.496, 0.491 and 0.475
+(499, 499 and 498 returns). This single reallocation also changed the
+links among readers. A low singleton fraction by itself cannot justify
+the JMLE adjustment or establish an optimal design.
 
 **Conditional sensitivity.** For each person total let z be the
 centered structural design of a possible pattern, p its conditional

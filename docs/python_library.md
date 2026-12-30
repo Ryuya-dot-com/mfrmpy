@@ -133,7 +133,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev50-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev51-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -150,7 +150,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev50` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev51` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -173,7 +173,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev50-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev51-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -491,7 +491,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev50.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev51.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -3268,6 +3268,94 @@ the paired estimate itself. Neither a quiet diagnostic nor clustering can
 rule these out. With a known roster, see the separate
 [marginal sensitivity analysis](#selective-omissions-on-repeated-works).
 The observed median gap in points answers a different question.
+
+### When readers share errors on one work
+
+Even blind readers can react to the same feature of a performance.
+Set aside the same-work logit interval if their errors may be shared.
+Clustering cannot remove bias in a point estimate. With only one task,
+describe the observed score gap in `pair_evidence` and plan fresh work.
+
+With two tasks, compare A on the first with B on the second and A on the
+second with B on the first. Match the same person and criterion within
+each order. Never relabel two criteria on one essay as separate tasks.
+
+```python
+import mfrmpy as mf
+
+data = mf.load_example()
+settings = dict(
+    person="Person", facets=["Rater", "Task", "Criterion"], score="Score",
+    rating_min=0, rating_max=5, rater="Rater", difference=("R1", "R2"),
+    work_facets=["Task"], allocation="independent", selection="planned",
+    compare_methods="crossover",
+)
+observed = mf.check_rater_contrast(data, **settings)["crossover"]
+print(observed["summary"])
+```
+
+Use `allocation="independent"` only for documented independent assignment.
+Use `selection="planned"` only for prespecified, score-independent selection
+and retention. Supply the full `planned_assignments` by criterion when
+available. Resolve missing and extra records before analysis. Keep person
+IDs stable across tasks. Prespecify two tasks and retain the assignment log.
+
+`observed_gap` averages A minus B in grade steps, first across criteria
+within person and order, then across people within each order, then equally
+over the two orders. Both orders must exist. This description includes ties.
+
+Only proceed with evidence for stable performance apart from a fixed task
+shift, common category steps within each criterion across readers and tasks,
+one additive severity difference and independent errors between performances
+conditional on the person. For the synthetic example, assume these conditions.
+
+```python
+result = mf.check_rater_contrast(data, **settings, parallel_tasks=True)
+print(result["crossover"]["summary"])
+```
+
+The exploratory severity estimate is −0.619 logits with limits [−0.864, −0.374].
+Positive severity corresponds to lower marks. The original fitted model
+and any holds stay unchanged. Task-specific strengths, different rubric
+steps, feedback and carryover can undermine this estimate. A narrow interval
+cannot establish comparability. Leave `parallel_tasks` off if unsure.
+
+#### Plan two task orders before assigning readers
+
+Give `allocate_double_ratings` a table of unique work IDs, `Unit` and `Task`,
+one work per person per task and no reader or score column. Use
+`plan={"difference": ("A", "B"), "crossover": True}`. Both readers must be
+eligible for every work. Use the complete returned `roster` to schedule
+the two randomized orders. `n` is the budget after one reading per work.
+Each pair of extras completes both tasks for another person, balancing
+the two orders. An odd extra stays unused. Keep the seed. Do not change
+primary assignments after seeing marks.
+
+`audit_double_ratings` checks a one-grade-per-reading log against the
+unchanged plan. For multiple criteria expand the roster to one row
+per criterion in `planned_assignments` when checking the contrast.
+Two task orders can be informative even without shared work. This
+does not supply the same-work examples needed for training.
+
+#### Why use both task orders?
+
+In each order the log odds of B giving the higher mark given the
+unordered grades equal the grade distance times the sum of the
+severity contrast and a signed task term. The task term reverses sign.
+Average the two coefficients equally to remove it. `tasks` gives the
+task order. `estimates` gives coefficients with A on each task in turn.
+`matched_cells` and `informative_ids` give the counts for each order.
+
+For each order let g be a person's summed score contribution, h their
+information and H the total information. Use g/(H − h) as a linearized
+change for deleting that person. Average the changes across orders
+within person, counting an absent contribution as zero. Take the
+square root of the sum of squared averages for the standard error.
+This retains covariance between orders. The t multiplier uses one
+fewer degree of freedom than the smaller informative person count.
+Six people per order is an operating minimum. Separation after
+deleting one person or zero variation prevents limits. Independent
+people are required. Use the interval for exploration only.
 
 ### Compare assignments and estimators
 

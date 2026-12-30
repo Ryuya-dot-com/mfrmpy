@@ -334,7 +334,7 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
                          group=None, group_difference=None, rating_min=None, rating_max=None, positive_facets=None,
                          rating_levels=None, missing_codes=None, selection=None,
                          noncenter_facet="Person", anchors=None, group_anchors=None, planned_assignments=None,
-                         shared_work_locations=False, assignment_score=None, work_facets=None, allocation="unknown", compare_methods=False, additional=None):
+                         shared_work_locations=False, assignment_score=None, work_facets=None, allocation="unknown", compare_methods=False, parallel_tasks=False, additional=None):
     """Trace shared persons/works and check structural support. By default no model is fitted.
 
     `difference=(a, b)` always means severity of a minus severity of b.
@@ -368,6 +368,14 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     paired. Use compare_methods="paired" for this check alone. Each deletion
     drops all of one person's ratings. Requires independent people, shared
     steps across readers within a cell and a common severity difference.
+    If reader errors on one work may be shared, withhold the paired interval.
+    Use compare_methods="crossover" with one task column in work_facets only
+    for two tasks. Match the same criterion in both task orders. Report the
+    observed grade gap first. Set parallel_tasks=True only with evidence of
+    independent errors between tasks, stable ability, common rubric steps
+    and a fixed task shift to also estimate a severity difference.
+    Document allocation="independent" and selection="planned" or reconcile
+    a full planned roster. Read crossover["summary"]. No model is fitted.
     For an unanchored pair, additional=4 proposes up to four new readings,
     one per person, on the same works. Read additional["assignments"] and
     check the effect of one missing return. Scores never rank candidates.
@@ -386,9 +394,12 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     if not isinstance(shared_work_locations, (bool, np.bool_)):
         raise ValueError("shared_work_locations must be True or False")
     facets = list(facets)
-    paired_only = isinstance(compare_methods, str) and compare_methods == "paired"
+    across = isinstance(compare_methods, str) and compare_methods == "crossover"
+    paired_only = across or (isinstance(compare_methods, str) and compare_methods == "paired")
+    if not isinstance(parallel_tasks, (bool, np.bool_)) or (parallel_tasks and not across):
+        raise ValueError("Use parallel_tasks=True only with compare_methods='crossover'")
     if not paired_only and not isinstance(compare_methods, (bool, np.bool_)):
-        raise ValueError("Use compare_methods=True, False or 'paired'")
+        raise ValueError("Use compare_methods=True, False, 'paired' or 'crossover'")
     if paired_only and work_facets is None:
         raise ValueError("For paired comparisons declare work_facets, using [] for one work per person")
     from .._rubric import prepare, retained_selection, selection_rule
@@ -509,7 +520,7 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
         result["additional"] = _plan(additional, data, ratings, keep, person, facets,
                                      score, rater, pair, planned, hold)
     if group is None:
-        paired = {} if compare_methods and work_facets is not None else None
+        paired = {} if compare_methods and not across and work_facets is not None else None
         info = pair_review.inspect(ratings, scores, rater, pair, work_facets, person,
                                    allocation=allocation, paired=paired)
         if hold or scale:
@@ -517,6 +528,21 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
                 info.pop(k, None)
         result["pair_evidence"] = info
         result["review"] = pair_review.message(info)
+        if across:
+            from .id_contrast import crossover
+            if len(work_facets) > 1 or additional is not None:
+                raise ValueError("Use one task column and plan crossover assignments separately")
+            roster = result.get("plan", {})
+            block = hold
+            if roster.get("missing") or roster.get("unplanned") or not keep.all():
+                block = "reconcile_roster"
+            elif allocation != "independent":
+                block = "allocation_review"
+            elif selection != "planned" and planned is None:
+                block = block or "selection_unconfirmed"
+            result["crossover"] = crossover(ratings, scores, rater, pair,
+                                             work_facets[0] if work_facets else None, info, block, parallel_tasks)
+            result["review"] = result["crossover"]["summary"]
         if paired is not None:
             from .id_contrast import summarize
             roster = result.get("plan", {})

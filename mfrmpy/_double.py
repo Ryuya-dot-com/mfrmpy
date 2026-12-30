@@ -107,6 +107,11 @@ def allocate_double_ratings(works: pd.DataFrame, *, work: str, n: int,
     inside plan for an example graded 1 by A and 2 by B. Keep the entire
     result for audit_double_ratings and send only assignments to readers.
 
+    For two comparable tasks and two unrestricted readers, supply unassigned
+    work ID, Unit and Task only. With plan={"difference": ("A", "B"),
+    "crossover": True}, n is the extra budget after one reading per work.
+    Use the whole roster. Each extra pair covers both works of one person.
+
     For rubric feedback only, use n=0 and review={"rubric": {"levels": 5,
     "boundary": 2}} with the work ID, Probe, Rater and Grade columns.
 

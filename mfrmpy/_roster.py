@@ -13,6 +13,7 @@ from ._review_checks import _digest
 
 
 class _Plan(TypedDict):
+    crossover: NotRequired[bool]
     difference: tuple[str, str]
     practice: NotRequired[tuple[str, int, int]]
     capacity: NotRequired[dict[str, int]]
@@ -65,9 +66,9 @@ def _layout(roster, work, pair, practice):
                 practice_units=len({u for u, w in targets}))
 
 
-def _seal(roster, work, pair, practice, allocation, available):
+def _seal(roster, work, pair, practice, allocation, available, crossover=False):
     rows = roster[[work, "Unit", "Task", "Rater", "Stage"]].itertuples(index=False, name=None)
-    return _digest([("design", work, *pair, allocation, repr(practice)),
+    return _digest([("crossover" if crossover else "design", work, *pair, allocation, repr(practice)),
                     *(("row", *row) for row in rows),
                     *(("permitted", w, r) for w, r in available)])
 
@@ -82,12 +83,61 @@ def _support(layout):
     return "Check independence and assignment records before estimating severity."
 
 
+def _orders(roster, pair):
+    tasks = sorted(set(roster.Task))
+    if len(tasks) < 2:
+        return (0, 0)
+    people = defaultdict(set)
+    for u, t, r in roster[["Unit", "Task", "Rater"]].itertuples(index=False, name=None):
+        people[t, r].add(u)
+    return tuple(len(people[tasks[i], pair[0]] & people[tasks[1-i], pair[1]]) for i in (0, 1))
+
+
+def _cross_plan(data, work, n, seed, pair):
+    columns = [work, "Unit", "Task"]
+    _ids(data, *columns)
+    if (work in {"Rater", "Grade", "Score", "Stage"} or set(data) != set(columns)
+            or data[work].duplicated().any() or data.duplicated(["Unit", "Task"]).any()
+            or data.Task.nunique() != 2 or len(data) != 2*data.Unit.nunique() or len(data)<4):
+        raise ValueError("Supply a unique work ID, Unit and Task only, with both tasks for every person")
+    if any(normalize("NFC", x) != x for x in pair):
+        raise ValueError("Use NFC-normalized reader IDs")
+    rng = np.random.default_rng(seed)
+    order = rng.permutation(sorted(set(data.Unit)))
+    # Randomize which reader gets the odd unit. Adjacent pairs balance both orders.
+    start = int(rng.integers(2))
+    first = {u: (i+start)%2 for i, u in enumerate(order)}
+    task = min(data.Task)
+    initial = data[columns].sort_values(["Unit", "Task"]).reset_index(drop=True)
+    initial["Rater"] = [pair[first[u] ^ int(t != task)] for u,t in zip(initial.Unit,initial.Task)]
+    extra = initial[initial.Unit.isin(order[:n//2])].copy()
+    extra["Rater"] = extra.Rater.map({pair[0]:pair[1], pair[1]:pair[0]})
+    roster = pd.concat([initial.assign(Stage="initial"), extra.assign(Stage="extra")], ignore_index=True)
+    layout = _layout(roster, work, pair, None)
+    counts = layout["orders"] = _orders(roster, pair)
+    summary = (f"Use the full roster. {len(initial)} first readings and {len(extra)} of {n} extra. "
+               f"Both task orders cover {counts[0]} and {counts[1]} people. "
+               "Keep tasks separate and readers blind. Count disagreements after scoring.")
+    if n>len(extra):
+        summary += " Unused readings cannot complete another two-task pair."
+    if min(counts)<6:
+        summary += " Too few people for a crossover interval. Add independent people."
+    return dict(crossover=True, assignments=extra.reset_index(drop=True), roster=roster, difference=pair,
+                practice=None, allocation="independent", requested=n, used=len(extra),
+                load=dict(Counter(extra.Rater)), seed=seed, search="crossover", summary=summary,
+                planned=layout, record=_seal(roster, work, pair, None, "independent", (), True))
+
+
 def propose(data, work, n, seed, plan):
     if not isinstance(plan, dict) or set(plan) - _Plan.__annotations__.keys():
         raise ValueError("Specify difference and optional practice, capacity, eligible, allocation or information")
     pair = _pair(plan.get("difference"))
     if not all(map(_label, pair)) or pair[0] == pair[1]:
         raise ValueError("Specify two distinct reader IDs")
+    if "crossover" in plan:
+        if plan["crossover"] is not True or len(plan) != 2:
+            raise ValueError("Use crossover=True with difference alone for two unrestricted readers")
+        return _cross_plan(data, work, _integer(n, "n", 0), _integer(seed, "seed", 0), pair)
     n, seed = _integer(n, "n"), _integer(seed, "seed", 0)
     columns = [work, "Unit", "Task", "Rater"]
     _ids(data, *columns)
@@ -206,8 +256,9 @@ def reconcile(plan, scores, work, pair):
     if set(roster) != {work, "Unit", "Task", "Rater", "Stage"}:
         raise ValueError("Keep grades in the separate returns log")
     available = plan.get("practice_pool", ())
+    cross = plan.get("crossover") is True
     if pair != plan.get("difference") or plan.get("record") != _seal(
-            roster, work, pair, practice, allocation, available):
+            roster, work, pair, practice, allocation, available, cross):
         raise ValueError("Use the unchanged reader plan and original reader order")
     keys = [work, "Rater"]
     _ids(scores, *keys)
@@ -230,7 +281,13 @@ def reconcile(plan, scores, work, pair):
     summary = f"{len(scores)} of {len(roster)} readings returned. {actual['shared_works']} shared works. "
     if len(follow):
         summary += "Reconcile outstanding readings before replacing any. "
-    summary += _support(actual)
+    if cross:
+        planned["orders"] = _orders(roster, pair)
+        counts = actual["orders"] = _orders(observed, pair)
+        summary += f"Complete task orders for {counts[0]} and {counts[1]} people. "
+        summary += "Hold the interval." if len(follow) or min(counts)<6 else "Check the individual criterion marks."
+    else:
+        summary += _support(actual)
     if allocation != "independent":
         summary += " Independent allocation has not been established."
     examples, future = [], []

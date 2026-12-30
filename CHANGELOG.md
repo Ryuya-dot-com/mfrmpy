@@ -2,6 +2,16 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev51
+
+- Plan both task orders with `plan={"difference": ("A", "B"), "crossover": True}`.
+  Keep the full randomized roster, including primary assignments.
+- Use `check_rater_contrast(..., compare_methods="crossover")` to inspect the
+  observed grade gap. With documented parallel tasks, `parallel_tasks=True` also
+  estimates an exploratory severity difference allowing shared errors on one work.
+  Withhold the previous paired interval when readers share errors. Existing
+  calibrations, model intervals and saved analyses are unchanged.
+
 ### 0.5.0.dev50
 
 - Use `check_rater_contrast(..., work_facets=..., compare_methods="paired")` to inspect a

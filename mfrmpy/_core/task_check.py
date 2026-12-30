@@ -63,11 +63,11 @@ def _inverse(r, top, limits, upper):
     return brentq(residual, 0., 2*atanh(r)+spacing*(top+1)+10.)
 
 
-def _ratio(d, m):
+def _ratio(d, m, critical=.975):
     # Invert the paired person-level t test for E[D - r M] = 0.
     n = len(d)
     x, y = d.mean(), m.mean()
-    vx, cov, vm = (np.cov(d, m)*stdtrit(n-1, .975)**2/n).flat[[0, 1, 3]]
+    vx, cov, vm = (np.cov(d, m)*stdtrit(n-1, critical)**2/n).flat[[0, 1, 3]]
     a, b, c = y*y-vm, x*y-cov, x*x-vx
     disc = b*b-a*c
     if a <= 0 or disc <= 1.e-20:
@@ -78,7 +78,7 @@ def _ratio(d, m):
     return lo, hi
 
 
-def assess(rows, scores, rater, pair, tasks, evidence, block, options, top, finite):
+def assess(rows, scores, rater, pair, tasks, evidence, block, options, top, finite, local=None):
     pilot = set(options) == {"max_change", "max_rate"}
     if pilot:
         change = finite(options["max_change"], "max_change")
@@ -142,6 +142,8 @@ def assess(rows, scores, rater, pair, tasks, evidence, block, options, top, fini
                step_spacing=bounds)
     label = f"{pair[0]} minus {pair[1]}"
     gap = f"{n} people. Observed {label} gap {out['observed_gap']:+.3f} grade steps. "
+    if local and bounds is None:
+        return stop("local_spacing_unresolved", gap+"Report only the observed gap. The local calibration is incomplete.")
     if bounds is None or not 2 <= top <= 50:
         return stop("spacing_required", gap+"Report the observed gap only. A severity range needs supported spacing limits and 3 to 51 grades.")
     if n < 10:
@@ -149,15 +151,17 @@ def assess(rows, scores, rater, pair, tasks, evidence, block, options, top, fini
     # A descriptive conflict, not a test of the calibration or a guarantee of transfer.
     if top == 2 and m.mean()/2 > 1/(1+2*exp(-bounds[1]/2)):
         return stop("spacing_conflict", gap+"Middle grade use exceeds the model maximum in this sample. Recheck the spacing evidence.")
-    interval = _ratio(d, m)
+    interval = _ratio(d, m, .98 if local else .975)
     if interval is None:
         return stop("weak_support", gap+"No stable finite range. Seek more independent people and check intermediate grade use.")
     lo, hi = (_inverse(x, top, bounds, upper) for x, upper in zip(interval, (False, True)))
     uncertain = lo <= 0 <= hi or bool(evidence.get("ProfileCheck"))
     caution = "Hold the direction." if uncertain else "Check direction in an independent sample."
+    note = ("Includes local calibration uncertainty under the stated location and drift bounds."
+            if local else "Sensitivity only. Report only the grade gap if these limits lack independent support.")
+    assumed = "" if local else f"assuming common thresholds spaced {bounds[0]:g} to {bounds[1]:g} logits apart"
     return dict(out, status="bounded", lower=lo, upper=hi, width=hi-lo, ratio_limits=interval,
                 level=.95, hold_direction=uncertain, use="screening_only", summary=(
-                    gap+f"Exploratory {label} severity. Approximate 95% range [{lo:.3f}, {hi:.3f}] logits "
-                    f"assuming common thresholds spaced {bounds[0]:g} to {bounds[1]:g} logits apart. "
-                    "Report only the grade gap if these limits lack independent support. "
-                    f"{caution} Keep the whole range. Its midpoint is not an estimate."))
+                    gap+f"Exploratory {label} severity. Approximate 95% range [{lo:.3f}, {hi:.3f}] logits"
+                    + (f" {assumed}" if assumed else "") + f". {note} {caution} Keep the whole range. "
+                    "Its midpoint is not an estimate."))

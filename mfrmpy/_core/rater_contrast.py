@@ -377,6 +377,16 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     threshold spacings for a person-level exploratory range. Requires common
     ordered steps per matched cell and constant severity. Read result["review"].
 
+    Replace step_spacing with {"pilot": pilot} for local calibration.
+    Provide a separate planned table with person, rater and grade columns,
+    one grade per reader per person. Without location evidence a single
+    sample provides only lower limits. For independent benchmark banks add
+    Boundary (1, 2, ...) and distance=(lower, upper) bounding all cross-bank
+    location differences between neighbors. width bounds each bank's span.
+    external=(lower, upper) with tolerance checks transfer only. drift
+    allows change from pilot to main. All distances are in logits.
+    See same_work["calibration"]. Keep the pilot reader check separate.
+
     Use compare_methods="crossover" with one task column in work_facets only
     for two tasks. Match the same criterion in both task orders. Report the
     observed grade gap first. Set parallel_tasks=True only with evidence of
@@ -553,8 +563,25 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
             if custom:
                 from .task_check import assess
                 name = "task_check" if "max_change" in compare_methods else "same_work"
+                local = None
+                options = compare_methods
+                if set(options) == {"step_spacing"} and isinstance(options["step_spacing"], dict):
+                    from .local_spacing import calibrate
+                    block = block or ("selection_unconfirmed" if selection != "planned" else None)
+                    if not block:
+                        excluded = set(data[person].dropna().astype(str).str.strip()) | set(known["Person"])
+                        frame = options["step_spacing"].get("pilot")
+                        if isinstance(frame, pd.DataFrame) and person in frame and frame.columns.is_unique:
+                            if issue := numeric_id_issue(data[person].dropna(), frame[person].astype(str).str.strip()):
+                                raise ValueError(issue)
+                        local = calibrate(options["step_spacing"], pair, (person, rater, score),
+                                          scale, (rating_min,rating_max), excluded, _finite)
+                    options = {"step_spacing": local["step_spacing"] if local else None}
                 result[name] = assess(ratings, scores-rating_min, rater, pair, work_facets,
-                                      info, block, compare_methods, rating_max-rating_min, _finite)
+                                      info, block, options, rating_max-rating_min, _finite, local)
+                if local:
+                    result[name]["calibration"] = local
+                    result[name]["summary"] = local["summary"]+" Main sample. "+result[name]["summary"]
                 result["review"] = result[name]["summary"]
                 return result
             from .id_contrast import crossover

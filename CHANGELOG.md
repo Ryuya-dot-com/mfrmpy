@@ -2,6 +2,17 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev53
+
+- Use a separate local pilot inside `check_rater_contrast` to assess threshold
+  spacing and transfer. The review distinguishes incompatible spacing,
+  agreement within the chosen tolerance and insufficient information.
+  A second reader on the same benchmark work enables a separate exploratory
+  comparison when each bank has a supported location span.
+- Existing `step_spacing=None` and pairs of fixed limits retain their numerical
+  behavior. Fixed limits carry a sensitivity warning. Existing saved estimates
+  do not change. See [local calibration](docs/python_library.md#calibrate-threshold-spacing-locally).
+
 ### 0.5.0.dev52
 
 - Check prespecified grade changes in a separate pilot with `check_rater_contrast`.

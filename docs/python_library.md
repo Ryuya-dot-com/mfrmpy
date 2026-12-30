@@ -133,7 +133,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev52-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev53-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -150,7 +150,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev52` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev53` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -173,7 +173,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev52-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev53-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -491,7 +491,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev52.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev53.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -3269,6 +3269,78 @@ rule these out. With a known roster, see the separate
 [marginal sensitivity analysis](#selective-omissions-on-repeated-works).
 The observed median gap in points answers a different question.
 
+### Calibrate threshold spacing locally
+
+**Start with the observed grade gap.** A spacing is the distance in logits
+between successive grade transitions. A three-grade scale has one spacing.
+The printed grade numbers do not determine it. An underestimated upper limit
+can give a misleadingly narrow severity range.
+
+Use `check_rater_contrast` with the same main-sample settings as in the
+[next example](#when-task-performance-varies-by-person). Declare planned
+selection and independent allocation only when documented. Use a separate
+fixed pilot, different people with distinct IDs, the same grade coding and
+one complete grade per person from a single reader in the pair. Supply just
+the person, reader and grade columns with their original names.
+
+```python
+local = {"pilot": pilot_grades}
+result = mf.check_rater_contrast(
+    main_grades, **settings, compare_methods={"step_spacing": local})
+print(result["review"])
+```
+
+- **Ordinary random sample.** A mix of ability levels can mask a wide spacing.
+  Only lower limits are available unless independent evidence bounds the
+  full population span of performance locations (`width` in logits). The
+  marginal estimate in `steps` is descriptive. Avoid using the observed score
+  range or an estimated SD as a hard bound.
+- **Independent benchmarks.** Before grading, form one group per transition
+  with a different person for each performance. Add the column `Boundary`,
+  numbered 1 through the number of transitions. Set `distance` to lower and
+  upper limits on **every** higher-group minus lower-group performance location
+  for neighboring groups on a common logit scale. Include uncertainty in placing
+  the benchmarks. Group means alone are insufficient. Do not derive locations
+  from these grades. All people stay in their original groups.
+- **Optional second reader.** Have both readers grade every benchmark once.
+  With `width` bounding the largest within-group span, `reader_check` compares
+  the two on these benchmarks alone. It needs at least six people in every
+  group and sufficient variation. With small groups even a finite range can
+  be unstable. Prespecify the intended comparison. Never pick the narrower
+  result or pool the two ranges.
+
+For example, with independently supported benchmark locations, replace
+`local` above with the following illustrative settings.
+
+```python
+local = dict(pilot=benchmark_grades, distance=(3.5, 4.5), width=0.5,
+             external=(0.0, 2.0), tolerance=0.5, drift=0.0)
+```
+
+Read `result["same_work"]["calibration"]` when the design passes review.
+The first reader in sorted ID order supplies the spacing data. `steps`
+reports the middle grade index, relevant counts, limits and a conditional
+estimate using the midpoint of the distance bounds when finite. For banks
+the counts are eligible grades per group. For a mixed sample they are the
+three grade frequencies. A missing endpoint means the data cannot bound it.
+`step_spacing` combines simultaneous 99% limits across all spacings, assuming
+ordered thresholds. `drift` adds the maximum absolute pilot-to-main spacing
+change in logits. Zero assumes stability. If stability cannot be defended,
+keep the observed grade gap. The main comparison combines these limits
+with an approximate 96% person-level interval to target 95% overall.
+This is exploratory and conditional on the stated bounds. Coverage among
+returned ranges is not guaranteed.
+
+Prespecify `external` as a band including external uncertainty and
+`tolerance` as the largest acceptable discrepancy. `within_tolerance` requires
+every possible local and external pairing to agree within tolerance.
+`outside_tolerance` indicates separation beyond tolerance for at least one
+spacing. `inconclusive` leaves transfer unresolved. The band 0–2 is too wide
+to demonstrate agreement within 0.5 even with perfect local information.
+Review category order on `check_order`. External limits never shrink the
+range. These checks concern spacing only. They cannot validate reader
+stability, comparable content or the location bounds themselves.
+
 ### When task performance varies by person
 
 Choose a limit on changes in **grade steps** and an acceptable proportion of
@@ -3304,7 +3376,7 @@ main sample to describe grades. If independent calibration supports a range
 on every adjacent threshold spacing, replace `None` with those limits in logits.
 For example, `(0, 2)` assumes ordered thresholds no more than two logits apart.
 Never infer those limits from grade labels. Include calibration and transfer
-uncertainty when choosing them. There is no built-in coverage correction for
+uncertainty when choosing them. For a manual pair, there is no coverage correction for
 a misspecified range. Use `result["review"]`. The computed range is in
 `result["same_work"]`. A positive score gap and positive severity have opposite
 meanings. No point estimate is supplied.

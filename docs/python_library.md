@@ -230,7 +230,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev56-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev57-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -247,7 +247,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev56` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev57` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -270,7 +270,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev56-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev57-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -588,7 +588,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev56.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev57.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -3735,6 +3735,43 @@ fit a model unless you request a comparison of methods.
   if both intervals include zero. The gap can also reflect sparse-person
   bias in JMLE. Agreement cannot establish valid coverage, rule out assignment
   bias or justify choosing whichever interval excludes zero.
+
+### Check a fit after relabelling readers
+
+Keep the same people, rating rows, anchors, model, tolerance and ordered
+contrast. Map both names in `difference`, keeping the first reader first.
+Compare the interval status, estimate and SE before rounding. Swapping
+the two readers reverses the sign. Changing their names should leave the
+meaning and orientation intact.
+
+For JMLE in RSM and PCM, the search uses an orthonormal basis for each
+sum-constrained location block and both interaction margins. If the last
+level equals the negative sum of the other levels, the original search
+stretched the mean direction of those coordinates. Scaling this direction
+by the inverse square root of the number of levels removes that stretch.
+For a group anchor the starting values divide the remaining target total
+equally among free members. Stored parameters retain the original
+coordinates. Floating-point rounding, stopping criteria and weak links
+can still matter. Check precision before interpreting a change near zero.
+
+`RelativeTolerance` records the requested tolerance. `JMLEObjectiveTolerance`
+shows the effective relative objective stop, capped at `1e-13` in this
+search. The iteration budget and independent point and interval checks
+still apply. A later `diagnose()` uses the retained fit.
+
+For MML the facet and step SE calculation now uses the exact coefficients
+of each linear constraint. If the population SD is estimated, the
+covariance audit includes log SD. A reader difference also needs the
+covariance between the two reader estimates. Request the difference
+directly instead of combining two level SEs. After an upgrade,
+[recheck stored fixed-SD intervals](#recheck-a-saved-fixed-sd-interval)
+at the original estimates. A joint interaction fit requires a new fit.
+
+In a balanced binary example with predicted probability one half, each
+standardized squared residual equals one. Infit and Outfit both equal
+one, but their fourth-moment degrees of freedom are undefined. Read
+`FitReason` when ZSTD is blank. A constant squared residual cannot
+distinguish good and poor fit.
 
 ### Which JMLE contrasts can be reported?
 

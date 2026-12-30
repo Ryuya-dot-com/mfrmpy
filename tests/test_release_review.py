@@ -871,12 +871,18 @@ class TestIntervalSummary:
         plain = mf.fit(data, **self.columns)
         added = plain.diagnose(outputs=[], interval_requests=[self.pair])
         assert added["fit_settings"]["reltol"] == plain["fit_settings"]["reltol"] == 1e-6
-        assert "reltol=1e-11" in str(added)
-        assert added.tables("intervals")[0][1].iloc[-1].Status == "stationarity_unverified"
+        later = added.tables("intervals")[0][1].iloc[-1]
+        assert later.Status == "provided"
+        assert later.Estimate == pytest.approx(row.Estimate, abs=1e-4)
+        # Explicit loose gradient stopping still exercises the independent hold.
+        loose = mf.fit(data, **self.columns, reltol=.01).diagnose(outputs=[], interval_requests=[self.pair])
+        assert "reltol=1e-11" in str(loose)
+        assert loose.tables("intervals")[0][1].iloc[-1].Status == "stationarity_unverified"
 
     @pytest.mark.parametrize("options, expected", [
         ({}, "1 exploratory"),
-        ({"reltol": 1e-6}, "1 withheld"),
+        ({"reltol": 1e-6}, "1 exploratory"),
+        ({"reltol": .01}, "1 withheld"),
         ({"reltol": 1e-11}, "1 exploratory"),
         ({"maxit": 1}, "1 withheld"),
         ({"method": "MML"}, "1 withheld"),
@@ -900,7 +906,7 @@ class TestIntervalSummary:
         else:
             assert summary.IntervalHoldReason and pd.isna(row.SE)
             assert summary.IntervalPointEstimate == ("withheld" if pd.isna(row.Estimate) else "retained")
-            if options.get("reltol") == 1e-6:
+            if options.get("reltol") == .01:
                 assert row.Status == "stationarity_unverified" and "reltol=1e-11" in row.Reason
                 assert "convergence" in summary.IntervalHoldReason and "reltol=1e-11" in summary.IntervalHoldReason
         # A joint stationarity hold affects facet intervals and leaves person errors conditional.
@@ -908,7 +914,7 @@ class TestIntervalSummary:
         scaled = saved.tables("rescaled")[0][1]
         assert scaled.CIUse.tolist() == measures.CIUse.tolist()
         cols = ["ScaledSE", "ScaledRealSE", "ScaledLower", "ScaledUpper"]
-        if options.get("reltol") == 1e-6:
+        if options.get("reltol") == .01:
             persons = measures.Facet.eq("Person")
             assert scaled.loc[persons, cols].ne("").all().all()
             assert scaled.loc[~persons, cols].eq("").all().all()

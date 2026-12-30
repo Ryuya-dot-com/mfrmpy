@@ -385,6 +385,8 @@ def normalize_facet_interactions(facet_interactions, facet_names) -> list:
         if facet_names.index(facet_a) > facet_names.index(facet_b):
             facet_a, facet_b = facet_b, facet_a
         key = interaction_pair_key(facet_a, facet_b)
+        if any(interaction_pair_key(a, b) == key for a, b in pairs):
+            raise ValueError(f"Interaction key {key!r} is ambiguous. Rename a facet containing ':'.")
         if key in facet_names:
             raise ValueError(
                 f"Interaction key {key!r} collides with a facet of the same name; "
@@ -879,6 +881,7 @@ def build_population_model(
         columns.append("Intercept")
         matrix_parts.append(np.ones((len(person_levels), 1), dtype=float))
 
+    has_constant = parsed["intercept"]
     for term in parsed["terms"]:
         if term not in joined.columns:
             raise ValueError(f"population_formula term '{term}' was not found in person_data.")
@@ -938,7 +941,10 @@ def build_population_model(
             term_types[term] = "numeric"
         else:
             cat = pd.Categorical(series.astype(str), categories=sorted(series.astype(str).unique()))
-            dummies = pd.get_dummies(cat, prefix=term, drop_first=True, dtype=float)
+            # Without an intercept the first factor supplies the constant
+            # direction. Dropping its first level would fix that mean to zero.
+            dummies = pd.get_dummies(cat, prefix=term, drop_first=has_constant, dtype=float)
+            has_constant = True
             if dummies.shape[1] == 0:
                 warnings.append(f"population covariate '{term}' has one level and was omitted.")
                 term_types[term] = "categorical_omitted_one_level"
@@ -1023,17 +1029,9 @@ def build_param_sizes(config):
 
 def _constraint_expansion_matrix_for_identifiability(spec):
     """Exact affine-expansion Jacobian for one constrained facet block."""
-    n_params = int(spec.get("n_params", 0))
-    n_levels = len(spec.get("levels", []))
-    if n_params == 0:
-        return np.zeros((n_levels, 0), dtype=float)
-    origin = expand_facet_with_constraints(np.zeros(n_params, dtype=float), spec)
-    matrix = np.zeros((n_levels, n_params), dtype=float)
-    for coordinate in range(n_params):
-        basis = np.zeros(n_params, dtype=float)
-        basis[coordinate] = 1.0
-        matrix[:, coordinate] = expand_facet_with_constraints(basis, spec) - origin
-    return matrix
+    from .design_rank import constraint_expansion
+    labels = _constraint_free_labels_for_identifiability(spec)
+    return constraint_expansion(spec, labels).toarray()
 
 
 def _constraint_free_labels_for_identifiability(spec):
@@ -2826,7 +2824,7 @@ def prepare_mfrm_data(
 
     facet_levels = {facet: list(df[facet].cat.categories) for facet in facet_cols}
 
-    n_obs = int(df["Weight"].sum()) if "Weight" in df.columns and df["Weight"].notna().any() else len(df)
+    n_obs = float(df["Weight"].sum())
     n_person = df["Person"].nunique()
 
     return {
@@ -3773,13 +3771,14 @@ def mfrm_direct_mml_free_sd(start, idx, config, sizes, quad, maxit=400, reltol=1
     sigma_hat = float(np.exp(full[-1]))
     opt.estimated_population_sd = sigma_hat
     opt.sigma_trace = [sigma0, sigma_hat]
+    initial_quad = dict(quad, nodes=standard_nodes * sigma0, sd=sigma0)
     opt.mml_engine = "direct"
     fitted_quad = gauss_hermite_normal(len(nodes), sd=sigma_hat)
     raw_nll = mfrm_loglik_mml(opt.x, idx, config, sizes, fitted_quad)
     penalty_value, _ = facet_regularization_value_grad(opt.x, sizes, config)
     opt.raw_fun = raw_nll
     opt.penalty_value = penalty_value
-    opt.ll_trace = [-float(raw_nll)] if np.isfinite(raw_nll) else []
+    opt.ll_trace = [-mfrm_loglik_mml(start, idx, config, sizes, initial_quad), -float(raw_nll)]
     opt.gradient_norm = (
         float(np.linalg.norm(opt.jac)) if getattr(opt, "jac", None) is not None else np.nan
     )
@@ -3814,7 +3813,7 @@ def mfrm_direct_mml(start, idx, config, sizes, quad, maxit=400, reltol=1e-6):
     penalty_value, _ = facet_regularization_value_grad(opt.x, sizes, config)
     opt.raw_fun = raw_nll
     opt.penalty_value = penalty_value
-    opt.ll_trace = [-float(raw_nll)] if np.isfinite(raw_nll) else []
+    opt.ll_trace = [-mfrm_loglik_mml(start, idx, config, sizes, quad), -float(raw_nll)]
     opt.gradient_norm = float(np.linalg.norm(opt.jac)) if getattr(opt, "jac", None) is not None else np.nan
     return opt
 
@@ -4124,9 +4123,10 @@ def qualify_fit_table(frame: pd.DataFrame | None, result: dict | None = None, ob
         (resp_rows > boundary_rows)
         & (unavail_rows == 0)
         & (out.get("FitAvailableRows", resp_rows - boundary_rows) + boundary_rows == resp_rows)
-        & ((np.isfinite(infit_num) & np.isfinite(outfit_num)) if has_mnsq_cols else True)
-        & ((np.isfinite(df_infit) & (df_infit > 0) & np.isfinite(df_outfit) & (df_outfit > 0))
-           if has_df_cols else True)
+        # At binary p=1/2 every standardized squared residual is one.
+        # Its fourth-moment df is undefined, but both mean squares exist.
+        & ((np.isfinite(infit_num) & np.isfinite(outfit_num) & (infit_num >= 0) & (outfit_num >= 0))
+           if has_mnsq_cols else True)
     )
     for col in ("Infit", "Outfit", *post_mnsq_cols, "DF_Infit", "DF_Outfit", "DF_Infit_FACETS", "DF_Outfit_FACETS", *zstd_cols):
         if col in out.columns:
@@ -4221,10 +4221,10 @@ def qualify_fit_table(frame: pd.DataFrame | None, result: dict | None = None, ob
         if has_df_cols:
             di = float(df_infit.iloc[pos]) if pd.notna(df_infit.iloc[pos]) else np.nan
             do = float(df_outfit.iloc[pos]) if pd.notna(df_outfit.iloc[pos]) else np.nan
-            if not np.isfinite(di) or di < 1.0:
-                low_notes.append("Infit ZSTD is unavailable: degrees of freedom are below 1.")
-            if not np.isfinite(do) or do < 1.0:
-                low_notes.append("Outfit ZSTD is unavailable: degrees of freedom are below 1.")
+            for name, df in (("Infit", di), ("Outfit", do)):
+                if not np.isfinite(df) or df < 1.0:
+                    reason = "undefined" if not np.isfinite(df) else "below 1"
+                    low_notes.append(f"{name} ZSTD is unavailable because degrees of freedom are {reason}.")
         if low_notes:
             statuses.append("zstd_unavailable_low_df")
             reasons.append(base_reason + " " + " ".join(low_notes))
@@ -4573,7 +4573,8 @@ def build_convergence_summary(opt, config: dict, loglik: float, elapsed_seconds:
     if opt is None:
         return pd.DataFrame()
     ll_trace = list(getattr(opt, "ll_trace", []) or [])
-    ll_start = float(ll_trace[0]) if ll_trace and np.isfinite(ll_trace[0]) else np.nan
+    # A lone terminal value (including legacy Direct results) gives no start.
+    ll_start = float(ll_trace[0]) if len(ll_trace) > 1 and np.isfinite(ll_trace[0]) else np.nan
     ll_final = float(loglik) if np.isfinite(loglik) else np.nan
     ll_change = ll_final - ll_start if np.isfinite(ll_final) and np.isfinite(ll_start) else np.nan
     grad_norm = getattr(opt, "gradient_norm", np.nan)
@@ -6327,22 +6328,9 @@ def mfrm_estimate(
     plausible_seed=20260411,
     adaptive_quadrature=False,
 ):
-    response_data_audit = build_response_data_audit(
-        data,
-        person_col=person_col,
-        facet_cols=list(facet_cols),
-        score_col=score_col,
-        weight_col=weight_col,
-    )
-    data_for_fit = normalize_response_input_data(
-        data,
-        person_col=person_col,
-        facet_cols=list(facet_cols),
-        score_col=score_col,
-        weight_col=weight_col,
-    )
+    # Audit the original cells once, before blank normalization.
     prep = prepare_mfrm_data(
-        data_for_fit,
+        data,
         person_col=person_col,
         facet_cols=facet_cols,
         score_col=score_col,
@@ -6351,10 +6339,6 @@ def mfrm_estimate(
         weight_col=weight_col,
         keep_original=keep_original,
     )
-    prep["response_data_audit"] = response_data_audit
-    prep["row_audit"] = response_data_audit.get("rows", pd.DataFrame())
-    prep["excluded_rows"] = response_data_audit.get("excluded_rows", pd.DataFrame())
-    prep["audit_summary"] = response_data_audit.get("summary", pd.DataFrame())
 
     model = str(model or "RSM").upper()
     if model not in {"RSM", "PCM", "GPCM"}:
@@ -6747,13 +6731,37 @@ def mfrm_estimate(
     if method == "JMLE":
         from .contrast_intervals import point_check
 
+        from .jmle_coordinates import location_transform
+        symmetric = model in {"RSM", "PCM"}
+        if symmetric:
+            origin, transform = location_transform(config, sizes)
+            start += origin
+            config["jmle_search_coordinates"] = "orthonormal_locations_v1"
+
+        def objective(point):
+            native = origin + transform(point)
+            value, gradient = mfrm_loglik_jmle_value_grad(native, idx, config, sizes)
+            return value, transform(gradient)
+
         def optimize(initial, budget, tolerance):
             method_name, options = optimizer_method_and_options(
                 sizes, config, maxiter=budget, gtol=tolerance, ftol=tolerance)
-            return minimize(
-                mfrm_loglik_jmle_value_grad, initial, args=(idx, config, sizes), jac=True,
-                method=method_name, bounds=build_optimizer_bounds(sizes, config),
-                constraints=build_optimizer_constraints(sizes, config), options=options)
+            if not symmetric:
+                return minimize(
+                    mfrm_loglik_jmle_value_grad, initial, args=(idx, config, sizes), jac=True,
+                    method=method_name, bounds=build_optimizer_bounds(sizes, config),
+                    constraints=build_optimizer_constraints(sizes, config), options=options)
+            # Prevent an early relative-objective stop while sparse links
+            # or interior locations beside free endpoints are still moving.
+            options["ftol"] = min(options["ftol"], 1e-13)
+            config["jmle_objective_tolerance"] = options["ftol"]
+            run = minimize(objective, transform(initial - origin, inverse=True),
+                           jac=True, method=method_name, options=options)
+            # Archives, score checks and information matrices use native coordinates.
+            run.x = origin + transform(run.x)
+            run.jac = transform(run.jac, inverse=True)
+            run.pop("hess_inv", None)  # L-BFGS search metric, not a native covariance
+            return run
 
         opt = optimize(start, maxit, reltol)
         check = "optimizer_unverified"
@@ -6967,6 +6975,7 @@ def mfrm_estimate(
         final_raw_nll = mfrm_loglik_mml(opt.x, idx, config, sizes, final_quad_for_ll)
     else:
         final_raw_nll = mfrm_loglik_jmle(opt.x, idx, config, sizes)
+        opt.ll_trace = [-mfrm_loglik_jmle(start, idx, config, sizes), -final_raw_nll]
     penalty_value, _ = facet_regularization_value_grad(opt.x, sizes, config)
     penalized_objective = final_raw_nll + penalty_value
     loglik = -final_raw_nll
@@ -6985,10 +6994,7 @@ def mfrm_estimate(
             opt.gradient_norm = np.nan
     opt.elapsed_seconds = float(elapsed_seconds)
     convergence_tbl = build_convergence_summary(opt, config, loglik, elapsed_seconds)
-    if "Weight" in prep["data"].columns:
-        n_obs = float(prep["data"]["Weight"].sum())
-    else:
-        n_obs = len(prep["data"])
+    n_obs = prep["n_obs"]
     aic = 2 * k_params - 2 * loglik
     bic_sample_size = n_person if method == "MML" else n_obs
     bic = np.log(bic_sample_size) * k_params - 2 * loglik if bic_sample_size > 0 else np.nan
@@ -9060,7 +9066,7 @@ def build_mml_covariance_audit(covariance: dict | None, result: dict | None = No
         "Area": "MML observed-information covariance",
         "Status": status,
         "ClaimStatus": claim_status,
-        "Method": "numerical Jacobian of analytical MML gradient; eigendecomposition inverse",
+        "Method": cov_info.get("method", "numerical Jacobian of analytical MML gradient" if hessian is not None else "unavailable"),
         "Model": str(config.get("model", "")),
         "FitMethod": str(config.get("method", "")),
         "ParamCount": param_count,
@@ -9356,34 +9362,39 @@ def _mml_covariance_for_diagnostics(res, max_params=MML_COVARIANCE_AUTO_MAX_PARA
         return envelope("numerical_review_withheld", (record or {}).get("reason", "No retained numerical review"))
     out = envelope("ok", "Analytic Louis information; same-point quadrature, stationarity and posterior-score checks passed")
     out.update(cov=np.asarray(record["covariance"]), hessian=np.asarray(record["information"]), rank=len(record["covariance"]))
-    out["audit"] = build_mml_covariance_audit(out, res)
+    out["method"] = "Analytic Louis information at the fitted quadrature order"
+    audit_input = out
+    if config.get("estimate_population_sd"):
+        # The structural block of the joint inverse is not the inverse of
+        # the structural information block. Audit both full joint matrices.
+        out["method"] += " including log population SD"
+        audit_input = dict(out, cov=record["joint_covariance"], hessian=record["joint_information"],
+                           rank=len(record["joint_covariance"]))
+    out["audit"] = build_mml_covariance_audit(audit_input, res)
     return out
 
 
-def _compute_measure_value_from_par(res, par, facet, level):
-    """Return a non-person facet measure as a scalar function of ``par``."""
-    config = (res or {}).get("config", {}) or {}
-    if config.get("method") != "MML" or str(facet) == "Person":
-        return float("nan")
-    prep = (res or {}).get("prep", {}) or {}
-    facet = str(facet)
-    level = str(level)
-    if facet not in list(config.get("facet_names", [])):
-        return float("nan")
-    try:
-        sizes = build_param_sizes(config)
-        params = expand_params(np.asarray(par, dtype=float), sizes, config)
-    except Exception:
-        return float("nan")
-    levels = [str(x) for x in (prep.get("levels", {}).get(facet) or [])]
-    if level not in levels:
-        return float("nan")
-    idx = levels.index(level)
-    values = np.asarray(params.get("facets", {}).get(facet, np.array([])), dtype=float)
-    if idx >= values.size:
-        return float("nan")
-    value = float(values[idx])
-    return value if np.isfinite(value) else float("nan")
+def _block_standard_errors(jacobian, covariance):
+    """Diagonal of J V J' for one affine block, using its covariance slice."""
+    if not jacobian.shape[1]:
+        return np.zeros(jacobian.shape[0])
+    variance = np.einsum("ij,ij->i", jacobian @ covariance, jacobian)
+    return np.sqrt(np.where(variance > -1e-10, np.maximum(variance, 0.), np.nan))
+
+
+def _mml_delta_inputs(res, covariance):
+    """Reconstruct the native point once per table, only for valid dimensions."""
+    if covariance.get("status") not in {"ok", "regularized"} or covariance.get("cov") is None:
+        return None
+    config = res["config"]
+    sizes = build_param_sizes(config)
+    dimension = sum(sizes.values())
+    cov = np.asarray(covariance["cov"], dtype=float)
+    point = _get_opt_par(res)
+    if (point is None or point.shape != (dimension,) or cov.shape != (dimension, dimension)
+            or not np.isfinite(cov).all() or not np.isfinite(point).all()):
+        return None
+    return expand_params(point, sizes, config), _build_param_slices(sizes), cov
 
 
 def _reporting_mml_covariance(res, covariance):
@@ -9412,16 +9423,21 @@ def compute_mml_structural_measure_se_table(res, covariance=None, ci_level=0.95)
         return pd.DataFrame()
     covariance = _reporting_mml_covariance(res, covariance)
     prep = (res or {}).get("prep", {}) or {}
-    par = _get_opt_par(res)
-    status = str((covariance or {}).get("status", "fallback"))
-    detail = str((covariance or {}).get("detail", "MML covariance unavailable."))
-    cov = (covariance or {}).get("cov")
+    inputs = _mml_delta_inputs(res, covariance)
+    status = str(covariance.get("status", "fallback"))
+    detail = str(covariance.get("detail", "MML covariance unavailable."))
     rows: list[dict[str, object]] = []
     z = float(_norm.ppf((1.0 + float(ci_level)) / 2.0)) if 0.0 < float(ci_level) < 1.0 else 1.959963984540054
 
     for facet in list(config.get("facet_names", [])):
         levels = [str(x) for x in (prep.get("levels", {}).get(facet) or [])]
-        for level in levels:
+        if inputs is not None:
+            params, slices, cov = inputs
+            block = slices[facet]
+            spec = config["facet_specs"][facet]
+            jacobian = _constraint_expansion_matrix_for_identifiability(spec)
+            errors = _block_standard_errors(jacobian, cov[block, block])
+        for index, level in enumerate(levels):
             row = {
                 "Facet": str(facet),
                 "Level": str(level),
@@ -9433,75 +9449,19 @@ def compute_mml_structural_measure_se_table(res, covariance=None, ci_level=0.95)
                 "StructuralSE_Method": "MML observed-information delta method",
                 "StructuralSE_Detail": detail,
             }
-            if status in {"ok", "regularized"} and cov is not None and par is not None:
-                cov_arr = np.asarray(cov, dtype=float)
-                if cov_arr.ndim == 2 and cov_arr.shape[0] == cov_arr.shape[1] == par.size:
-                    fn = lambda p, f=facet, lv=level: _compute_measure_value_from_par(res, p, f, lv)
-                    grad = _finite_difference_gradient(fn, par)
-                    if grad.size == cov_arr.shape[0] and np.all(np.isfinite(grad)):
-                        var = float(grad @ cov_arr @ grad)
-                        if -1e-10 < var < 0:
-                            var = 0.0
-                        estimate = _compute_measure_value_from_par(res, par, facet, level)
-                        if np.isfinite(var) and var >= 0 and np.isfinite(estimate):
-                            se = float(np.sqrt(var))
-                            row.update({
-                                "StructuralSE": se,
-                                "StructuralCI_Lower": estimate - z * se,
-                                "StructuralCI_Upper": estimate + z * se,
-                                "StructuralSE_Status": status,
-                                "StructuralSE_Detail": detail,
-                            })
-                        else:
-                            row["StructuralSE_Status"] = "not_available"
-                            row["StructuralSE_Detail"] = "Delta-method variance was not finite and non-negative."
-                    else:
-                        row["StructuralSE_Status"] = "not_available"
-                        row["StructuralSE_Detail"] = "Finite-difference gradient was not available."
+            if inputs is not None:
+                estimate, se = params["facets"][facet][index], errors[index]
+                if np.isfinite(estimate) and np.isfinite(se):
+                    row.update(StructuralSE=se, StructuralCI_Lower=estimate-z*se,
+                               StructuralCI_Upper=estimate+z*se)
+                else:
+                    row["StructuralSE_Status"] = "not_available"
+                    row["StructuralSE_Detail"] = "Invalid estimate or delta-method variance."
+            elif status in {"ok", "regularized"}:
+                row["StructuralSE_Status"] = "not_available"
+                row["StructuralSE_Detail"] = "The point and covariance must match the fitted coordinates."
             rows.append(row)
     return pd.DataFrame(rows)
-
-
-def _compute_step_value_from_par(res, par, step_facet_level, step_index):
-    """Return a reported step / threshold estimate as a scalar function of ``par``.
-
-    Mirrors :func:`_compute_measure_value_from_par` for the rating-scale step
-    thresholds. The reported step is the centred value (``center_sum_zero``)
-    that the fit surfaces, so differentiating it through ``par`` carries the
-    sum-to-zero identification automatically -- no explicit Jacobian is needed.
-    """
-    config = (res or {}).get("config", {}) or {}
-    if config.get("method") != "MML":
-        return float("nan")
-    n_cat = int(config.get("n_cat", 0) or 0)
-    n_steps = max(n_cat - 1, 0)
-    step_index = int(step_index)
-    if step_index < 0 or step_index >= n_steps:
-        return float("nan")
-    try:
-        sizes = build_param_sizes(config)
-        params = expand_params(np.asarray(par, dtype=float), sizes, config)
-    except Exception:
-        return float("nan")
-    if config.get("model") == "RSM":
-        steps = np.asarray(params.get("steps"), dtype=float)
-        if steps.ndim != 1 or step_index >= steps.size:
-            return float("nan")
-        value = float(steps[step_index])
-    else:
-        prep = (res or {}).get("prep", {}) or {}
-        step_facet = config.get("step_facet")
-        levels = [str(x) for x in (prep.get("levels", {}).get(step_facet) or [])]
-        sf = str(step_facet_level)
-        steps_mat = params.get("steps_mat")
-        if sf not in levels or steps_mat is None:
-            return float("nan")
-        steps_mat = np.asarray(steps_mat, dtype=float)
-        level_idx = levels.index(sf)
-        if steps_mat.ndim != 2 or level_idx >= steps_mat.shape[0] or step_index >= steps_mat.shape[1]:
-            return float("nan")
-        value = float(steps_mat[level_idx, step_index])
-    return value if np.isfinite(value) else float("nan")
 
 
 def compute_mml_step_se_table(res, covariance=None, ci_level=0.95):
@@ -9524,68 +9484,46 @@ def compute_mml_step_se_table(res, covariance=None, ci_level=0.95):
     model = config.get("model")
     prep = (res or {}).get("prep", {}) or {}
     covariance = _reporting_mml_covariance(res, covariance)
-    par = _get_opt_par(res)
-    status = str((covariance or {}).get("status", "fallback"))
-    detail = str((covariance or {}).get("detail", "MML covariance unavailable."))
-    cov = (covariance or {}).get("cov")
+    inputs = _mml_delta_inputs(res, covariance)
+    status = str(covariance.get("status", "fallback"))
+    detail = str(covariance.get("detail", "MML covariance unavailable."))
     z = float(_norm.ppf((1.0 + float(ci_level)) / 2.0)) if 0.0 < float(ci_level) < 1.0 else 1.959963984540054
-
-    targets: list[tuple[object, int, dict[str, object]]] = []
-    if model == "RSM":
+    owners = [None] if model == "RSM" else prep["levels"][config["step_facet"]]
+    rows = []
+    if inputs is not None:
+        params, slices, cov = inputs
+        basis = sum_zero_basis(n_steps)
+    for owner, sf in enumerate(owners):
+        if inputs is not None:
+            start = slices["steps"].start + owner * (n_steps-1)
+            block = slice(start, start+n_steps-1)
+            errors = _block_standard_errors(basis, cov[block, block])
+            estimates = params["steps"] if model == "RSM" else params["steps_mat"][owner]
         for i in range(n_steps):
-            targets.append((None, i, {"Step": f"Step_{i + 1}"}))
-    else:
-        step_facet = config.get("step_facet")
-        for sf in [str(x) for x in (prep.get("levels", {}).get(step_facet) or [])]:
-            for i in range(n_steps):
-                targets.append((sf, i, {"StepFacet": sf, "Step": f"Step_{i + 1}"}))
-
-    cov_arr = np.asarray(cov, dtype=float) if cov is not None else None
-    par_arr = np.asarray(par, dtype=float) if par is not None else None
-    usable = (
-        status in {"ok", "regularized"}
-        and cov_arr is not None
-        and par_arr is not None
-        and cov_arr.ndim == 2
-        and cov_arr.shape[0] == cov_arr.shape[1] == par_arr.size
-    )
-
-    rows: list[dict[str, object]] = []
-    for sf, i, key in targets:
-        row = dict(key)
-        row.update({
-            "SE": np.nan,
-            "CI_Lower": np.nan,
-            "CI_Upper": np.nan,
-            "CI_Level": float(ci_level),
-            "SE_Method": "MML observed-information delta method",
-            "CI_Method": "Normal approximation from observed-information delta-method SE; conditional on model and calibration scope",
-            "SE_Status": status,
-            "SE_CovarianceStatus": status,
-            "SE_Detail": detail,
-        })
-        if usable:
-            fn = lambda p, _sf=sf, _i=i: _compute_step_value_from_par(res, p, _sf, _i)
-            grad = _finite_difference_gradient(fn, par_arr)
-            if grad.size == cov_arr.shape[0] and np.all(np.isfinite(grad)):
-                var = float(grad @ cov_arr @ grad)
-                if -1e-10 < var < 0:
-                    var = 0.0
-                estimate = _compute_step_value_from_par(res, par_arr, sf, i)
-                if np.isfinite(var) and var >= 0 and np.isfinite(estimate):
-                    se = float(np.sqrt(var))
-                    row.update({
-                        "SE": se,
-                        "CI_Lower": estimate - z * se,
-                        "CI_Upper": estimate + z * se,
-                    })
+            key = {"Step": f"Step_{i+1}"}
+            if sf is not None:
+                key["StepFacet"] = str(sf)
+            row = dict(key)
+            row.update({
+                "SE": np.nan,
+                "CI_Lower": np.nan,
+                "CI_Upper": np.nan,
+                "CI_Level": float(ci_level),
+                "SE_Method": "MML observed-information delta method",
+                "CI_Method": "Normal approximation from observed-information delta-method SE; conditional on model and calibration scope",
+                "SE_Status": status,
+                "SE_CovarianceStatus": status,
+                "SE_Detail": detail,
+            })
+            if inputs is not None:
+                estimate, se = estimates[i], errors[i]
+                if np.isfinite(estimate) and np.isfinite(se):
+                    row.update(SE=se, CI_Lower=estimate-z*se, CI_Upper=estimate+z*se)
                 else:
-                    row["SE_Status"] = "not_available"
-                    row["SE_Detail"] = "Delta-method variance was not finite and non-negative."
-            else:
-                row["SE_Status"] = "not_available"
-                row["SE_Detail"] = "Finite-difference gradient was not available."
-        rows.append(row)
+                    row.update(SE_Status="not_available", SE_Detail="Invalid estimate or delta-method variance.")
+            elif status in {"ok", "regularized"}:
+                row.update(SE_Status="not_available", SE_Detail="The point and covariance must match the fitted coordinates.")
+            rows.append(row)
     return qualify_measure_uncertainty(pd.DataFrame(rows), res)
 
 
@@ -9713,7 +9651,7 @@ def annotate_measure_uncertainty(measures, res, obs_df=None, *, ci_level=0.95):
             "Area": "MML observed-information covariance",
             "Status": str(covariance.get("status", "unknown")),
             "Rows": int(len(out)),
-            "Method": "numerical Jacobian of analytical MML gradient; eigendecomposition inverse",
+            "Method": covariance.get("method", "unavailable"),
             "Caution": str(covariance.get("detail", "")),
             "ClaimStatus": (
                 str(covariance_audit.iloc[0].get("ClaimStatus", "Do not claim"))

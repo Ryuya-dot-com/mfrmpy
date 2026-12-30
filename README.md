@@ -77,7 +77,11 @@ actually returned, pass the original score-free `planned_assignments` and
 
 ## Development preview
 
-This checkout is `0.5.0.dev56`. [Install the local preview](docs/python_library.md#choose-dependencies-for-your-analysis)
+[Check a fit after relabelling readers](docs/python_library.md#check-a-fit-after-relabelling-readers).
+The JMLE search treats centred levels symmetrically. A saved fixed-SD MML
+interval needs a fresh numerical check at the stored estimates after upgrading.
+
+This checkout is `0.5.0.dev57`. [Install the local preview](docs/python_library.md#choose-dependencies-for-your-analysis)
 in a fresh environment. A folder containing only a wheel needs the filename.
 Use `python -m pip install .` only inside the source directory with `pyproject.toml`.
 The [guide](docs/python_library.md#where-to-start) covers other designs,
@@ -109,7 +113,7 @@ See the [migration examples](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1
 
 ## Quick start
 
-Use the local preview `0.5.0.dev56` for the work key, matched score summary
+Use the local preview `0.5.0.dev57` for the work key, matched score summary
 and CSV reader below. For version 0.4.1 follow the
 [stable quick start](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/README.md#quick-start).
 
@@ -144,7 +148,7 @@ print(analysis)
 
 ```text
 All facets are connected (960 valid ratings, 100.0% cell density). Rater R1 − R2 · direct · 30 shared IDs. Check the fitted interval and its permitted use. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
-RSM · MML · 30 persons · 960 ratings · mfrmpy 0.5.0.dev56
+RSM · MML · 30 persons · 960 ratings · mfrmpy 0.5.0.dev57
 Rater (4), Task (2), Criterion (4)
 30 shared IDs. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
 R1 scored higher on matched work. Median paired score gap per ID, first minus second: 0.5 [0.25, 0.875] points. Check independent sampling of IDs.
@@ -239,7 +243,7 @@ PDF, SVG and HTML, stay on the same version. Next to the local preview
 wheel, run the following command in your activated environment.
 
 ```bash
-python -m pip install "./mfrmpy-0.5.0.dev56-py3-none-any.whl[figures]"
+python -m pip install "./mfrmpy-0.5.0.dev57-py3-none-any.whl[figures]"
 ```
 
 Add `word` inside the brackets for editable Word tables. Bayesian models

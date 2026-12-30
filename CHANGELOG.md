@@ -2,6 +2,26 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev57
+
+- [Check reader contrasts after anonymisation](docs/python_library.md#check-a-fit-after-relabelling-readers).
+  RSM and PCM JMLE now use symmetric search coordinates, including group
+  anchors and interaction margins. The objective tolerance is at most
+  `1e-13`. Iterations, estimates and eligibility near a numerical limit can
+  change. Use the archived dev56 wheel with the original settings to
+  reproduce that optimizer path.
+- MML facet and step SEs use exact affine derivatives. The audit identifies
+  analytic information and includes log SD when jointly estimated.
+  [Recheck fixed-SD intervals](docs/python_library.md#recheck-a-saved-fixed-sd-interval)
+  after the engine update. Refit separate joint interactions explicitly.
+- Read descriptive Infit and Outfit when fourth-moment degrees of freedom
+  are undefined. ZSTD remains blank. Direct MML and JMLE now record the
+  initial log likelihood. Earlier Direct logs can show zero change from
+  a single recorded endpoint. Existing saved logs retain their original values.
+- The internal population regression retains the first factor's full set
+  of indicators without an intercept. Preparation retains fractional
+  weights in the total. These settings remain outside `fit()`.
+
 ### 0.5.0.dev56
 
 - Read `compare_raters(...).coverage` to separate shared people, works and

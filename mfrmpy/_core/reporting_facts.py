@@ -387,7 +387,7 @@ def measure_table(report: MeasureReport, *, fit_note: str, extended: bool) -> tu
     if "zstd_unavailable_boundary_proxy" in fit_statuses:
         fit_guard_note += " JMLE extreme-score boundary proxies are excluded from mean squares. ZSTD is blank in affected scopes."
     if "zstd_unavailable_low_df" in fit_statuses:
-        fit_guard_note += " ZSTD is blank where degrees of freedom are below 1."
+        fit_guard_note += " ZSTD is blank where degrees of freedom are below 1 or undefined."
     if "unavailable_zero_df" in fit_statuses:
         fit_guard_note += " Fit is blank where a free JMLE parameter has a single observation (0 residual degrees of freedom)."
     if "unavailable_boundary" in fit_statuses:

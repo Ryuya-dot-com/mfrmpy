@@ -869,7 +869,7 @@ def _bubble_figure(analysis, *, facet=None, statistic='Infit', top_n=60, mnsq_ra
         if is_zstd and 'zstd_unavailable_boundary_proxy' in f_statuses:
             guard_detail += ' ZSTD omitted where JMLE extreme-score boundary proxies are included.'
         if is_zstd and 'zstd_unavailable_low_df' in f_statuses:
-            guard_detail += ' ZSTD omitted where degrees of freedom < 1.'
+            guard_detail += ' ZSTD omitted where degrees of freedom < 1 or are undefined.'
         if 'unavailable' in f_statuses:
             guard_detail += ' Fit omitted where variance/residuals/weights are unavailable.'
         rows['Estimate'] = pd.to_numeric(rows['Estimate'], errors='coerce')

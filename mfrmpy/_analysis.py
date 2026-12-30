@@ -381,6 +381,8 @@ class Analysis(dict):
                 ("Use", "Exploratory only. Formal tests are unsupported.")]
         if "jmle_point_check" in cfg:
             rows.append(("JMLEPointCheck", cfg["jmle_point_check"]))
+            if "jmle_objective_tolerance" in cfg:
+                rows.append(("JMLEObjectiveTolerance", str(cfg["jmle_objective_tolerance"])))
             if "jmle_refined_after_iterations" in cfg:
                 rows.append(("JMLERefinedAfterIterations", str(cfg["jmle_refined_after_iterations"])))
         if state["screening_block_reason"]:

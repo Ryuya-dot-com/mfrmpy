@@ -465,7 +465,7 @@ def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_r
         if is_zstd and "zstd_unavailable_boundary_proxy" in f_statuses:
             guard_detail += " JMLE extreme-score boundary proxies excluded from mean squares. ZSTD omitted in affected scopes."
         if is_zstd and "zstd_unavailable_low_df" in f_statuses:
-            guard_detail += " ZSTD omitted where degrees of freedom < 1."
+            guard_detail += " ZSTD omitted where degrees of freedom < 1 or are undefined."
         if "unavailable" in f_statuses:
             guard_detail += " Fit omitted where variance/residuals/weights are unavailable."
     if frame.empty:

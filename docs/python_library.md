@@ -256,6 +256,90 @@ work, restricting to pair totals that allow both ties and non-ties.
 They are descriptive, overlap within works and cannot verify the model.
 [Read the counterexample and numerical limits](analysis_scope.md#reader-by-work-effects)
 
+### Several works per person
+
+Use one row per observed mark. A person and task must identify a
+single work. Use one criterion facet and one reader facet. Keep the
+same person ID across tasks. Plan independent allocation and grading,
+common steps and one stable reader severity. Use this analysis only
+when a shared additive shift is plausible for the criteria. If a
+reader recognizes the same writer across tasks and carries over an
+impression, the model can misallocate variation.
+
+```python
+import mfrmpy as mf
+
+repeated = mf.compare_raters(
+    mf.load_example(), person="Person", facets=["Rater", "Task", "Criterion"],
+    score="Score", rating_min=0, rating_max=5, rater="Rater",
+    difference=("R1", "R2"), work_facets=["Task"], target="severity",
+    estimator="MML-impression", reader_errors="independent",
+    criterion_errors="dependent", allocation="independent", selection="planned",
+)
+print(repeated)
+print(repeated.evidence.loc["MML-impression"])
+```
+
+| Quantity in logits | Which observations separate it? |
+|---|---|
+| `PersonSD` | Different tasks by the same person |
+| `WorkSD` | Different readers of the same work, after accounting for the person and fixed task |
+| `ImpressionSD` | Multiple criteria assigned by one reader on one work |
+
+Here 30 writers provide 60 essays. The estimated person SD is 0.988.
+Both additional variances reach the lower boundary. Treat +0.614
+logits for R1 relative to R2 as a sensitivity point. The boundary
+does not establish zero dependence. The `VarianceBoundary` column
+identifies affected components. Ignore the computational floor of
+0.001 logits. No model interval or direction is available there.
+
+Interior fits add approximate model SEs for the three SDs (suffix
+`_SE`). These can be unstable near zero. Do not use them to test for
+a variance component. Inspect `repeated.details["impression"]` for the
+counts of repeated people, shared works and multiple-criterion blocks.
+The fit estimates population variation, with no individual ability
+scores. Planned incomplete panels are allowed. Reconcile omissions
+and repeated cells first. `work_facets=[]` retains the original
+one-work analysis, where `WorkSD` includes person variation.
+[Assumptions, accuracy and failures](analysis_scope.md#repeated-works-and-protocols)
+
+### Compare criterion ties
+
+Before scoring, choose two criteria. Randomly assign different people
+to two grading procedures. Keep the rubric and criterion difficulties
+stable. Record one complete pair from one work and one reader per
+person. Preserve the assigned arm, blinding, reader, rubric version,
+mark order and missingness in your records. The table below illustrates
+the input format with synthetic marks.
+
+```python
+import pandas as pd
+import mfrmpy as mf
+
+pairs = pd.DataFrame({
+    "ID": range(12), "Procedure": ["joint"]*6 + ["control"]*6,
+    "Content": [1,1,1,1,2,2,0,0,2,2,1,3],
+    "Style":   [1,1,1,1,2,2,2,2,0,0,3,1],
+})
+ties = mf.compare_criterion_ties(
+    pairs, person="ID", protocol="Procedure", procedures=("joint", "control"),
+    criteria=("Content", "Style"), rating_min=0, rating_max=3,
+    design="randomized",
+)
+print(ties["strata"])
+print(ties["observed_ties"], ties["expected_ties"], ties["conditional_p"])
+```
+
+At each total, compare how often the two marks agree. The counts for
+the first arm sum only across informative totals. In this example
+there are six ties against three expected. With undocumented allocation
+leave `design` at its default to see counts only. Binary pairs cannot
+provide informative totals. Supply 1 to 20,000 independent rows.
+A low two-sided conditional probability suggests a difference at the
+same totals. A rubric change can produce the same signal. Additive
+shifts cancel and dependence common to both arms can go undetected.
+Do not use this screen to select a model or clear a reader.
+
 ### Exchange assignments at fixed cost
 
 Before collecting scores, use `plan_overlap` on a **two-column roster**
@@ -529,7 +613,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev61-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev62-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -546,7 +630,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev61` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev62` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -569,7 +653,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev61-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev62-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -892,7 +976,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev61.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev62.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -7600,6 +7684,7 @@ mapping. When supplied, the additional `allocation` entry is a
 | `plan_group_contrast()` | [Plan precision, power and allocation](#plan-a-group-difference-before-collecting-scores) |
 | `conditional_rater_contrast()` | [Condition on work totals](#conditional-severity-with-several-raters) |
 | `parallel_group_contrast()` | [Assess a practical mean difference](#parallel-ratings-and-practical-group-differences) |
+| `compare_criterion_ties()` | [Check two scoring procedures at the same total](#compare-criterion-ties) |
 | `plan_overlap()` | [Exchange assignments at fixed cost](#exchange-assignments-at-fixed-cost) |
 | `plan_replay()` | [Compare reference budgets](#replay-planning-with-two-windows) |
 | `bootstrap_residual_pca()` | [Check axes and subspaces under refitting](#refit-residual-pca-on-resampled-people) |

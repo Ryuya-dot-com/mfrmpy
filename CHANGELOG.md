@@ -2,6 +2,17 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev62
+
+- [Separate person, work and reader-by-work variation](docs/python_library.md#several-works-per-person)
+  with `compare_raters`, `estimator="MML-impression"` and one named
+  task in `work_facets`. Keep `work_facets=[]` with reader and criterion
+  facets to reproduce the one-work analysis. Existing `fit` settings
+  and saved results are unchanged.
+- [Compare ties between planned scoring procedures](docs/python_library.md#compare-criterion-ties)
+  with `compare_criterion_ties`. The diagnostic requires a separate design
+  and never selects an estimator.
+
 ### 0.5.0.dev61
 
 - [Model a reader impression](docs/python_library.md#model-a-reader-impression)

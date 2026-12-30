@@ -15,6 +15,8 @@ shows how much the point changes under a first-order adjustment.
 with `plan_overlap`. When a reader carries a common shift across criteria,
 [model a reader impression](docs/python_library.md#model-a-reader-impression)
 only if the normal shift assumption is credible.
+For several tasks, [separate person, work and reader-by-work variation](docs/python_library.md#several-works-per-person).
+For a randomized comparison of scoring procedures, [check criterion ties at the same total](docs/python_library.md#compare-criterion-ties).
 
 If a rubric records several marks on each performance, [check the difference
 by independent person](docs/python_library.md#multiple-criteria-on-the-same-work)
@@ -92,7 +94,7 @@ actually returned, pass the original score-free `planned_assignments` and
 The JMLE search treats centred levels symmetrically. A saved fixed-SD MML
 interval needs a fresh numerical check at the stored estimates after upgrading.
 
-This checkout is `0.5.0.dev61`. [Install the local preview](docs/python_library.md#choose-dependencies-for-your-analysis)
+This checkout is `0.5.0.dev62`. [Install the local preview](docs/python_library.md#choose-dependencies-for-your-analysis)
 in a fresh environment. A folder containing only a wheel needs the filename.
 Use `python -m pip install .` only inside the source directory with `pyproject.toml`.
 The [guide](docs/python_library.md#where-to-start) covers other designs,
@@ -124,7 +126,7 @@ See the [migration examples](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1
 
 ## Quick start
 
-Use the local preview `0.5.0.dev61` for the work key, matched score summary
+Use the local preview `0.5.0.dev62` for the work key, matched score summary
 and CSV reader below. For version 0.4.1 follow the
 [stable quick start](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/README.md#quick-start).
 
@@ -159,7 +161,7 @@ print(analysis)
 
 ```text
 All facets are connected (960 valid ratings, 100.0% cell density). Rater R1 − R2 · direct · 30 shared IDs. Check the fitted interval and its permitted use. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
-RSM · MML · 30 persons · 960 ratings · mfrmpy 0.5.0.dev61
+RSM · MML · 30 persons · 960 ratings · mfrmpy 0.5.0.dev62
 Rater (4), Task (2), Criterion (4)
 Ratings per person · 32 for every person. Check the normal population assumption and how ratings were assigned.
 30 shared IDs. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
@@ -255,7 +257,7 @@ PDF, SVG and HTML, stay on the same version. Next to the local preview
 wheel, run the following command in your activated environment.
 
 ```bash
-python -m pip install "./mfrmpy-0.5.0.dev61-py3-none-any.whl[figures]"
+python -m pip install "./mfrmpy-0.5.0.dev62-py3-none-any.whl[figures]"
 ```
 
 Add `word` inside the brackets for editable Word tables. Bayesian models

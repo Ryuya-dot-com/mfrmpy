@@ -415,7 +415,7 @@ before seeing estimates.
 ## Reader-by-work effects
 
 The optional [impression comparison](python_library.md#model-a-reader-impression)
-uses one independent work per person. Let t be a mean-zero normal work
+with `work_facets=[]` uses one independent work per person. Let t be a mean-zero normal work
 location and u a mean-zero normal shift unique to a work and reader.
 All shifts are independent of one another and of the works. For category
 k starting at zero, the log weight is
@@ -483,6 +483,94 @@ logits on average across 498 points. On 500 fresh normal-shift draws
 at gap −1.2 the new intervals covered 464 of 497 returns. Two fits
 reached a boundary and one failed to converge. These exploratory limits
 do not certify nominal coverage or identify a psychological mechanism.
+
+## Repeated works and protocols
+
+With [one named task facet](python_library.md#several-works-per-person),
+replace t in the one-work model by person + work deviation − task
+difficulty. Fix the first task difficulty at zero. Each person, each
+person-task and each person-task-reader has a separate independent
+mean-zero normal intercept. Each type has its own estimated variance.
+Marks are conditionally independent given these intercepts and the
+fixed effects. Work variation includes any person-by-task interaction.
+A reader-by-work effect includes any common shift at that level.
+Psychological causes and timing are unidentified.
+
+The latent locations for two tasks by the same person share the
+person variance. Two readers of one work also share the work variance.
+Two criteria by one reader on that work further share the reader-by-work
+variance. Observed grade covariances depend on the category probabilities.
+A single work per person leaves only the sum of person and work variances
+in the likelihood. A single reader per work similarly merges work and
+reader-by-work effects. The fit also requires multiple criteria within
+a block, full rank of the fixed design and all categories observed.
+These checks cannot ensure precision or rule out omitted effects.
+
+Multiply the reader integrals for each work. Integrate that product
+over the work deviation, multiply work integrals within a person and
+integrate over that person. Differentiate the same quadrature sum.
+Apply the numerical criteria above using independent people for score
+scaling. Start at 13 points per axis and check against 25. If a common
+order exceeds the array limit, allocate fewer points to smaller
+components and check each axis again at twice its order minus one.
+The main block and work arrays each have a six-million-entry limit.
+Read `orders` and `check_orders` in the history. `sd_step` estimates
+SD movement from a Newton step on the finer rule, for diagnosis only.
+Model SEs for SDs use the derivative (1 + SD²)/(2 SD) on the
+log(1 + variance) scale. Numerical limits are implementation choices.
+
+**Recovery in 500 samples per condition.** Sixty people each completed
+two tasks. Two readers gave two grades per work, 0 to 3 with category
+offsets 0, 0.9, 0.9, 0. Reader severity A minus B was 1.2 (−1.2 toward
+higher grades) except in the zero condition. Person, work and
+reader-by-work SDs were 1, 0.65 and 0.8. The sparse design retained
+two readers on one third of works and one criterion on one fifth.
+Means include sensitivity points at the variance floor. Interval
+counts exclude those points. The maximum Monte Carlo SE for a rate
+over 500 draws is 2.24 percentage points.
+
+| Condition | Mean person / work / reader-by-work SD | Severity bias | Intervals containing truth / returned | Boundary |
+|---|---|---:|---:|---:|
+| Planned model | 0.991 / 0.605 / 0.791 | +0.001 | 445 / 476 | 24 |
+| Person and work SDs swapped | 0.605 / 0.972 / 0.783 | −0.0004 | 439 / 465 | 35 |
+| Equal readers | 0.986 / 0.605 / 0.785 | −0.0002 | 454 / 475 | 25 |
+| Sparse plan | 0.995 / 0.566 / 0.755 | +0.032 | 348 / 375 | 125 |
+| No reader-by-work effect | 1.018 / 0.618 / 0.153 | +0.031 | 229 / 241 | 259 |
+| Reader-by-person carryover | 1.144 / 0.268 / 0.765 | +0.003 | 301 / 324 | 176 |
+| Correlated draws, no reader shift | 2.195 / 1.351 / 2.060 | +1.477 | 10 / 487 | 13 |
+
+For the last row, uniforms came from normal scores correlated 0.65.
+Each individual grade retained its intended probabilities. The normal
+shift fit severely exaggerated severity. In the planned model, joint
+and separate task fits both returned intervals in 462 cases. Severity
+RMSE was 0.205 for the joint model and 0.213 for the equal-weight
+average of task estimates. The joint model returned fewer intervals
+overall (476 versus 485). Treating task estimates as independent
+ignores shared people.
+
+On eight identical inputs, the independently fitted R package
+mfrmr 0.4.4 two-stage testlet RSM agreed within 0.000009 logits for
+severity, 0.000002 for its model SE and 0.00015 for SDs. Reoptimizing
+on 25 nodes per axis reduced all eight SD discrepancies below
+0.000001. This comparison checks computation. It cannot verify coverage.
+
+**[Randomized procedure comparison](python_library.md#compare-criterion-ties).**
+At each pair total, condition on arm counts and pooled ties. With
+independent rows and equal tie probability across arms within the
+total, ties in the first arm follow a hypergeometric law. Convolve
+these laws over totals. Report twice the smaller inclusive tail,
+capped at one. A common additive location cancels whatever its
+distribution. Conditioning on a post-assignment total precludes a
+direct causal interpretation. Exclude paired regrades, multiple rows
+per person and residual reader clusters.
+
+With 240 people per arm and 500 draws each, the two-sided tail was
+at most 0.05 in 20 draws when only one arm had a common normal shift
+(SD 1.4), 482 when only one had correlated draws, and 14 when both
+had the same correlated draws. Changing only the interior offsets
+from 0.9 to 2.3 produced 493 signals. Increasing only the criterion
+difficulty gap from 0.4 to 2.4 produced 498. Absence of a signal
+does not validate independence.
 
 ## Fixed budget exchanges
 

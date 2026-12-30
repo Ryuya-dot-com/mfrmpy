@@ -1,6 +1,6 @@
 """Prospective reader assignments and reconciliation, kept apart from grade-based searches."""
 from collections import Counter, defaultdict
-from typing import NotRequired, TypedDict
+from typing import Literal, NotRequired, TypedDict
 from unicodedata import normalize
 
 import numpy as np
@@ -13,7 +13,7 @@ from ._review_checks import _digest
 
 
 class _Plan(TypedDict):
-    crossover: NotRequired[bool]
+    crossover: NotRequired[bool | Literal["spread"]]
     difference: tuple[str, str]
     practice: NotRequired[tuple[str, int, int]]
     capacity: NotRequired[dict[str, int]]
@@ -68,7 +68,7 @@ def _layout(roster, work, pair, practice):
 
 def _seal(roster, work, pair, practice, allocation, available, crossover=False):
     rows = roster[[work, "Unit", "Task", "Rater", "Stage"]].itertuples(index=False, name=None)
-    return _digest([("crossover" if crossover else "design", work, *pair, allocation, repr(practice)),
+    return _digest([("spread" if crossover == "spread" else "crossover" if crossover else "design", work, *pair, allocation, repr(practice)),
                     *(("row", *row) for row in rows),
                     *(("permitted", w, r) for w, r in available)])
 
@@ -93,7 +93,7 @@ def _orders(roster, pair):
     return tuple(len(people[tasks[i], pair[0]] & people[tasks[1-i], pair[1]]) for i in (0, 1))
 
 
-def _cross_plan(data, work, n, seed, pair):
+def _cross_plan(data, work, n, seed, pair, spread):
     columns = [work, "Unit", "Task"]
     _ids(data, *columns)
     if (work in {"Rater", "Grade", "Score", "Stage"} or set(data) != set(columns)
@@ -110,7 +110,15 @@ def _cross_plan(data, work, n, seed, pair):
     task = min(data.Task)
     initial = data[columns].sort_values(["Unit", "Task"]).reset_index(drop=True)
     initial["Rater"] = [pair[first[u] ^ int(t != task)] for u,t in zip(initial.Unit,initial.Task)]
-    extra = initial[initial.Unit.isin(order[:n//2])].copy()
+    if spread:
+        # Balance tasks and reader loads over successive groups of four.
+        offset = int(rng.integers(2))
+        tasks = sorted(set(data.Task))
+        picks = [(u, tasks[(i//2+offset)%2]) for i, u in enumerate(order)]
+        picks += [(u, tasks[1-(i//2+offset)%2]) for i, u in enumerate(order)]
+        extra = initial.set_index(["Unit", "Task"]).loc[picks[:n]].reset_index()[list(initial)]
+    else:
+        extra = initial[initial.Unit.isin(order[:n//2])].copy()
     extra["Rater"] = extra.Rater.map({pair[0]:pair[1], pair[1]:pair[0]})
     roster = pd.concat([initial.assign(Stage="initial"), extra.assign(Stage="extra")], ignore_index=True)
     layout = _layout(roster, work, pair, None)
@@ -118,14 +126,19 @@ def _cross_plan(data, work, n, seed, pair):
     summary = (f"Use the full roster. {len(initial)} first readings and {len(extra)} of {n} extra. "
                f"Both task orders cover {counts[0]} and {counts[1]} people. "
                "Keep tasks separate and readers blind. Count disagreements after scoring.")
-    if n>len(extra):
+    if spread:
+        summary = (f"Use the full roster. {len(initial)} first readings and {len(extra)} of {n} extra. "
+                   f"{layout['matched_units']} people have shared work. Check same-work gaps first.")
+        if layout["matched_units"] < 10:
+            summary += " Fewer than ten people. Hold the same-work severity range."
+    if n>len(extra) and not spread:
         summary += " Unused readings cannot complete another two-task pair."
-    if min(counts)<6:
+    if min(counts)<6 and not spread:
         summary += " Too few people for a crossover interval. Add independent people."
     return dict(crossover=True, assignments=extra.reset_index(drop=True), roster=roster, difference=pair,
                 practice=None, allocation="independent", requested=n, used=len(extra),
-                load=dict(Counter(extra.Rater)), seed=seed, search="crossover", summary=summary,
-                planned=layout, record=_seal(roster, work, pair, None, "independent", (), True))
+                load=dict(Counter(extra.Rater)), seed=seed, search="spread" if spread else "crossover", summary=summary,
+                planned=layout, record=_seal(roster, work, pair, None, "independent", (), "spread" if spread else True))
 
 
 def propose(data, work, n, seed, plan):
@@ -135,9 +148,10 @@ def propose(data, work, n, seed, plan):
     if not all(map(_label, pair)) or pair[0] == pair[1]:
         raise ValueError("Specify two distinct reader IDs")
     if "crossover" in plan:
-        if plan["crossover"] is not True or len(plan) != 2:
-            raise ValueError("Use crossover=True with difference alone for two unrestricted readers")
-        return _cross_plan(data, work, _integer(n, "n", 0), _integer(seed, "seed", 0), pair)
+        mode = plan["crossover"]
+        if (mode is not True and not (isinstance(mode, str) and mode == "spread")) or len(plan) != 2:
+            raise ValueError("Use crossover=True or crossover='spread' with difference alone for two unrestricted readers")
+        return _cross_plan(data, work, _integer(n, "n", 0), _integer(seed, "seed", 0), pair, mode == "spread")
     n, seed = _integer(n, "n"), _integer(seed, "seed", 0)
     columns = [work, "Unit", "Task", "Rater"]
     _ids(data, *columns)
@@ -257,8 +271,9 @@ def reconcile(plan, scores, work, pair):
         raise ValueError("Keep grades in the separate returns log")
     available = plan.get("practice_pool", ())
     cross = plan.get("crossover") is True
+    spread = cross and plan.get("search") == "spread"
     if pair != plan.get("difference") or plan.get("record") != _seal(
-            roster, work, pair, practice, allocation, available, cross):
+            roster, work, pair, practice, allocation, available, "spread" if spread else cross):
         raise ValueError("Use the unchanged reader plan and original reader order")
     keys = [work, "Rater"]
     _ids(scores, *keys)
@@ -284,8 +299,12 @@ def reconcile(plan, scores, work, pair):
     if cross:
         planned["orders"] = _orders(roster, pair)
         counts = actual["orders"] = _orders(observed, pair)
-        summary += f"Complete task orders for {counts[0]} and {counts[1]} people. "
-        summary += "Hold the interval." if len(follow) or min(counts)<6 else "Check the individual criterion marks."
+        if spread:
+            summary += f"{actual['matched_units']} people have shared work. "
+            summary += "Hold the range." if len(follow) or actual["matched_units"]<10 else "Check the spacing evidence."
+        else:
+            summary += f"Complete task orders for {counts[0]} and {counts[1]} people. "
+            summary += "Hold the interval." if len(follow) or min(counts)<6 else "Check the individual criterion marks."
     else:
         summary += _support(actual)
     if allocation != "independent":

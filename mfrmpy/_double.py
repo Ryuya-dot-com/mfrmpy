@@ -111,6 +111,8 @@ def allocate_double_ratings(works: pd.DataFrame, *, work: str, n: int,
     work ID, Unit and Task only. With plan={"difference": ("A", "B"),
     "crossover": True}, n is the extra budget after one reading per work.
     Use the whole roster. Each extra pair covers both works of one person.
+    Use "crossover": "spread" to share one work per person before repeating
+    anyone when you plan to compare both readers on the same performance.
 
     For rubric feedback only, use n=0 and review={"rubric": {"levels": 5,
     "boundary": 2}} with the work ID, Probe, Rater and Grade columns.

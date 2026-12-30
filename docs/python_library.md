@@ -133,7 +133,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev51-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev52-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -150,7 +150,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev51` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev52` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -173,7 +173,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev51-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev52-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -491,7 +491,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev51.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev52.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -3269,12 +3269,69 @@ rule these out. With a known roster, see the separate
 [marginal sensitivity analysis](#selective-omissions-on-repeated-works).
 The observed median gap in points answers a different question.
 
+### When task performance varies by person
+
+Choose a limit on changes in **grade steps** and an acceptable proportion of
+people above it before collecting a fixed-size pilot. Each assigned reader
+scores both tasks on the same criteria. Keep one scoring design and sample
+independent people from the target population. A single reader per person
+can suffice if randomized from the pair. Count people once. Missing returns,
+score-selected samples and unknown assignment block the check.
+
+```python
+import mfrmpy as mf
+
+pilot = mf.load_example()
+settings = dict(person="Person", facets=["Rater", "Task", "Criterion"],
+    score="Score", rater="Rater", difference=("R1", "R2"), work_facets=["Task"],
+    rating_min=0, rating_max=5, selection="planned", allocation="independent")
+check = mf.check_rater_contrast(
+    pilot, **settings, compare_methods={"max_change": 1, "max_rate": .20})
+print(check["review"])
+```
+
+For each person, average absolute changes within matching reader and criterion.
+The example flags a mean above one step. With two separate one-sided 95%
+exact binomial limits, the upper bound at or below 20% supports this operational
+tolerance and a lower bound above 20% prompts review. Otherwise the result is
+inconclusive. Inspect individual criteria too. Averages can hide local problems.
+Even zero exceedances need 14 independent people for this example.
+Use one planned look. These results cannot certify parallel tasks or
+distinguish differences in performance from noise.
+
+**With shared work**, use `compare_methods={"step_spacing": None}` on the
+main sample to describe grades. If independent calibration supports a range
+on every adjacent threshold spacing, replace `None` with those limits in logits.
+For example, `(0, 2)` assumes ordered thresholds no more than two logits apart.
+Never infer those limits from grade labels. Include calibration and transfer
+uncertainty when choosing them. There is no built-in coverage correction for
+a misspecified range. Use `result["review"]`. The computed range is in
+`result["same_work"]`. A positive score gap and positive severity have opposite
+meanings. No point estimate is supplied.
+
+The range uses the two marginal partial-credit distributions with equal
+category thresholds within a matched pair and constant reader severity.
+It allows shared scoring errors on the same performance and arbitrary
+person-by-task shifts. It inverts a person-level t test for the ratio of mean
+B minus A to mean intermediate grade count (both readers combined), averaging
+matched cells within person. It then uses bounds on that ratio for each
+severity difference. This is an approximate, exploratory 95% range, conditional
+on the supplied spacing bounds. It requires 3 to 51 categories, at least ten
+independent people with double readings and sufficient intermediate grades.
+An incompatible middle grade frequency can trigger a hold on three grades.
+Passing this check cannot verify the bounds. Never select a method by interval width.
+
+For two tasks, `plan={"difference": ("R1","R2"), "crossover": "spread"}`
+in `allocate_double_ratings` assigns one extra reading per person before
+adding a second. Keep the whole roster and check actual returns. Reserve the
+pilot for design decisions. Do not pool it into an independently planned analysis.
+
 ### When readers share errors on one work
 
 Even blind readers can react to the same feature of a performance.
-Set aside the same-work logit interval if their errors may be shared.
-Clustering cannot remove bias in a point estimate. With only one task,
-describe the observed score gap in `pair_evidence` and plan fresh work.
+Set aside the paired sign-based logit interval if their errors may be shared.
+Clustering cannot remove bias in a point estimate. For one task, see the
+[same-work range and observed gap](#when-task-performance-varies-by-person).
 
 With two tasks, compare A on the first with B on the second and A on the
 second with B on the first. Match the same person and criterion within

@@ -2,6 +2,16 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev52
+
+- Check prespecified grade changes in a separate pilot with `check_rater_contrast`.
+  A pilot result never sets `parallel_tasks=True`.
+- Use matched readings and supported threshold spacing limits for an exploratory
+  severity range when people perform differently across tasks. Without limits,
+  describe the grade gap. Spread extra readings across people with
+  `plan={"difference": ("A","B"), "crossover": "spread"}`.
+- Existing comparisons, calibration and saved results retain their previous behavior.
+
 ### 0.5.0.dev51
 
 - Plan both task orders with `plan={"difference": ("A", "B"), "crossover": True}`.

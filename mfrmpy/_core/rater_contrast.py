@@ -369,6 +369,14 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     drops all of one person's ratings. Requires independent people, shared
     steps across readers within a cell and a common severity difference.
     If reader errors on one work may be shared, withhold the paired interval.
+    For a separate fixed-size pilot, compare_methods={"max_change": 1, "max_rate": .2}
+    checks how often mean absolute grade changes exceed a prespecified limit.
+    This cannot establish parallel tasks. For matched readings of the same work,
+    compare_methods={"step_spacing": None} gives the observed gap. Replace None
+    with externally supported (lower, upper) limits in logits on adjacent
+    threshold spacings for a person-level exploratory range. Requires common
+    ordered steps per matched cell and constant severity. Read result["review"].
+
     Use compare_methods="crossover" with one task column in work_facets only
     for two tasks. Match the same criterion in both task orders. Report the
     observed grade gap first. Set parallel_tasks=True only with evidence of
@@ -395,11 +403,14 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
         raise ValueError("shared_work_locations must be True or False")
     facets = list(facets)
     across = isinstance(compare_methods, str) and compare_methods == "crossover"
-    paired_only = across or (isinstance(compare_methods, str) and compare_methods == "paired")
+    custom = isinstance(compare_methods, dict)
+    paired_only = custom or across or (isinstance(compare_methods, str) and compare_methods == "paired")
     if not isinstance(parallel_tasks, (bool, np.bool_)) or (parallel_tasks and not across):
         raise ValueError("Use parallel_tasks=True only with compare_methods='crossover'")
     if not paired_only and not isinstance(compare_methods, (bool, np.bool_)):
         raise ValueError("Use compare_methods=True, False, 'paired' or 'crossover'")
+    if custom and (not compare_methods or additional is not None):
+        raise ValueError("Choose a task check or spacing limits. Plan assignments separately.")
     if paired_only and work_facets is None:
         raise ValueError("For paired comparisons declare work_facets, using [] for one work per person")
     from .._rubric import prepare, retained_selection, selection_rule
@@ -520,7 +531,7 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
         result["additional"] = _plan(additional, data, ratings, keep, person, facets,
                                      score, rater, pair, planned, hold)
     if group is None:
-        paired = {} if compare_methods and not across and work_facets is not None else None
+        paired = {} if compare_methods and not custom and not across and work_facets is not None else None
         info = pair_review.inspect(ratings, scores, rater, pair, work_facets, person,
                                    allocation=allocation, paired=paired)
         if hold or scale:
@@ -528,9 +539,8 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
                 info.pop(k, None)
         result["pair_evidence"] = info
         result["review"] = pair_review.message(info)
-        if across:
-            from .id_contrast import crossover
-            if len(work_facets) > 1 or additional is not None:
+        if across or custom:
+            if across and (len(work_facets) > 1 or additional is not None):
                 raise ValueError("Use one task column and plan crossover assignments separately")
             roster = result.get("plan", {})
             block = hold
@@ -540,6 +550,14 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
                 block = "allocation_review"
             elif selection != "planned" and planned is None:
                 block = block or "selection_unconfirmed"
+            if custom:
+                from .task_check import assess
+                name = "task_check" if "max_change" in compare_methods else "same_work"
+                result[name] = assess(ratings, scores-rating_min, rater, pair, work_facets,
+                                      info, block, compare_methods, rating_max-rating_min, _finite)
+                result["review"] = result[name]["summary"]
+                return result
+            from .id_contrast import crossover
             result["crossover"] = crossover(ratings, scores, rater, pair,
                                              work_facets[0] if work_facets else None, info, block, parallel_tasks)
             result["review"] = result["crossover"]["summary"]

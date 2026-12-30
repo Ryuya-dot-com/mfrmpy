@@ -22,7 +22,7 @@ def _pilot(groups, change, rate):
     return dict(people=n, exceeded=k, max_change=change, max_rate=rate, rate=k/n,
                 lower=low, upper=high, one_sided_level=.95, zero_event_n=needed,
                 status=status, use="pilot_only", summary=(
-                    f"{k} of {n} people exceeded {change:g} grade steps in mean absolute change. "
+                    f"{k} of {n} people exceeded the {change:g}-step limit on mean absolute change. "
                     f"One-sided 95% limits {low:.1%} and {high:.1%} against {rate:.1%}. "
                     f"{action} "
                     + (f"Even with no exceedances a fixed pilot needs {needed} people. " if needed and n < needed else "")
@@ -158,5 +158,6 @@ def assess(rows, scores, rater, pair, tasks, evidence, block, options, top, fini
     return dict(out, status="bounded", lower=lo, upper=hi, width=hi-lo, ratio_limits=interval,
                 level=.95, hold_direction=uncertain, use="screening_only", summary=(
                     gap+f"Exploratory {label} severity. Approximate 95% range [{lo:.3f}, {hi:.3f}] logits "
-                    f"with common steps spaced {bounds[0]:g} to {bounds[1]:g} logits apart. "
+                    f"assuming common thresholds spaced {bounds[0]:g} to {bounds[1]:g} logits apart. "
+                    "Report only the grade gap if these limits lack independent support. "
                     f"{caution} Keep the whole range. Its midpoint is not an estimate."))

@@ -30,9 +30,17 @@ def fit_auto(data, settings, progress):
         fine = 2*q-1
         sensitivity = {"quadrature_score_shift", "full_covariance_change", "posterior_mean_change",
                        "posterior_sd_change", f"GH{fine}:scaled_gradient", f"GH{fine}:population_sd_stationarity"}
-        if settings.get("adaptive_quadrature") and "quadrature_score_shift" in failed:
-            # The derivative of the moving rule can differ from the integrated score.
-            sensitivity.update({f"GH{q}:scaled_gradient", f"GH{q}:population_sd_stationarity"})
+        if settings.get("adaptive_quadrature"):
+            # The moving-rule optimizer and the integrated score can disagree.
+            # For estimated SD, a changing covariance or a stationarity check
+            # that passes only on the finer rule also indicates order sensitivity.
+            scores = ("scaled_gradient", "population_sd_stationarity")
+            changed = settings.get("estimate_population_sd") and (
+                "full_covariance_change" in failed or any(
+                    f"GH{q}:{key}" in failed and checks.get(f"GH{fine}:{key}", {}).get("passed")
+                    for key in scores))
+            if "quadrature_score_shift" in failed or changed:
+                sensitivity.update(f"GH{q}:{key}" for key in scores)
         refine = bool(failed) and failed <= sensitivity
         retry = refine and fine <= mml_joint.MAX_REVIEW_ORDER
         passed = record["passed"] or record.get("anchor_prediction", False)

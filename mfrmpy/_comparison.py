@@ -6,7 +6,7 @@ from typing import Literal
 import pandas as pd
 
 from ._core.jmle_bias import length_summary, support_text
-from ._core.rater_contrast import check_rater_contrast
+from ._core.rater_contrast import check_rater_contrast, record_advice
 from ._rubric import selection_rule
 from ._core.interval_reporting import brief_number, interval_text
 
@@ -37,6 +37,9 @@ _ADVICE = {
     "common_location_only": "Identification would require common population locations. Review the allocation.",
     "audit_size_limit": "The design check exceeded its size limit. Identification is unresolved.",
     "reader_errors": "Check blind independent scoring before interpreting severity.",
+    "criterion_errors": "Check how one reader scored several criteria on a work. "
+                        "Use a prespecified criterion or a model for dependent marks.",
+    "conditional_bias_reversal": "The conditional sensitivity point reverses direction. Review sparse support.",
     "reconcile_roster": "Check missing or unexpected ratings against the planned roster.",
     "allocation_review": "Review how the two readers were assigned.",
     "profile_review": "Check similar criterion columns against the original records.",
@@ -170,6 +173,7 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
                    target: Literal["scores", "severity", "matched_severity"] = "scores",
                    estimator: Literal["MML", "CML"] | None = None,
                    reader_errors: Literal["independent", "shared", "unknown"] = "unknown",
+                   criterion_errors: Literal["independent", "dependent", "unknown"] | None = None,
                    allocation: Literal["unknown", "independent", "ability"] = "unknown",
                    selection: Literal["planned", "score", "quota", "unknown"] | None = None,
                    planned_assignments: pd.DataFrame | None = None) -> RaterComparison:
@@ -182,9 +186,15 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     estimated SD) or CML (short planned records, conditioning on person
     totals, no population model). CML assumes ignorable selection within
     totals and conditionally independent grades under a shared-step RSM.
+    For full conditional support CML adds a first-order sensitivity
+    point without changing the profile interval.
     MML includes JMLE and matched sensitivity checks. matched_severity
     conditions on paired grades and deletes whole people for uncertainty.
     Both severity targets require independent reader errors given performance.
+    criterion_errors describes multiple marks from one reader on one work.
+    With dependent or unknown errors there, hold the pooled fit. An explicitly
+    requested paired check remains sensitivity only. Omitting this argument
+    keeps the earlier conditional independence assumption for pooled fits.
     Use one row per grade, integer rubric endpoints and a declared work key.
     All logit comparisons are exploratory. No fallback to a more favorable estimate.
     """
@@ -192,6 +202,8 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
         raise ValueError("Choose scores, severity or matched_severity before inspecting the results")
     if reader_errors not in ("independent", "shared", "unknown"):
         raise ValueError("Specify independent, shared or unknown reader_errors")
+    if criterion_errors not in (None, "independent", "dependent", "unknown"):
+        raise ValueError("Specify independent, dependent or unknown criterion_errors")
     if work_facets is None or rating_min is None or rating_max is None:
         raise ValueError("Declare both rubric endpoints and work_facets, using [] for one work per person")
     if estimator is not None and (target != "severity" or estimator not in ("MML", "CML")):
@@ -199,11 +211,21 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     conditional = estimator == "CML"
     severity = target != "scores"
     run = severity and reader_errors == "independent"
-    audit = check_rater_contrast(
-        data, person=person, facets=facets, score=score, rater=rater, difference=difference,
-        work_facets=work_facets, rating_min=rating_min, rating_max=rating_max,
-        allocation=allocation, selection=selection, planned_assignments=planned_assignments,
-        compare_methods=("paired" if target == "matched_severity" else True) if run and not conditional else False)
+    settings = dict(person=person, facets=facets, score=score, rater=rater, difference=difference,
+                    work_facets=work_facets, rating_min=rating_min, rating_max=rating_max,
+                    allocation=allocation, selection=selection, planned_assignments=planned_assignments)
+    review = criterion_errors in ("dependent", "unknown")
+    pooled = target == "severity"
+    # With a declared concern check normalized work keys before fitting.
+    methods = False
+    if run and not conditional:
+        methods = not review if pooled else "paired"
+    audit = check_rater_contrast(data, **settings, compare_methods=methods)
+    records = audit["record_support"]
+    concern = review and bool(records["MultiMarkReaderWorks"])
+    if review and pooled and run and not conditional and not concern:
+        audit = check_rater_contrast(data, **settings, compare_methods=True)
+    audit["criterion_errors"] = criterion_errors
     a, b = (term["rater_level"] for term in audit["contrast_weights"])
     info = audit["pair_evidence"]
     observed, reasons = _scores(audit)
@@ -212,7 +234,11 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     if audit["status"] != "observed" and (run or gap is None):
         reasons.append(audit["status"])
     primary = {"scores":"Median", "severity":estimator or "MML", "matched_severity":"Paired"}[target]
-    if conditional and run:
+    if severity and concern:
+        reasons.append("criterion_errors")
+        if info["Review"] in ("identical_profiles", "repeated_cells", "within_work_dependence"):
+            reasons.append(info["Review"])
+    if conditional and run and not concern:
         rows.append(_conditional_row(data, audit, reasons, person, facets, score, rater, (a, b),
                                      rating_min, rating_max))
     if severity and not run:
@@ -231,10 +257,11 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
             reasons.append(p["reason"] or "paired_review")
         rows.append(_row("Paired", "Matched conditional contrast", p["estimate"], p["se"],
                          p["lower"], p["upper"], p["use"], p["reason"]))
-    if severity and not run:
+    if severity and (not run or (pooled and concern)):
         scope = {"MML": "Full roster, normal population", "CML": "Conditional on person totals",
                  "Paired": "Matched conditional contrast"}
-        rows.append(_row(primary, scope[primary], None, None, None, None, "withheld", "reader_errors"))
+        reason = "criterion_errors" if run else "reader_errors"
+        rows.append(_row(primary, scope[primary], None, None, None, None, "withheld", reason))
     evidence = pd.DataFrame(rows).set_index("Method")
     bias = audit.get("sensitivity", {}).get("jmle_bias")
     if bias is not None:
@@ -244,12 +271,21 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
         evidence.loc["JMLE", "AdjustmentReason"] = bias["Reason"]
         evidence.loc["JMLE", "SingleRatingContribution"] = -bias["SingleRatingContribution"]
         evidence.loc["JMLE", "MultipleRatingContribution"] = -bias["MultipleRatingContribution"]
+    cml = audit.get("person_total", {})
+    adjusted = cml.get("adjusted_point")
+    if cml:
+        evidence.loc["CML", "AdjustmentReason"] = cml["reason"] or cml["adjustment_reason"]
+        evidence.loc["CML", "AdjustmentUse"] = "sensitivity_only" if adjusted is not None else "withheld"
+        evidence.loc["CML", "SensitivityPointOnly"] = -adjusted if adjusted is not None else float("nan")
+        if adjusted is not None and min(abs(cml["estimate"]), abs(adjusted)) > 1e-10 and cml["estimate"]*adjusted < 0:
+            reasons.append("conditional_bias_reversal")
     lengths = audit.get("ratings_per_person")
     if lengths:
         for name, count in lengths.items():
             evidence[name.title()+"RatingsPerPerson"] = count
-    if target == "severity":
-        for name, count in audit["record_support"].items():
+    if severity:
+        evidence["CriterionErrors"] = criterion_errors or "undeclared"
+        for name, count in records.items():
             evidence[name] = count
     evidence["FirstReader"] = a
     evidence["SecondReader"] = b
@@ -298,31 +334,40 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
             lines.append("Observed matches only. Hold the population median bounds.")
         elif not severity:
             lines.append("Median bounds require independently sampled people with representative matches.")
-    if target == "severity" and lengths:
+    if severity and (advice := record_advice(records)):
+        lines.append(advice)
+        if pooled and records["MultiMarkReaderWorks"] and criterion_errors is None:
+            lines.append("Pooled models assume conditional independence across criteria. "
+                         "Set criterion_errors='unknown' if unsure.")
+        if not pooled and concern:
+            lines.append("Paired sensitivity only. Deleting people cannot correct a reader-specific impression.")
+    if pooled and lengths:
         lines.append(length_summary(lengths))
-        records = audit["record_support"]
         if note := support_text(records):
             lines.append(note)
-            if conditional:
-                lines.append("People with one rating contribute no conditional information.")
-            elif run and records["InteriorSingleRatingPeople"]:
+            if not conditional and run and not concern and records["InteriorSingleRatingPeople"]:
                 lines.append("Single ratings can move shared steps and the JMLE adjustment. "
                              "Check sensitivity on a planned set of multiply rated people.")
         if conditional:
             n = audit.get("person_total", {}).get("informative_people")
             if n:
                 lines.append(f"CML · {n} informative people. Limits use a profile approximation.")
-        else:
+        elif not concern:
             lines.append("MML assumes one normal population. Few ratings per person can bias JMLE.")
             if info.get("AllocationHold"):
                 lines.append("Hold the common-population MML comparison. Check assignment and score selection. "
                              "For planned short records, consider CML before analysis.")
+    if pooled and concern and run:
+        lines.append(f"{primary} withheld. Reported criterion errors · {criterion_errors}.")
     if severity and not available and main.Reason and main.Reason not in reasons:
         lines.append(f"{primary} unavailable. {main.Reason}")
     if severity and available and not (primary == "MML" and info["AllocationHold"]):
         bounds = f" · 95% {interval_text(main.Lower, main.Upper)}" if pd.notna(main.Lower) else " · interval withheld"
         se = f" · SE {brief_number(main.SE)}" if pd.notna(main.SE) else ""
         lines.append(f"{primary} · {main.Target} · {brief_number(value)} logits{se}{bounds}. Positive means higher ratings by {a}.")
+    if adjusted is not None:
+        lines.append(f"CML sensitivity only · {brief_number(-adjusted)} logits after first-order adjustment. "
+                     "The interval belongs to ordinary CML.")
     if bias is not None and pd.notna(bias["AdjustedJMLE"]):
         lines.append(f"JMLE sensitivity only · {brief_number(-bias['JMLE'])} to "
                      f"{brief_number(-bias['AdjustedJMLE'])} logits after first-order adjustment. "

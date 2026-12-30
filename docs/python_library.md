@@ -141,6 +141,67 @@ leave no interval. No alternative model is selected automatically.
 `fit(method="CML")` is unavailable. The conditional comparison supplies
 no person measures. [Simulation results and limits](analysis_scope.md#short-record-bias)
 
+### Reader independence and criterion dependence
+
+Two readers can score blindly while each carries an impression across
+several criteria. Keep the criterion in `facets`. Include only the task
+and other identifiers of the performance in `work_facets`. Use `[]` for
+one performance per person. A criterion label cannot create another work.
+
+```python
+import mfrmpy as mf
+
+data = mf.load_example()
+columns = dict(person="Person", facets=["Rater", "Task", "Criterion"],
+               score="Score", rating_min=0, rating_max=5)
+pair = dict(facet="Rater", difference=("R1", "R2"), work_facets=["Task"])
+design = mf.check_design(data, **columns, interval_requests=[pair])
+print(design["comparisons"][0]["record_support"])
+answer = mf.compare_raters(
+    data, **columns, rater="Rater", difference=("R1", "R2"),
+    work_facets=["Task"], target="severity", reader_errors="independent",
+    criterion_errors="unknown", selection="planned",
+)
+print(answer)
+```
+
+The roster has 30 people and 240 combinations of person, task and reader.
+Each combination has four marks. The observed median gap remains visible.
+The full model is held. Before using the example on your own data, check
+blind scoring, retention and whether the work identifiers match the roster.
+
+| Evidence before fitting | Choice in `compare_raters` |
+|---|---|
+| Readers might influence each other | Keep `reader_errors="unknown"` or use `"shared"`. Describe scores. |
+| Independent readers, several marks by the same reader on a work, dependence plausible or unknown | Use `criterion_errors="dependent"` or `"unknown"`. Hold pooled MML and CML. Prespecify one criterion or model the dependence. |
+| Marginal paired score probabilities still obey the common-step model and people are independent | For a separate sensitivity analysis use `target="matched_severity"`. Deletions remove whole people. A declared concern holds the direction. |
+| Independent marks given person and facet effects | Use `criterion_errors="independent"`. Select [MML or CML](#short-person-records) according to assignment and population assumptions. |
+
+Omitting `criterion_errors` retains earlier behavior. Where multiple
+marks occur the pooled comparison assumes conditional independence and
+prints a reminder. A negative diagnostic cannot verify this assumption.
+The argument governs `compare_raters`. For a separate `fit` or a saved
+analysis, inspect the design before using model intervals. A requested
+model never switches to a different estimator following a hold.
+
+For a pair with a declared work key, `SingleRatingShare` is the fraction
+of retained people with one mark. `MultiReaderPeople` counts people with
+two or more readers anywhere on the roster. `MultiMarkReaderWorks` counts
+reader and performance combinations with distinct marks on more than one
+facet combination, including unmatched readers. `ReaderWorks` is the
+denominator. See `coverage` for exact pair matches. A person with one
+reader and five grades cannot directly connect two readers.
+
+**Conditional point check.** For ordinary CML with full support and
+full rank, read `answer.evidence.loc["CML", "SensitivityPointOnly"]`.
+The first-order adjustment accounts for fitted nuisance effects after
+conditioning on person totals. It excludes all free person locations.
+The row keeps the ordinary CML estimate, SE and profile limits. No
+adjusted interval is available. With the binary example above the
+higher-score contrast changes from −1.099 to −0.987 logits. A reversal
+holds the direction. A missing adjustment has its own `AdjustmentReason`.
+[Evidence on sparse and dependent marks](analysis_scope.md#step-distance-and-local-dependence)
+
 ### When most people have one rating
 
 First count **people**. A person with two grades on one essay has
@@ -375,7 +436,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev59-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev60-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -392,7 +453,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev59` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev60` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -415,7 +476,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev59-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev60-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -738,7 +799,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev59.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev60.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -6549,6 +6610,13 @@ It supports ordinary unanchored RSM and PCM fits. Start with 15 points,
 compare against 29, and if the review calls for further fits, use 29, 57,
 113 and at most 225 points with a final comparison at 449. The `Rule`
 column distinguishes adaptive and common-grid fits.
+
+With estimated SD, a failed score or log-SD check on the fitted
+adaptive rule can trigger a refit when the corresponding finer check
+passes or joint covariance changes beyond its limit. All checks have to
+pass again at the new solution. No numerical limit has changed. To
+reproduce the previous stopping behavior for a new fit use the archived
+0.5.0.dev59 wheel. An integer order requests a common grid.
 
 At each evaluation the adaptive rule locates each posterior mode and scales
 the nodes by the inverse square root of the local negative second derivative.

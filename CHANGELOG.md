@@ -2,6 +2,20 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev60
+
+- [Distinguish independent readers from independent criteria](docs/python_library.md#reader-independence-and-criterion-dependence).
+  `compare_raters` accepts `criterion_errors`. Omitting it retains the
+  previous assumption. The evidence includes single-rating share,
+  people with multiple readers and work-level counts.
+- A full-rank conditional fit can report a first-order point for
+  sensitivity. Its original interval stays with ordinary CML. Reversals
+  hold the direction. [Numerical and simulation checks](docs/analysis_scope.md#step-distance-and-local-dependence)
+- Adaptive estimated-SD MML can retry a failed stationarity check at a
+  finer order when the two rules disagree on stationarity or covariance.
+  All numerical limits remain in force. Prior saved results open without
+  a refit. Use 0.5.0.dev59 to reproduce the earlier stopping rule.
+
 ### 0.5.0.dev59
 
 - [Count people with one rating](docs/python_library.md#when-most-people-have-one-rating)

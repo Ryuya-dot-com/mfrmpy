@@ -543,7 +543,17 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     if rating_min is not None:
         from .jmle_bias import record_lengths, support
         result["ratings_per_person"] = record_lengths(ratings)
-        result["record_support"] = support(ratings, scores, rating_min, rating_max)
+        counts = result["record_support"] = support(ratings, scores, rating_min, rating_max)
+        if work_facets is not None:
+            work = pair_review.check_work(work_facets, facets, rater)
+            # Count the whole roster. An unmatched reader can still influence
+            # shared steps. Duplicated cells are reviewed separately.
+            n = counts["SingleRatingPeople"] + counts["RepeatedPeople"]
+            by_reader = rows.groupby(["Person", rater, *work], observed=True).size()
+            multiple = rows.groupby("Person", observed=True)[rater].nunique().gt(1).sum()
+            counts.update(SingleRatingShare=counts["SingleRatingPeople"]/n if n else None,
+                          MultiReaderPeople=int(multiple), ReaderWorks=len(by_reader),
+                          MultiMarkReaderWorks=int(by_reader.gt(1).sum()))
         result["score_support"] = _score_support(ratings, scores, (rating_min, rating_max), levels, signs,
                                                  rater, group, weights, result["observation_estimable"])
     if planned is not None:
@@ -762,13 +772,32 @@ def _check_requested_pairs(result, requests, data, *, step_facet=None, **columns
         result["summary_ja"] += f"全{len(requests)}組中{held}組は要確認です。comparisons を確認してください。"
 
 
+def record_advice(counts):
+    """Describe the design even when no matching gap can be checked."""
+    parts = []
+    if counts.get("SingleRatingShare"):
+        parts.append(f"{counts['SingleRatingShare']:.1%} have one rating. "
+                     f"{counts['MultiReaderPeople']} people have multiple readers. "
+                     "People with one rating contribute no conditional information at a fixed person total.")
+    elif counts.get("MultiMarkReaderWorks"):
+        parts.append(f"All {counts['RepeatedPeople']} people have multiple marks. "
+                     f"People with multiple readers · {counts['MultiReaderPeople']}.")
+    if counts.get("MultiMarkReaderWorks"):
+        parts.append(f"{counts['MultiMarkReaderWorks']} of {counts['ReaderWorks']} reader-work combinations "
+                     "have multiple marks. Check dependence across criteria even without a diagnostic flag.")
+    return " ".join(parts)
+
+
 def _estimator_guidance(check, columns, step_facet):
     """Questions to settle before fitting a pair, independent of fitted effect sizes."""
     info = check["pair_evidence"]
     from .jmle_bias import length_summary, support_text
     counts = check["record_support"]
-    note = support_text(counts)
+    note = " ".join(filter(None, [support_text(counts), record_advice(counts)]))
     prefix = note + " " if note else ""
+    if counts.get("MultiMarkReaderWorks"):
+        prefix += ("If dependence is possible, specify criterion_errors in compare_raters. "
+                   "Plan one criterion per work or check matched ratings by person if pair assumptions hold. ")
     if not check["ready"]:
         return prefix + check["advice"]
     if check["excluded_rows"] or info.get("ProfileCheck") or info.get("DependenceCheck") == "size_limit":
@@ -791,4 +820,6 @@ def _estimator_guidance(check, columns, step_facet):
         if counts["NonExtremeRepeatedPeople"] and n <= 16 and k**n <= 100_000:
             guidance += (" For planned independent marks with shared steps and ignorable selection "
                          "within person totals, consider CML in compare_raters.")
+    if counts.get("MultiMarkReaderWorks"):
+        guidance = "The following pooled options require conditional independence across criteria. " + guidance
     return prefix + guidance

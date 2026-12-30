@@ -2,6 +2,7 @@
 from collections import defaultdict
 
 import numpy as np
+from scipy.special import softmax
 
 from ._conditional import _fit
 from ._core import engine
@@ -65,6 +66,23 @@ def _terms(rows, scores, rater, pair, maximum):
     return terms, size
 
 
+def _sensitivity(terms, theta):
+    """First coordinate of I^-1 grad(log det I)/2 on the full conditional support."""
+    info = np.zeros((len(theta), len(theta)))
+    blocks = []
+    for x, _, n in terms:
+        p = softmax(x @ theta)
+        z = x - p @ x
+        info += n * (z.T * p) @ z
+        blocks.append((z, n*p))
+    inv = np.linalg.inv(info)
+    shift = 0.
+    for z, weight in blocks:
+        leverage = np.einsum("ij,ij->i", z @ inv, z)
+        shift += (weight * leverage) @ (z @ inv[:, 0])
+    return float(theta[0] + shift/2)
+
+
 def estimate(data, person, facets, score, rater, pair, low, high):
     """Return native severity and profile limits, never an alternative estimator."""
     rows, grades, keep = _observed_assignments(data, person, facets, score, low, high)
@@ -76,9 +94,22 @@ def estimate(data, person, facets, score, rater, pair, low, high):
         return dict(reason="repeated_cells")
     try:
         terms, size = _terms(rows, grades-low, rater, pair, int(high)-int(low))
-        result, _ = _fit(terms, size, .95)
+        result, theta = _fit(terms, size, .95)
     except np.linalg.LinAlgError:
         return dict(reason="weak_information")
     except ArithmeticError as error:
         return dict(reason=str(error))
-    return dict(result, reason="", informative_people=sum(n for _, _, n in terms))
+    # This local approximation is unavailable at a boundary or on a reduced
+    # parameter space. Neither failure changes the ordinary profile interval.
+    adjusted = None
+    reason = "reduced_support" if result["removed_patterns"] else "rank_deficient"
+    if not result["removed_patterns"] and result["rank"] == size:
+        reason = "weak_information"
+        try:
+            value = _sensitivity(terms, theta)
+            if np.isfinite(value):
+                adjusted, reason = value, ""
+        except (ArithmeticError, np.linalg.LinAlgError):
+            pass
+    return dict(result, reason="", informative_people=sum(n for _, _, n in terms),
+                adjusted_point=adjusted, adjustment_reason=reason)

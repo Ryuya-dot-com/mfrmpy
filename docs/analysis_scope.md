@@ -317,6 +317,83 @@ data were identical across the two nonzero wide-step conditions.
 There is no general rule to drop single ratings or pick a method
 after inspecting signs. See the [worked example](python_library.md#when-most-people-have-one-rating).
 
+## Step distance and local dependence
+
+**What makes the JMLE adjustment overshoot?** Keeping the same 46
+multiply rated people, we added 0, 45 or 89 single ratings from different
+people. The fractions were 0%, 49.5% and 65.9%. The number of ratings rose
+from 185 to 230 and 274. The experiment estimates the effect of adding
+these records. It cannot isolate a fraction at constant cost.
+
+Seven readers had equally spaced severities from −0.6 to +0.6. We crossed
+normal person SD with steps −h, 0, h using the same 500 draws in each
+cell. Entries below concern a true severity gap of +1.2 logits with
+independent marks. Each JMLE count is the number returned per roster.
+A reversal compares the adjusted and ordinary points on the same roster.
+
+| SD | h | JMLE returned | Reversals with 0 / 45 / 89 singles | Adjusted JMLE bias with 89 | MML RMSE with 89 | MML returned with 89 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 0.9 | 500 | 0 / 0 / 0 | +0.052 | 0.374 | 500 |
+| 1 | 3.6 | 468 | 0 / 4 / 70 | −0.988 | 0.496 | 499 |
+| 3 | 0.9 | 496 | 0 / 0 / 1 | −0.008 | 0.583 | 500 |
+| 3 | 3.6 | 435 | 0 / 7 / 43 | −0.871 | 0.597 | 500 |
+
+With 89 singles, widening steps changed the adjusted estimate by
+−1.034 (Monte Carlo SE 0.036, 468 paired returns) at SD 1 and −0.864
+(SE 0.033, 431 returns) at SD 3. Changing only SD gave −0.059 and
++0.077 at the two spacings. Some draws were withheld. The observed
+interaction and the [zero-gap result](#single-ratings-and-sign-reversals)
+argue against a universal cutoff on the fraction of single ratings.
+
+**Conditional sensitivity.** For each person total let z be the
+centered structural design of a possible pattern, p its conditional
+probability, I the sum of conditional information, and c the requested
+contrast. The change is `c′ I⁻¹ Σ p z (z′ I⁻¹ z) / 2` over people and
+patterns, evaluated at ordinary CML. The [score expansion](#short-record-bias)
+now has fixed structural dimension for a fixed set of facets. A single
+mark gives z = 0. The point check requires full rank, no reduced support
+and stable information. It has no coverage guarantee. In the four rows
+above, ordinary and adjusted CML RMSE on common returns were 0.430 and
+0.395, 0.602 and 0.552, 0.631 and 0.552, and 0.655 and 0.597. Even in
+the first row absolute error increased for 235 of 500 samples.
+
+**Adaptive MML.** Of 316 withheld intervals across these rosters and
+the two previous zero-gap rosters, 307 passed after finer optimization
+and a new two-order review. Six lacked a boundary category and three
+reached an SD bound. These checks were developed on the same draws.
+On a fresh 250 draws with SD 3, h = 0.9, 89 singles and gap −1.2,
+MML returned 250 intervals, 234 containing the truth. At zero, 229
+of 249 returned intervals contained zero. Ordinary CML returned 250
+in each case, containing the truth 234 and 231 times. With gap −1.2
+the CML sensitivity point reduced RMSE from 0.669 to 0.568 on 249
+common returns, with larger absolute error on 112 draws.
+
+**Dependence within a work.** We generated two marks per reader on one
+work for each of 60 people with two readers and two criteria. In the
+second condition each reader independently reused the first uniform
+draw for the second mark with probability 0.65. This preserves each
+mark's conditional probabilities. In the third, a normal reader-by-work
+effect of SD 1 enters both logits for that reader. It changes marginal
+probabilities as well. This is a stress test against the generating
+effect, which can differ from the marginal paired target.
+
+| Condition | True gap | Pooled MML | Pooled CML | Person-deletion paired | Within-work flags |
+|---|---:|---:|---:|---:|---:|
+| Independent | 0 | 479 | 479 | 484 | 16 |
+| Shared draws | 0 | 434 | 430 | 481 | 369 |
+| Reader impression | 0 | 442 | 440 | 482 | 44 |
+| Independent | +1.2 | 477 | 476 | 481 | 15 |
+| Shared draws | +1.2 | 355 | 337 | 481 | 268 |
+| Reader impression | +1.2 | 249 | 257 | 212 | 31 |
+
+Interval columns count inclusion out of 500 trials **before** applying
+design warnings. The last column counts flags separately. With shared
+draws and a +1.2 gap the pooled MML interval still missed the truth in
+82 of the 232 unflagged trials. Person deletion preserves clusters in
+the uncertainty calculation. It cannot repair a misspecified mean model.
+Check [reader and criterion assumptions](python_library.md#reader-independence-and-criterion-dependence)
+before seeing estimates.
+
 ## Assignment support for a rater comparison
 
 `check_rater_contrast` traces shared works and checks whether the observed

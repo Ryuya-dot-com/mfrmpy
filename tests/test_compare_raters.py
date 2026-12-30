@@ -155,3 +155,107 @@ def test_ten_people_missing_grade_and_ties():
     q = compare(small.assign(Score=2))
     assert q.status == "withheld" and "All matched marks agree" in q.summary
     assert "MML unavailable" in q.summary and q.evidence.loc["Median", "Estimate"] == 0
+
+
+@pytest.mark.parametrize(("rule", "reason"), [
+    ("score", "score_selection"), ("quota", "fixed_quota"), ("unknown", "selection_unconfirmed")
+])
+def test_observed_subset_survives_selection_hold_without_population_bounds(rule, reason):
+    data = mf.load_example()
+    data.attrs["mfrmpy_selection"] = rule
+    for target in ("scores", "matched_severity", "severity"):
+        q = compare(data, target=target)
+        row = q.evidence.loc["Median"]
+        assert q.status == ("descriptive" if target == "scores" else "withheld")
+        assert row.Estimate == .5 and row.Use == "descriptive" and row.Reason == reason
+        assert q.evidence[["Lower", "Upper", "SE"]].isna().all().all()
+        assert q.evidence.Selection.eq(rule).all() and "Observed matches only" in q.summary
+        assert q.less_severe_reader is None
+        assert "MedianScoreGap" not in q.details["pair_evidence"]
+    if rule != "unknown":
+        with pytest.raises(ValueError, match="conflicts"):
+            compare(data, selection="planned")
+
+
+def test_return_counts_follow_planned_keys_even_if_another_pair_replaces_them(tmp_path):
+    data = mf.load_example()
+    first = data.iloc[0]
+    both = data.Person.eq(first.Person) & data.Task.eq(first.Task) & data.Criterion.eq(first.Criterion)
+    both &= data.Rater.isin(["R1","R2"])
+    changed = data.copy()
+    changed.loc[both, "Criterion"] = "Unscheduled"
+    q = compare(changed, target="scores", planned_assignments=data.drop(columns="Score"))
+    assert q.coverage.loc["Marks"].tolist() == [240,240,240,240,240,239]
+    assert q.coverage.loc["People"].tolist() == [30]*6
+    assert q.coverage.loc["Works"].tolist() == [60]*6
+    assert q.reasons == ("reconcile_roster",)
+    assert "Returned 239 of 240" in q.summary and "2 missing" in q.summary and "2 unplanned" in q.summary
+    assert pd.isna(q.evidence.loc["Median","Lower"])
+    q.evidence.to_csv(tmp_path/"evidence.csv")
+    restored = pd.read_csv(tmp_path/"evidence.csv").iloc[0]
+    assert (restored.MatchedMarks, restored.PlannedMatches, restored.CompletedMatches) == (240,240,239)
+    assert restored.ComparisonReasons == "reconcile_roster"
+
+
+def test_shared_people_shared_work_and_matched_criteria_are_different():
+    data = mf.load_example()
+    data = data[data.Rater.isin(["R1", "R2"])]
+    left = data.Rater == "R1"
+    task = data.Task == "Task1"
+    odd = data.Person.str[1:].astype(int).mod(2).eq(1)
+    cross = data[left == (odd == task)]
+    q = compare(cross, target="scores", planned_assignments=cross.drop(columns="Score"))
+    assert q.coverage.loc["People"].tolist() == [30,30,30,0,0,0]
+    assert q.coverage.loc["Works"].tolist() == [30,30,0,0,0,0]
+    assert q.reasons == ("no_matches",) and "additive design links" in q.summary
+    confounded = compare(data[left == task], target="scores")
+    assert "unsupported" in confounded.reasons and "additive design links" not in confounded.summary
+    part = data[left == data.Criterion.eq("Content")]
+    by_mark = compare(part, target="scores")
+    assert by_mark.coverage.at["Works","Shared"] == 60
+    assert by_mark.coverage.at["Works","Matched"] == 0
+    assert by_mark.coverage.at["Marks","Matched"] == 0 and by_mark.status == "withheld"
+    assert by_mark.coverage[["Planned","Completed"]].isna().all().all()
+
+
+def test_unknown_denominator_and_zero_returns_are_not_interchangeable():
+    data = mf.load_example()
+    plan = data.drop(columns="Score")
+    q = compare(data.iloc[:0], target="scores", planned_assignments=plan)
+    assert {"reconcile_roster", "no_matches"} <= set(q.reasons)
+    assert q.coverage.loc["Marks"].tolist() == [0,0,0,0,240,0]
+    assert q.status == "withheld" and "Matched score gap unavailable" in q.summary
+    subset = data[data.Rater.ne("R2") | data.Task.eq("Task1")]
+    q = compare(subset, target="scores")
+    assert q.coverage.loc["Marks"].iloc[:4].tolist() == [240,120,120,120]
+    assert pd.isna(q.coverage.at["Marks","Planned"])
+    assert "selection_unconfirmed" in q.reasons and q.evidence.loc["Median","Estimate"] == .375
+    assert pd.isna(q.evidence.loc["Median","Lower"])
+    rev = compare(subset.iloc[::-1], ("R2","R1"), target="scores")
+    assert rev.coverage.loc["Marks"].iloc[:4].tolist() == [120,240,120,120]
+    assert rev.evidence.loc["Median","Estimate"] == -.375
+
+
+def test_repeated_keys_do_not_recover_an_observed_median_and_labels_are_normalized():
+    data = mf.load_example()
+    q = compare(pd.concat([data,data.iloc[:1]]), target="scores", selection="quota")
+    assert {"repeated_cells", "fixed_quota"} <= set(q.reasons)
+    assert q.status == "withheld" and pd.isna(q.evidence.loc["Median","Estimate"])
+    q = compare(data, (" R1 ", "R2  "))
+    assert q.difference == ("R1","R2") and q.less_severe_reader == "R1"
+    assert q.evidence.FirstReader.eq("R1").all() and q.evidence.SecondReader.eq("R2").all()
+
+
+def test_exact_zero_with_different_criterion_counts_and_a_small_real_gap():
+    def panel(change):
+        return pd.DataFrame([
+            (str(person), work, str(c), r, 2+(gap if c==0 and r=="R1" else 0))
+            for person in range(11)
+            for work, n, gap in (("a",3,-1), ("b",6,-1), ("c",2,1+change))
+            for c in range(n) for r in ("R1","R2")
+        ],columns=["Person","Task","Criterion","Rater","Score"])
+    for change in (-1,0,1):
+        q = compare(panel(change), target="scores")
+        assert q.evidence.loc["Median","Estimate"] == change/6
+        assert ("No median gap" in q.summary) == (change == 0)
+        assert ("scored higher" in q.summary) == (change != 0)

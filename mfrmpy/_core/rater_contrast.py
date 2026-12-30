@@ -552,8 +552,15 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
                                      score, rater, pair, planned, hold)
     if group is None:
         paired = {} if compare_methods and not custom and not across and work_facets is not None else None
+        counts = {} if work_facets is not None else None
         info = pair_review.inspect(ratings, scores, rater, pair, work_facets, person,
-                                   allocation=allocation, paired=paired)
+                                   allocation=allocation, paired=paired, counts=counts, planned=planned)
+        if counts is not None:
+            result["match_counts"] = counts
+            # An observed sample statistic survives a selection hold. Never restore
+            # a bound, a coded-scale point gap or a comparison on repeated keys.
+            if hold and not scale and "MedianScoreGap" in info:
+                result["observed_median"] = info["MedianScoreGap"]
         if hold or scale:
             for k in ("MedianScoreGap", "MedianLower", "MedianUpper"):
                 info.pop(k, None)

@@ -2,6 +2,20 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev56
+
+- Read `compare_raters(...).coverage` to separate shared people, works and
+  matched marks. Planned and completed counts use the original assignment
+  keys. Reader labels in the result follow the validated order.
+- With score selection, quotas or an unknown rule, a valid sample median
+  stays descriptive. Population bounds and severity remain on hold.
+  The comparison now suppresses median bounds for unresolved matching
+  or a roster discrepancy. See [the example](docs/python_library.md#what-was-actually-paired).
+- Work and person means are kept as fractions through the median. Exact
+  cancellation can remove an apparent direction due only to rounding.
+  Logit estimators are unchanged. For the previous reporting rules use
+  the archived dev55 wheel.
+
 ### 0.5.0.dev55
 
 - Use `compare_raters` for one prespecified question. The evidence table

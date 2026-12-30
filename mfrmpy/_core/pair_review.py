@@ -1,7 +1,8 @@
 """Evidence independent of the additive calibration. Never infer a work ID from a row count."""
 from collections import defaultdict
+from fractions import Fraction
 from itertools import combinations
-from statistics import median, fmean
+from statistics import median
 
 from scipy.stats import binom
 
@@ -70,7 +71,36 @@ def concentration(gaps):
     return dict(info, DependenceP=p, DependenceCheck="flag" if p <= .05 else "no_flag")
 
 
-def inspect(rows, scores, facet, pair, work, unit, level=.95, *, common_steps=True, allocation="unknown", paired=None):
+def _counts(cells, common, people, works, pair, positions, planned, columns):
+    """Intersect full keys before counting distinct people or performances."""
+    a, b = pair
+
+    def units(keys):
+        return ({key[0] for key in keys},
+                {(key[0], *(key[i+1] for i in positions)) for key in keys}, keys)
+
+    requested = completed = (None, None, None)
+    if planned is not None:
+        expected = {a: set(), b: set()}
+        for label, *key in planned[columns].itertuples(index=False, name=None):
+            if label in expected:
+                expected[label].add(tuple(key))
+        both = expected[a] & expected[b]
+        requested = tuple(map(len, units(both)))
+        completed = tuple(map(len, units(both & common)))
+    matched = units(common)
+
+    def row(source, shared, i):
+        return dict(First=len(source[a]), Second=len(source[b]), Shared=len(shared),
+                    Matched=len(matched[i]), Planned=requested[i], Completed=completed[i])
+
+    return {"People": row(people, people[a] & people[b], 0),
+            "Works": row(works, works[a] & works[b], 1),
+            "Marks": row(cells, common, 2)}
+
+
+def inspect(rows, scores, facet, pair, work, unit, level=.95, *, common_steps=True,
+            allocation="unknown", paired=None, counts=None, planned=None):
     """Use all fitted non-target levels for matches, a declared subset for works."""
     others = [col for col in rows if col not in ("Person", facet)]
     if allocation not in ("unknown", "independent", "ability") or (work is None and allocation != "unknown"):
@@ -100,6 +130,9 @@ def inspect(rows, scores, facet, pair, work, unit, level=.95, *, common_steps=Tr
             works[name].add((person, *(rest[i] for i in positions)))
     a, b = pair
     common = cells[a].keys() & cells[b].keys()
+    if counts is not None:
+        counts.update(_counts(cells, common, people, works, pair, positions, planned,
+                              [facet, "Person", *others]))
     ids = people[a] & people[b]
     info = dict(SharedIDs=len(ids), MatchedCells=len(common),
                 MatchedIDs=len({k[0] for k in common}), WorkKey="undeclared",
@@ -142,19 +175,21 @@ def inspect(rows, scores, facet, pair, work, unit, level=.95, *, common_steps=Tr
         # One contribution per independent ID, even with unequal numbers of works or criteria.
         by_work = defaultdict(list)
         for k in sorted(common):
-            by_work[k[0], tuple(k[i+1] for i in positions)].append(float(cells[a][k])-float(cells[b][k]))
+            by_work[k[0], tuple(k[i+1] for i in positions)].append(int(cells[a][k])-int(cells[b][k]))
         if common_steps:
             info.update(concentration(by_work))
         if info.get("DependenceCheck") == "flag":
             info["Review"] = "within_work_dependence"
         by_id = defaultdict(list)
+        # A rounded work mean can turn an exact tie into a directional claim.
+        # Keep the integer grade sums and both averages exact through the median.
         for (person, _), gaps in by_work.items():
-            by_id[person].append(fmean(gaps))
-        values = [fmean(v) for v in by_id.values()]
-        info["MedianScoreGap"] = median(values)
+            by_id[person].append(Fraction(sum(gaps)) / len(gaps))
+        values = [sum(v) / len(v) for v in by_id.values()]
+        info["MedianScoreGap"] = float(median(values))
         limits = median_interval(values, level)
         if limits:
-            info.update(MedianLower=limits[0], MedianUpper=limits[1])
+            info.update(MedianLower=float(limits[0]), MedianUpper=float(limits[1]))
     return info
 
 

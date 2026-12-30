@@ -60,6 +60,61 @@ An unavailable primary analysis stays unavailable even if another interval
 looks decisive. No result certifies a reader or establishes a formal test.
 
 
+### What was actually paired?
+
+In `answer.coverage`, read the rows for **People**, **Works** and **Marks**.
+`First` and `Second` follow the requested reader order. `Shared` counts the
+units both readers graded. `Matched` requires at least one identical person,
+work and remaining facet combination. For instance, two readers can see
+the same writers on different tasks, or score different criteria on the
+same essay. Neither creates a matched mark. The full additive design may
+still link the readers. See `answer.details["status"]` for that separate check.
+
+Use a work key that distinguishes attempts or versions. Include all its
+columns in `facets`. The software cannot infer whether two recordings with
+the same ID are the same performance. Repeated keys count once for auditing
+and block a direct comparison of ambiguous grades.
+
+```python
+import mfrmpy as mf
+
+full = mf.load_example()
+plan = full.drop(columns="Score")  # synthetic assignment before any loss
+answer = mf.compare_raters(
+    full.iloc[1:], person="Person", score="Score", facets=["Rater","Task","Criterion"],
+    rater="Rater", difference=("R1","R2"), work_facets=["Task"],
+    rating_min=0, rating_max=5, planned_assignments=plan,
+)
+print(answer)
+print(answer.coverage)
+```
+
+Here 239 of 240 planned pairs of marks were completed. Both readers
+still share 30 people and 60 works. In a real study use the original
+assignment register. A plan reconstructed from returns hides omissions.
+`Planned` counts units with at least one planned pair. `Completed` counts
+units with at least one of those exact pairs returned. An unplanned
+replacement never completes a different pair. Without a plan both fields
+are missing. These counts describe the supplied roster, not the size of
+a source population. Inspect `answer.details["plan"]["missing"]` and
+`["unplanned"]` for the actual keys. The full roster includes other
+readers, so missing ratings and missing *pairs* can differ.
+
+With `selection="score"`, `"quota"` or `"unknown"`, the comparison keeps a
+valid observed gap for that subset. It withholds population bounds and
+severity even if all recorded scores are present. With a missing return,
+an unplanned rating, an allocation concern, similar profiles under review
+or unresolved partial matching, the comparison also holds the median
+bounds. With fewer than six matched people no finite 95% median bounds
+are available. A complete file alone cannot verify sampling. The default
+for complete pairs still assumes symmetric retention. After CSV import
+supply the sampling rule again. See [selection assumptions](#decide-whether-a-comparison-can-be-used).
+
+Keep the comparison table with the summary. The `Median` row records its
+own reason and `ComparisonReasons` records all checks. `details` retains the
+underlying audit, whose unqualified order statistics may still be present.
+Use the comparison table for reporting. Native `fit()` output is separate.
+
 [Choose an extension by question](#choose-an-extension-by-question) for worked studies.
 
 For multiple experiments, wide criterion columns or ratings on different
@@ -175,7 +230,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev55-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev56-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -192,7 +247,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev55` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev56` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -215,7 +270,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev55-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev56-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -533,7 +588,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev55.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev56.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.

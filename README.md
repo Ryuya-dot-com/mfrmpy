@@ -56,7 +56,8 @@ errors, request the full model explicitly.
 answer = mf.compare_raters(ratings, **pair_settings, target="severity",
                            reader_errors="independent")
 print(answer)
-print(answer.evidence)
+print(answer.coverage)
+print(answer.evidence[["Role", "Unit", "Estimate", "SE", "Lower", "Upper", "Use"]])
 ```
 
 Positive values in this comparison mean higher scores by R1. The MML
@@ -68,9 +69,15 @@ Use [rubric review](docs/python_library.md#review-prompts-and-rubric-boundaries)
 or [workshop planning](docs/python_library.md#choose-a-scoring-workshop-focus)
 for training. Experimental reference and pilot analyses require separate designs.
 
+If a second grade was requested only after a low first mark, set
+`selection="score"`. The median then describes just the observed matches.
+The comparison holds population bounds and severity. To check what was
+actually returned, pass the original score-free `planned_assignments` and
+[read the matching counts](docs/python_library.md#what-was-actually-paired).
+
 ## Development preview
 
-This checkout is `0.5.0.dev55`. [Install the local preview](docs/python_library.md#choose-dependencies-for-your-analysis)
+This checkout is `0.5.0.dev56`. [Install the local preview](docs/python_library.md#choose-dependencies-for-your-analysis)
 in a fresh environment. A folder containing only a wheel needs the filename.
 Use `python -m pip install .` only inside the source directory with `pyproject.toml`.
 The [guide](docs/python_library.md#where-to-start) covers other designs,
@@ -102,7 +109,7 @@ See the [migration examples](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1
 
 ## Quick start
 
-Use the local preview `0.5.0.dev55` for the work key, matched score summary
+Use the local preview `0.5.0.dev56` for the work key, matched score summary
 and CSV reader below. For version 0.4.1 follow the
 [stable quick start](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/README.md#quick-start).
 
@@ -137,7 +144,7 @@ print(analysis)
 
 ```text
 All facets are connected (960 valid ratings, 100.0% cell density). Rater R1 − R2 · direct · 30 shared IDs. Check the fitted interval and its permitted use. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
-RSM · MML · 30 persons · 960 ratings · mfrmpy 0.5.0.dev55
+RSM · MML · 30 persons · 960 ratings · mfrmpy 0.5.0.dev56
 Rater (4), Task (2), Criterion (4)
 30 shared IDs. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
 R1 scored higher on matched work. Median paired score gap per ID, first minus second: 0.5 [0.25, 0.875] points. Check independent sampling of IDs.
@@ -232,7 +239,7 @@ PDF, SVG and HTML, stay on the same version. Next to the local preview
 wheel, run the following command in your activated environment.
 
 ```bash
-python -m pip install "./mfrmpy-0.5.0.dev55-py3-none-any.whl[figures]"
+python -m pip install "./mfrmpy-0.5.0.dev56-py3-none-any.whl[figures]"
 ```
 
 Add `word` inside the brackets for editable Word tables. Bayesian models

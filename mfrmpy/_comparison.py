@@ -6,6 +6,7 @@ from typing import Literal
 import pandas as pd
 
 from ._core.rater_contrast import check_rater_contrast
+from ._rubric import selection_rule
 from ._core.interval_reporting import brief_number, interval_text
 
 
@@ -21,11 +22,19 @@ class RaterComparison:
     evidence: pd.DataFrame
     details: dict
 
+    @property
+    def coverage(self) -> pd.DataFrame:
+        """Distinct units in reader order. Completed counts only the exact planned matches returned."""
+        return pd.DataFrame.from_dict(self.details["match_counts"], orient="index").astype("Int64")
+
     def __repr__(self):
         return self.summary
 
 
 _ADVICE = {
+    "unsupported": "The observed assignment does not identify this difference. Check shared work and confounding.",
+    "common_location_only": "Identification would require common population locations. Review the allocation.",
+    "audit_size_limit": "The design check exceeded its size limit. Identification is unresolved.",
     "reader_errors": "Check blind independent scoring before interpreting severity.",
     "reconcile_roster": "Check missing or unexpected ratings against the planned roster.",
     "allocation_review": "Review how the two readers were assigned.",
@@ -65,6 +74,57 @@ def _row(name, scope, value, se, lo, hi, use, reason="", *, scores=False):
                 Estimate=value, SE=se, Lower=lo, Upper=hi, Use=use, Reason=reason or "")
 
 
+def _scores(audit):
+    info = audit["pair_evidence"]
+    gap = info.get("MedianScoreGap", audit.get("observed_median"))
+    counts = audit["match_counts"]["Marks"]
+    unmatched = counts["First"] + counts["Second"] != 2 * counts["Matched"]
+    plan = audit.get("plan", {})
+    reasons = []
+    if plan.get("missing") or plan.get("unplanned") or audit["excluded_rows"]:
+        reasons.append("reconcile_roster")
+    if info["AllocationHold"] and info["MatchedCells"]:
+        reasons.append("allocation_review")
+    if block := selection_rule(audit.get("selection"), unmatched and gap is not None):
+        reasons.append(block)
+    if info.get("ProfileCheck") and info["Review"] != "identical_profiles":
+        reasons.append("profile_review")
+    if gap is None:
+        if not info["MatchedCells"]:
+            reasons.append("no_matches")
+        reasons.append(info["Review"])
+    # Separate the observed median from population bounds and the logit decision.
+    reason = info["Review"] if gap is None else (reasons[0] if reasons else "")
+    if gap is not None and not reason and "MedianLower" not in info:
+        reason = "few_matched_people"
+    row = _row("Median", "Per-person matched gap", gap, None,
+               None if reason else info["MedianLower"], None if reason else info["MedianUpper"],
+               "descriptive" if gap is not None else "withheld", reason, scores=True)
+    return row, reasons
+
+
+def _support_lines(audit):
+    info = audit["pair_evidence"]
+    marks = audit["match_counts"]["Marks"]
+    lines = []
+    if (info["SharedIDs"] != info["MatchedIDs"] or info["SharedWorks"] != info["MatchedWorks"]
+            or marks["First"] != marks["Matched"] or marks["Second"] != marks["Matched"]):
+        lines.append(f"People in common {info['SharedIDs']} · shared works {info['SharedWorks']} "
+                     f"({info['WorkKey']}) · unmatched marks in reader order "
+                     f"{marks['First']-marks['Matched']} and {marks['Second']-marks['Matched']}.")
+    if "plan" in audit:
+        plan = audit["plan"]
+        lines.append(f"Returned {marks['Completed']} of {marks['Planned']} planned pairs of marks. "
+                     f"Full roster · {len(plan['missing'])} missing · {len(plan['unplanned'])} unplanned.")
+    if audit["excluded_rows"]:
+        lines.append(f"Excluded input rows {audit['excluded_rows']}. Check the original records.")
+    if not info["MatchedCells"] and audit["status"] == "observed":
+        lines.append("The additive design links the readers. There is no direct same-condition comparison.")
+    if info["Review"] == "repeated_cells":
+        lines.append("Counts refer to distinct keys. A repeated key does not identify a unique grade.")
+    return lines
+
+
 def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], score: str,
                    rater: str, difference: Sequence[str], work_facets: Sequence[str],
                    rating_min: int, rating_max: int,
@@ -76,6 +136,8 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     """Compare two readers in the order given. Positive means higher scores by the first.
 
     scores gives the median matched grade gap per person, without fitting.
+    Read coverage for matches at each level. With selective retention the
+    median describes the observed subset only and has no population bounds.
     severity uses all ratings in a common normal population (estimated-SD MML),
     with JMLE and matched comparisons as sensitivity checks. matched_severity
     conditions on paired grades and deletes whole people for uncertainty.
@@ -96,22 +158,13 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
         work_facets=work_facets, rating_min=rating_min, rating_max=rating_max,
         allocation=allocation, selection=selection, planned_assignments=planned_assignments,
         compare_methods=("paired" if target == "matched_severity" else True) if run else False)
-    a, b = difference
+    a, b = (term["rater_level"] for term in audit["contrast_weights"])
     info = audit["pair_evidence"]
-    gap = info.get("MedianScoreGap")
-    plan = audit.get("plan", {})
-    reasons = []
-    if plan.get("missing") or plan.get("unplanned") or audit["excluded_rows"]:
-        reasons.append("reconcile_roster")
-    if audit.get("hold_reason"):
-        reasons.append(audit["hold_reason"])
-    if info.get("ProfileCheck") and info["Review"] != "identical_profiles":
-        reasons.append("profile_review")
-    if gap is None and not reasons:
-        reasons.append(info["Review"])
-    rows = [_row("Median", "Per-person matched gap", gap, None, info.get("MedianLower"),
-                 info.get("MedianUpper"), "descriptive" if gap is not None else "withheld",
-                 reasons[0] if reasons else "", scores=True)]
+    observed, reasons = _scores(audit)
+    gap = observed["Estimate"]
+    rows = [observed]
+    if audit["status"] != "observed" and (run or gap is None):
+        reasons.append(audit["status"])
     primary = {"scores":"Median", "severity":"MML", "matched_severity":"Paired"}[target]
     if severity and not run:
         reasons.append("reader_errors")
@@ -133,6 +186,14 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
         rows.append(_row(primary, "Full roster, normal population" if primary == "MML"
                          else "Matched conditional contrast", None, None, None, None, "withheld", "reader_errors"))
     evidence = pd.DataFrame(rows).set_index("Method")
+    evidence["FirstReader"] = a
+    evidence["SecondReader"] = b
+    evidence["MatchedPeople"] = info["MatchedIDs"]
+    evidence["MatchedWorks"] = info["MatchedWorks"]
+    evidence["MatchedMarks"] = info["MatchedCells"]
+    evidence["PlannedMatches"] = audit["match_counts"]["Marks"]["Planned"]
+    evidence["CompletedMatches"] = audit["match_counts"]["Marks"]["Completed"]
+    evidence["Selection"] = audit.get("selection") or "undeclared"
     evidence["PositiveMeans"] = f"{a} scores higher than {b}"
     evidence["Role"] = ["primary" if key == primary else "context" if key == "Median" else "sensitivity"
                         for key in evidence.index]
@@ -158,12 +219,20 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     counts = (f"{people} matched {'person' if people == 1 else 'people'} · "
               f"{works} {'work' if works == 1 else 'works'} · "
               f"{marks} matched {'mark' if marks == 1 else 'marks'}")
-    lines = [f"{a} vs {b} · {counts}"]
-    if gap is not None:
+    lines = [f"{a} vs {b} · {counts}", *_support_lines(audit)]
+    if gap is None:
+        lines.append("Matched score gap unavailable.")
+    else:
         phrase = f"{a} scored higher" if gap > 0 else f"{b} scored higher" if gap < 0 else "No median gap"
         signed_gap = f"{gap:+g}" if gap else "0"
         unit = "point" if abs(gap) == 1 else "points"
         lines.append(f"{phrase} on matched work (median per-person gap {signed_gap} {unit}, {a} minus {b}).")
+        if observed["Reason"] == "few_matched_people":
+            lines.append("Fewer than six matched people. No finite 95% median bounds.")
+        elif observed["Reason"]:
+            lines.append("Observed matches only. Hold the population median bounds.")
+        elif not severity:
+            lines.append("Median bounds require independently sampled people with representative matches.")
     if severity and not available and main.Reason and main.Reason not in reasons:
         lines.append(f"{primary} unavailable. {main.Reason}")
     if severity and available:

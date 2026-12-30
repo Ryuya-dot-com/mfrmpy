@@ -2,6 +2,16 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev59
+
+- [Count people with one rating](docs/python_library.md#when-most-people-have-one-rating)
+  before choosing a method. The conditional likelihood skips single marks
+  before creating nuisance columns. The default estimator is unchanged.
+- `analysis.jmle_bias_check()` partitions the point adjustment at the
+  original fit. `refit_repeated=True` requests a separate sensitivity
+  calculation for planned multiple-rating records. Existing calls keep
+  the original estimates and intervals. [TAM comparison and limits](docs/analysis_scope.md#single-ratings-and-sign-reversals)
+
 ### 0.5.0.dev58
 
 - [Check ratings per person and choose a primary estimator](docs/python_library.md#short-person-records).

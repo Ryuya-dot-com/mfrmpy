@@ -6,7 +6,7 @@ import pandas as pd
 
 from ._category_design import category_design as _category_design
 from ._core import anchor_sensitivity, basic_analysis, desktop_analysis, jmle_boundary, output_qualification, project, rater_dff
-from ._core.jmle_bias import length_summary, record_lengths
+from ._core.jmle_bias import length_summary, record_lengths, support, support_text
 from ._core import interval_reporting, measure_reporting, mml_support, plot_selection, table_selection
 from ._core.figure_presentation import DEFAULT_PRESENTATION as _DEFAULT_PRESENTATION
 
@@ -128,6 +128,12 @@ class Analysis(dict):
                        if cfg["method"] == "JMLE" else
                        "Check the normal population assumption and how ratings were assigned.")
             lines.append(f"{length_summary(counts)} {caution}")
+            if counts["minimum"] == 1:
+                prep = result["prep"]
+                records = support(prep["data"], prep["data"].Score, prep["rating_min"], prep["rating_max"])
+                lines.append(support_text(records))
+                if cfg["method"] == "JMLE" and cfg["model"] == "RSM" and records["InteriorSingleRatingPeople"]:
+                    lines.append("Single ratings can change the shared steps and the first-order adjustment.")
         if cfg.get("model") == "PCM":
             lines.append(f"Separate steps by {cfg['step_facet']} · "
                          'see tables("steps") for centered offsets in logits.\n'
@@ -234,14 +240,20 @@ class Analysis(dict):
             cell_facet=cell_facet, planned_assignments=planned_assignments,
             important_difference=important_difference, interval_level=interval_level, min_ratings=min_ratings))
 
-    def jmle_bias_check(self):
+    def jmle_bias_check(self, *, refit_repeated: bool = False) -> pd.DataFrame:
         """Check first-order point shifts for requested unanchored RSM contrasts.
 
-        Uses the same orientation as tables("intervals"). No refit, SE or
-        limits for adjusted estimates. Bias can remain with short records.
+        Contributions partition the shift at the full fit. With planned
+        selection, refit_repeated=True also recalibrates on people with
+        multiple marks. The subset is a separate sensitivity analysis.
+        Both use the orientation in tables("intervals"). No adjusted SE
+        or limits. A reversal indicates instability.
         """
-        from ._core.jmle_bias import check
-        return check(self, self.tables("intervals"))
+        from ._core.jmle_bias import check, repeat_check
+        if not isinstance(refit_repeated, bool):
+            raise ValueError("refit_repeated must be True or False")
+        full = check(self, self.tables("intervals"))
+        return repeat_check(self, full) if refit_repeated else full
 
     category_design = _category_design
 
@@ -396,6 +408,8 @@ class Analysis(dict):
                 ("Use", "Exploratory only. Formal tests are unsupported.")]
         if cfg.get("method") in {"JMLE", "MML"} and (counts := record_lengths(prep["data"])):
             rows.extend((key.title()+"RatingsPerPerson", f"{value:g}") for key, value in counts.items())
+            records = support(prep["data"], prep["data"].Score, prep["rating_min"], prep["rating_max"])
+            rows.extend((key, str(value)) for key, value in records.items())
         if "jmle_point_check" in cfg:
             rows.append(("JMLEPointCheck", cfg["jmle_point_check"]))
             if "jmle_objective_tolerance" in cfg:

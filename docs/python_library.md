@@ -141,6 +141,70 @@ leave no interval. No alternative model is selected automatically.
 `fit(method="CML")` is unavailable. The conditional comparison supplies
 no person measures. [Simulation results and limits](analysis_scope.md#short-record-bias)
 
+### When most people have one rating
+
+First count **people**. A person with two grades on one essay has
+multiple ratings but may have just one reader. Inspect the matched
+work and the assignment record separately. In `check_design`, read
+`record_support` and `estimator_guidance` for the requested pair.
+
+* A single mark gives just one possible pattern at its total. Such people
+  add nothing to the conditional comparison. Check whether enough linked
+  work remains. Select CML only if the assumptions above are defensible.
+* When assignment is ignorable and one normal population is plausible,
+  estimated-SD MML can use the single marks. If stronger writers go to
+  stricter readers, the population comparison can even point the wrong way.
+  With unknown assignment, describe matched scores and check the roster.
+* In an unanchored JMLE rating scale model a single **interior** mark
+  can affect the shared steps and, through them, a reader contrast.
+  Endpoint-only people leave the calibration. Use the following check
+  when a joint calibration is needed.
+
+This constructed stress case has 17 two-reader records and 40 one-reader
+records. It illustrates a failure of the first-order approximation.
+In real data, declare planned selection and independent allocation only
+when the design supports those statements.
+
+```python
+import mfrmpy as mf
+import pandas as pd
+
+pairs = [(0, 1), (0, 1), (1, 0), (1, 1), (1, 1), (1, 1),
+         (1, 2), (1, 2), (2, 1), (2, 2), (2, 2), (2, 2),
+         (2, 3), (2, 3), (3, 2), (0, 2), (1, 3)]
+shared = [(i, r, x) for i, pair in enumerate(pairs) for r, x in zip("AB", pair)]
+single = [(100+i, "AB"[i % 2], 1+(i//2) % 2) for i in range(40)]
+ratings = pd.DataFrame(shared + single, columns=["Person", "Rater", "Score"])
+columns = dict(person="Person", facets=["Rater"], score="Score", rating_min=0, rating_max=3)
+request = dict(facet="Rater", difference=("A", "B"), work_facets=[], allocation="independent")
+fixed = mf.fit(ratings, **columns, method="JMLE", outputs=[], selection="planned",
+               interval_requests=[request])
+result = fixed.jmle_bias_check(refit_repeated=True)
+print(result.T)
+```
+
+Read all values in native A minus B severity logits, positive for a
+stricter A. Ordinary JMLE gives +2.782. The change of −4.462 comprises
+−3.807 from single ratings and −0.654 from multiple ratings, up to
+rounding. The adjusted point is −1.680. **Leave direction open.**
+
+`SingleRatingContribution` and `MultipleRatingContribution` split one
+calculation at the original fit. Only `refit_repeated=True` fits another
+model. On the 17 remaining people, `RepeatJMLE` is +1.954 and
+`RepeatAdjustedJMLE` is +0.762. Removing people changes the fitted
+steps, information and potentially the population. Specify this check
+before seeing the sign. Never select the sample that gives a preferred
+direction. Neither adjusted point has an interval.
+
+The optional refit requires planned selection, no excluded rows, numeric
+grades, all original facet levels and the same unanchored unit-weight
+model described in [the bias check](analysis_scope.md#short-record-bias).
+It preserves the requested contrasts, signs, iteration cap and tolerance.
+Read `RepeatUse` and `RepeatReason` separately from `Use` and `Reason`.
+A subset result cannot release a held original contrast. For
+`compare_raters` the contribution columns follow the higher-score
+direction of the evidence table. [Real data, TAM and simulations](analysis_scope.md#single-ratings-and-sign-reversals)
+
 ### What was actually paired?
 
 In `answer.coverage`, read the rows for **People**, **Works** and **Marks**.
@@ -311,7 +375,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev58-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev59-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -328,7 +392,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev58` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev59` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -351,7 +415,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev58-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev59-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -674,7 +738,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev58.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev59.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -7325,7 +7389,9 @@ differences. Missing observed overlap cannot be supplied by a planned roster.
 ### Public output API
 
 For a requested ordinary JMLE contrast, `analysis.jmle_bias_check()`
-returns a separate point-sensitivity table without refitting. For
+returns a separate point-sensitivity table. By default it uses the
+original fit. Pass `refit_repeated=True` to request a
+[second calibration](#when-most-people-have-one-rating). For
 `compare_raters` only the severity target accepts `estimator`. See
 [short records](#short-person-records) for the sign conventions.
 

@@ -186,7 +186,8 @@ def _information(cfg, params, data, loss, expansion, rank, *, point=False, adjus
             return None, "unidentified_calibration"
         if (len(data)*(k+1)+len(active))*root.shape[1] > design_rank.MAX_DENSE_CELLS:
             return None, "audit_size_limit"
-        return shift(X[:, active], X[:, n:], p.reshape(len(data), k), variance, cross, root)
+        single = ~data.Person.duplicated(keep=False).to_numpy()
+        return shift(X[:, active], X[:, n:], p.reshape(len(data), k), variance, cross, root, single)
     return (n, root), "provided"
 
 

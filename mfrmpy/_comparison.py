@@ -5,7 +5,7 @@ from typing import Literal
 
 import pandas as pd
 
-from ._core.jmle_bias import length_summary
+from ._core.jmle_bias import length_summary, support_text
 from ._core.rater_contrast import check_rater_contrast
 from ._rubric import selection_rule
 from ._core.interval_reporting import brief_number, interval_text
@@ -242,10 +242,15 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
         evidence.loc["JMLE", "SensitivityPointOnly"] = -bias["AdjustedJMLE"]
         evidence.loc["JMLE", "AdjustmentUse"] = bias["Use"]
         evidence.loc["JMLE", "AdjustmentReason"] = bias["Reason"]
+        evidence.loc["JMLE", "SingleRatingContribution"] = -bias["SingleRatingContribution"]
+        evidence.loc["JMLE", "MultipleRatingContribution"] = -bias["MultipleRatingContribution"]
     lengths = audit.get("ratings_per_person")
     if lengths:
         for name, count in lengths.items():
             evidence[name.title()+"RatingsPerPerson"] = count
+    if target == "severity":
+        for name, count in audit["record_support"].items():
+            evidence[name] = count
     evidence["FirstReader"] = a
     evidence["SecondReader"] = b
     evidence["MatchedPeople"] = info["MatchedIDs"]
@@ -295,6 +300,14 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
             lines.append("Median bounds require independently sampled people with representative matches.")
     if target == "severity" and lengths:
         lines.append(length_summary(lengths))
+        records = audit["record_support"]
+        if note := support_text(records):
+            lines.append(note)
+            if conditional:
+                lines.append("People with one rating contribute no conditional information.")
+            elif run and records["InteriorSingleRatingPeople"]:
+                lines.append("Single ratings can move shared steps and the JMLE adjustment. "
+                             "Check sensitivity on a planned set of multiply rated people.")
         if conditional:
             n = audit.get("person_total", {}).get("informative_people")
             if n:

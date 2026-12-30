@@ -11,6 +11,14 @@ from ._core.rater_contrast import _observed_assignments
 def _terms(rows, scores, rater, pair, maximum):
     # The first free coordinate is severity A minus B. Fix one level of
     # each remaining facet and both endpoint category offsets to zero.
+    # One mark admits exactly one pattern. A task seen only on such
+    # records needs no nuisance column or enumeration budget.
+    repeated = rows.Person.duplicated(keep=False).to_numpy()
+    rows, scores = rows.loc[repeated], scores[repeated]
+    if rows.empty:
+        raise ArithmeticError("no_informative_totals")
+    if not set(pair).issubset(rows[rater].unique()):
+        raise ArithmeticError("rank_deficient")
     columns = [rater, *(c for c in rows if c not in ("Person", rater))]
     free = [(0, pair[0])]
     for j, col in enumerate(columns):
@@ -27,7 +35,7 @@ def _terms(rows, scores, rater, pair, maximum):
     for record in people.values():
         labels, observed = zip(*sorted(record))
         total = sum(observed)
-        if len(record) > 1 and 0 < total < len(record)*maximum:
+        if 0 < total < len(record)*maximum:
             strata[labels][total].append(observed)
     if not strata:
         raise ArithmeticError("no_informative_totals")

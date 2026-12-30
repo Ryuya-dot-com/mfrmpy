@@ -8,6 +8,8 @@
 
 ## マイルストーン
 
+**0.5.0.dev59　単独評定が多いときの評価者差**　[実行例と推定法の選び方](docs/python_library.md#when-most-people-have-one-rating)で、単独評定の人数、一次補正への寄与、複数評定の人だけでの再推定を区別します。共通段階を通じた補正の反転を確認し、通常JMLEと推定SDのMMLを[TAMでも照合](docs/analysis_scope.md#single-ratings-and-sign-reversals)しました。再推定は計画評定で明示した場合に限ります。真差ゼロで誤差が増えたため自動除外はしません。
+
 **0.5.0.dev58　少数評定での評価者差**　[推定前の選び方と実行例](docs/python_library.md#short-person-records)を追加。能力分布と割付を確認して推定SDのMMLを選ぶか、短い計画評定で個人合計に条件付けるかを事前に決めます。通常JMLEの一次補正は点の感度分析に限ります。[4条件での比較](docs/analysis_scope.md#short-record-bias)では2評定で過補正が残りました。既定の推定と区間を維持し、補正で向きが反転した場合は判断を保留します。
 
 **0.5.0.dev57　匿名化後の評価者差と推定精度**　JMLEの探索座標を対称にし、推定値・標準誤差・区間の可否を改名と並べ替えの前後で照合します。MMLでは評価者と段階の標準誤差に制約の係数を直接使います。モデルの仮定と区間の判定基準は維持します。旧版の固定SD区間は[保存点での再点検](docs/python_library.md#recheck-a-saved-fixed-sd-interval)が必要です。

@@ -250,6 +250,73 @@ It profiles remaining nuisance parameters, uses inverse conditional
 information for the SE and an approximate one-degree-of-freedom
 likelihood-ratio cutoff. Enumerating patterns does not give exact coverage.
 
+## Single ratings and sign reversals
+
+The first-order adjustment is a sum over observations. For a centered
+category design vector `z` and its probability `p`, each term contributes
+`I⁻¹ p z (z′ I⁻¹ z) / 2`, projected onto the requested contrast.
+The full information stays fixed in this decomposition. For a person
+with one grade, changing the reader effect can be offset by changing
+that person's free location. After eliminating that location the row has
+zero direct reader component. An interior grade can still affect the
+shared steps. The inverse information couples those steps to the reader
+effects. Conditional on the one grade's total, the pattern is fixed.
+
+We revisited five criteria in `sirt::data.ratings1` separately. Each had
+135 people, 89 with one mark and 46 with two or more, and seven readers.
+These 105 pair-by-criterion comparisons share observations. Planned
+selection and independent allocation were sensitivity assumptions.
+After raising the JMLE iteration cap from 400 to 4,000, four criteria
+gave 84 usable contrasts. The third criterion still failed the check.
+The adjusted point crossed zero 40 times. Relabeling and reordering
+preserved all reversal flags. A full-matrix calculation and numerical
+log-determinant derivatives reproduced the shifts.
+
+At the full fit, leaving out the single-mark terms removed all 40
+original reversals but introduced four others. Isolating the component
+transmitted by the steps gave 35 reversals, including 33 of the 40.
+The first step was between −8.04 and −7.53 logits. Its implied local
+change was +15.23 to +18.06. Changes this large make the linear
+approximation unreliable. A separate fit on the 46 people gave one
+reversal in 84. The true signs in this data set are unknown.
+
+**TAM 4.3-25.** With matching endpoint exclusions and `tam.jml`
+(version 3, `adj=0`, `bias=FALSE`), the largest absolute discrepancy
+from ordinary JMLE was 0.000017 logits across 84 contrasts. The remaining
+criterion reached the iteration cap. Turning on only TAM's bias option
+multiplied contrasts by 6/7 in this seven-column design, preserving signs.
+Its usual endpoint adjustment also changes the analysis. With a common
+normal population and estimated SD, the maximum gap between adaptive
+MML and `tam.mml` on 961 nodes was 0.000386 logits across all 105
+contrasts. This checks numerical agreement under specified assumptions.
+It cannot validate the assignment record or the first-order correction.
+
+**Simulated severity gap.** We held the assignment pattern fixed, drew
+conditionally independent grades on a 0–3 scale and shared random draws
+across four conditions with 500 replications each. For the ordinary
+condition the person SD was 1 and steps were −0.9, 0, 0.9. For wide steps
+the SD was 3 and steps were −3.6, 0, 3.6. Seven equally spaced severities
+gave a gap of +1.2 except in the last condition, where all were zero.
+
+| Condition | Both JMLE fits returned | Adjusted RMSE, all | Adjusted RMSE, multiple only | Reversals, all / multiple only | MML RMSE | CML RMSE |
+|---|---:|---:|---:|---:|---:|---:|
+| Ordinary | 500 | 0.396 | 0.397 | 0 / 0 | 0.374 | 0.430 |
+| Wide steps | 435 | 1.001 | 0.544 | 43 / 0 | 0.597 | 0.651 |
+| Wide, singles sorted by ability | 435 | 1.064 | 0.544 | 52 / 0 | held | 0.651 |
+| Wide, zero gap | 399 | 0.272 | 0.568 | 19 / 6 | 0.566 | 0.628 |
+
+RMSE uses returned points in logits. MML and CML used all 500 trials
+where shown. JMLE failures can select easier cases. Reversals compare
+adjusted and ordinary points on the same sample. At zero there is no
+true direction. With wide steps and a +1.2 gap, the multiple-rating
+refit reduced absolute error in 400 of 435 trials, with mean change
+−0.438 (Monte Carlo SE 0.022). At zero, error increased in 385 of 399.
+Sorting only the single ratings sent stronger writers to stricter
+readers. Full MML was held in every sorted trial. The multiple-rating
+data were identical across the two nonzero wide-step conditions.
+There is no general rule to drop single ratings or pick a method
+after inspecting signs. See the [worked example](python_library.md#when-most-people-have-one-rating).
+
 ## Assignment support for a rater comparison
 
 `check_rater_contrast` traces shared works and checks whether the observed

@@ -541,8 +541,9 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
         del obs
     del matrix
     if rating_min is not None:
-        from .jmle_bias import record_lengths
+        from .jmle_bias import record_lengths, support
         result["ratings_per_person"] = record_lengths(ratings)
+        result["record_support"] = support(ratings, scores, rating_min, rating_max)
         result["score_support"] = _score_support(ratings, scores, (rating_min, rating_max), levels, signs,
                                                  rater, group, weights, result["observation_estimable"])
     if planned is not None:
@@ -764,24 +765,30 @@ def _check_requested_pairs(result, requests, data, *, step_facet=None, **columns
 def _estimator_guidance(check, columns, step_facet):
     """Questions to settle before fitting a pair, independent of fitted effect sizes."""
     info = check["pair_evidence"]
+    from .jmle_bias import length_summary, support_text
+    counts = check["record_support"]
+    note = support_text(counts)
+    prefix = note + " " if note else ""
     if not check["ready"]:
-        return check["advice"]
+        return prefix + check["advice"]
     if check["excluded_rows"] or info.get("ProfileCheck") or info.get("DependenceCheck") == "size_limit":
-        return "Review excluded ratings and within-work dependence before choosing a model."
+        return prefix + "Review excluded ratings and within-work dependence before choosing a model."
     if info.get("AllocationHold") and info["Allocation"] == "unknown":
-        return "Readers saw different people. Check assignment before choosing a population model."
+        return prefix + "Readers saw different people. Check assignment before choosing a population model."
     guidance = ("Ability-based assignment. Hold the common-population MML comparison."
                 if info.get("AllocationHold") else
                 "Consider MML with estimated SD if one normal population and ignorable assignment are defensible.")
     lengths = check["ratings_per_person"]
-    from .jmle_bias import length_summary
     guidance += f" {length_summary(lengths)} With short records JMLE contrasts can be biased."
+    if counts["InteriorSingleRatingPeople"] and not step_facet:
+        guidance += (" Single ratings can alter shared steps and the JMLE adjustment."
+                     " Plan a sensitivity check on people with multiple ratings.")
     if (info["Review"] == "matched" and not step_facet and not check.get("rating_scale")
             and not check["anchors"] and not check["group_anchors"]
             and check["noncenter_facet"] == "Person" and all(check["facet_signs"][k] == -1 for k in columns["facets"])):
         k = int(columns["rating_max"])-int(columns["rating_min"])+1
         n = lengths["maximum"]
-        if n <= 16 and k**n <= 100_000:
+        if counts["NonExtremeRepeatedPeople"] and n <= 16 and k**n <= 100_000:
             guidance += (" For planned independent marks with shared steps and ignorable selection "
                          "within person totals, consider CML in compare_raters.")
-    return guidance
+    return prefix + guidance

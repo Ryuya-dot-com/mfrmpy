@@ -2,6 +2,25 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev58
+
+- [Check ratings per person and choose a primary estimator](docs/python_library.md#short-person-records).
+  `check_design` adds `estimator_guidance` for a requested pair with rubric
+  endpoints and a work key. `fit` retains the same defaults, estimates and
+  ordinary intervals. `summary()` includes the range and median record length.
+- `analysis.jmle_bias_check()` returns first-order sensitivity points
+  for eligible additive RSM contrasts. There are no adjusted SEs or limits.
+  A reversal now holds the overall reader direction. The ordinary JMLE
+  result and its interval remain available for inspection.
+- `compare_raters(..., target="severity")` retains estimated-SD MML as
+  primary and reports the adjustment separately. An allocation hold keeps
+  the MML coefficient in the audit table and omits it from the printed answer.
+  Explicit `estimator="CML"` conditions on person totals in short planned
+  records. It never substitutes a new primary analysis after a failed fit.
+  [See the comparison on simulated ratings](docs/analysis_scope.md#short-record-bias).
+  To reproduce the earlier table layout and decision rules, use the
+  archived dev57 wheel with the same roster, selection and fit settings.
+
 ### 0.5.0.dev57
 
 - [Check reader contrasts after anonymisation](docs/python_library.md#check-a-fit-after-relabelling-readers).

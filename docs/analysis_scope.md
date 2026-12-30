@@ -196,6 +196,60 @@ intervals without that evidence are withheld across tables and figures.
 Neither two-order agreement at the same fitted coordinates nor a successful
 optimizer proves continuous-integral accuracy or finite-sample coverage.
 
+## Short record bias
+
+For a [prespecified reader comparison](python_library.md#short-person-records),
+the target below is R3 minus R1 severity, positive for stricter scoring by R3.
+We simulated 60 independent people, three readers, four tasks and four
+categories under a shared-step additive RSM. Each pair shared eight people.
+A normal ability distribution generated the grades. Each row uses 500 samples.
+The four-mark condition reuses the dev57 samples. Follow-up conditions
+share random draws. Errors use returned estimates only.
+
+| Records and true gap | Ordinary JMLE | Adjusted JMLE point | Estimated-SD MML | Person-total CML |
+|---|---:|---:|---:|---:|
+| Four marks, +1.2 | +0.523 / 0.763 | −0.001 / 0.383 | +0.045 / 0.328 | +0.067 / 0.412 |
+| Four marks, zero | +0.005 / 0.525 | +0.003 / 0.368 | +0.009 / 0.304 | +0.004 / 0.388 |
+| Four marks, single-reader assignments sorted by ability, +1.2 | +0.487 / 0.751 | −0.014 / 0.400 | All held | +0.052 / 0.426 |
+| Two marks, +1.2 | +1.745 / 2.289 | −0.147 / 0.487 | +0.116 / 0.512 | +0.214 / 0.743 |
+
+Entries give mean signed error / root mean square error in logits.
+With two marks the counts were 495, 495, 496 and 497. On the common
+491 returns the respective root mean square errors were 2.298, 0.487,
+0.494 and 0.733. All other numerical entries used 500 returns. In the
+first condition adjustment increased absolute error in 136 samples.
+Its mean error had Monte Carlo SE 0.017. The near-zero average cannot
+establish unbiasedness. In the sorted case all common-population MML
+intervals were held for assignment review.
+
+Ordinary JMLE, MML and CML intervals contained +1.2 in 400, 480 and
+475 of 500 four-mark samples. For two marks the counts were 282/495,
+478/496 and 468/497. With zero true gap the intervals excluded zero in
+46, 32 and 32 of 500 cases. These are model-specific simulation results.
+They do not establish 95% coverage or a formal test. Shared errors,
+person-specific task effects and outcome selection require separate checks.
+
+**First-order point sensitivity.** For a canonical log likelihood
+`b'T − A(b)`, let `U = T − A'` and `I = A''`. A quadratic expansion of
+the score equation around the true parameter starts with `I⁻¹U`. Its
+second term is `−I⁻¹ D³A[I⁻¹U, I⁻¹U]/2`. With the model covariance
+`E[UU'] = I`, the resulting leading mean term is
+`−I⁻¹ grad(log det I)/2`. The implementation adds the opposite term at
+the ordinary solution, using the full joint information, including free
+person locations, in independent coordinates. This is a local expansion
+with fixed parameter dimension. With one nuisance parameter per person
+and short records, higher terms may remain large. This calculation does
+not maximize a penalized likelihood or justify reusing the ordinary SE.
+
+The sensitivity check requires an eligible contrast in an unanchored
+unit-weight additive RSM, free person locations, distinct cells and
+full structural rank after removing free endpoint-only persons.
+The conditional route instead normalizes the likelihood over compatible
+patterns at each person total. The common person factor cancels.
+It profiles remaining nuisance parameters, uses inverse conditional
+information for the SE and an approximate one-degree-of-freedom
+likelihood-ratio cutoff. Enumerating patterns does not give exact coverage.
+
 ## Assignment support for a rater comparison
 
 `check_rater_contrast` traces shared works and checks whether the observed

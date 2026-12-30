@@ -6,6 +6,7 @@ import pandas as pd
 
 from ._category_design import category_design as _category_design
 from ._core import anchor_sensitivity, basic_analysis, desktop_analysis, jmle_boundary, output_qualification, project, rater_dff
+from ._core.jmle_bias import length_summary, record_lengths
 from ._core import interval_reporting, measure_reporting, mml_support, plot_selection, table_selection
 from ._core.figure_presentation import DEFAULT_PRESENTATION as _DEFAULT_PRESENTATION
 
@@ -122,6 +123,11 @@ class Analysis(dict):
                  f"{len(result['prep']['data'])} ratings",
                  ", ".join(f"{f} ({len(cfg['facet_levels'][f])})" for f in cfg["facet_names"])]
         lines[0] += f" · mfrmpy {self['source'].get('mfrmpy_version', 'unknown')}"
+        if cfg["method"] in {"JMLE", "MML"} and (counts := record_lengths(result["prep"]["data"])):
+            caution = ("Short records can bias JMLE contrasts. Check the population assumption before choosing MML."
+                       if cfg["method"] == "JMLE" else
+                       "Check the normal population assumption and how ratings were assigned.")
+            lines.append(f"{length_summary(counts)} {caution}")
         if cfg.get("model") == "PCM":
             lines.append(f"Separate steps by {cfg['step_facet']} · "
                          'see tables("steps") for centered offsets in logits.\n'
@@ -227,6 +233,15 @@ class Analysis(dict):
             self, rater=rater, group=group, difference=difference, group_difference=group_difference,
             cell_facet=cell_facet, planned_assignments=planned_assignments,
             important_difference=important_difference, interval_level=interval_level, min_ratings=min_ratings))
+
+    def jmle_bias_check(self):
+        """Check first-order point shifts for requested unanchored RSM contrasts.
+
+        Uses the same orientation as tables("intervals"). No refit, SE or
+        limits for adjusted estimates. Bias can remain with short records.
+        """
+        from ._core.jmle_bias import check
+        return check(self, self.tables("intervals"))
 
     category_design = _category_design
 
@@ -379,6 +394,8 @@ class Analysis(dict):
         rows = [("Workflow", "mfrm"),
                 ("FitStatus", "Fit completed" if state["converged"] else "Convergence unverified"),
                 ("Use", "Exploratory only. Formal tests are unsupported.")]
+        if cfg.get("method") in {"JMLE", "MML"} and (counts := record_lengths(prep["data"])):
+            rows.extend((key.title()+"RatingsPerPerson", f"{value:g}") for key, value in counts.items())
         if "jmle_point_check" in cfg:
             rows.append(("JMLEPointCheck", cfg["jmle_point_check"]))
             if "jmle_objective_tolerance" in cfg:

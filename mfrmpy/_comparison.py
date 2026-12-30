@@ -5,6 +5,7 @@ from typing import Literal
 
 import pandas as pd
 
+from ._core.jmle_bias import length_summary
 from ._core.rater_contrast import check_rater_contrast
 from ._rubric import selection_rule
 from ._core.interval_reporting import brief_number, interval_text
@@ -59,6 +60,12 @@ _ADVICE = {
     "undetermined": "The model estimates do not establish a common direction.",
     "paired_review": "The matched comparison does not resolve the direction.",
     "zero_inclusion_changed": "The fitted intervals differ on whether they include zero.",
+    "pattern_limit": "Exact enumeration exceeds the short-record limit. Keep the observed scores.",
+    "no_informative_totals": "No record permits a different pattern with the same person total.",
+    "rank_deficient": "Person totals leave this contrast unidentified. Check the task and reader links.",
+    "separation": "The conditional contrast has no finite estimate. Seek independent, overlapping marks.",
+    "reduced_support": "Some compatible patterns have zero fitted mass. Review separation.",
+    "bias_reversal": "The first-order adjustment reverses the JMLE direction. Review short records.",
     "selection_unconfirmed": "Check how the retained ratings were selected.",
     "score_selection": "Ratings were selected by score. Obtain independently selected work.",
     "fixed_quota": "Review quota sampling before generalizing.",
@@ -125,10 +132,43 @@ def _support_lines(audit):
     return lines
 
 
+def _conditional_row(data, audit, reasons, person, facets, score, rater, pair, low, high):
+    from ._person_total import estimate
+
+    info = audit["pair_evidence"]
+    # Conditioning removes person location, not selection on realised grades.
+    if audit.get("selection") != "planned" and "plan" not in audit:
+        reasons.append("selection_unconfirmed")
+    if "plan" in audit and audit.get("selection") is None and "reconcile_roster" not in reasons:
+        reasons[:] = [r for r in reasons if r != "selection_unconfirmed"]
+    if info["Allocation"] == "ability":
+        reasons[:] = [r for r in reasons if r != "allocation_review"]
+    if info["Review"] in ("repeated_cells", "within_work_dependence", "identical_profiles"):
+        reasons.append(info["Review"])
+    if info.get("DependenceCheck") == "size_limit":
+        reasons.append("dependence_unchecked")
+    out = (dict(reason=reasons[0]) if reasons else
+           estimate(data, person, facets, score, rater, pair, low, high))
+    audit["person_total"] = out
+    if out["reason"]:
+        reasons.append(out["reason"])
+    else:
+        if out["removed_patterns"]:
+            reasons.append("reduced_support")
+        if info["Review"] != "matched":
+            reasons.append(info["Review"])
+        if audit["assignment"][0]["min_link_persons"] == 1:
+            reasons.append("single_link")
+    return _row("CML", "Conditional on person totals", out.get("estimate"),
+                out.get("expected_information_se"), out.get("lower"), out.get("upper"),
+                "withheld" if out["reason"] else "screening_only", out["reason"])
+
+
 def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], score: str,
                    rater: str, difference: Sequence[str], work_facets: Sequence[str],
                    rating_min: int, rating_max: int,
                    target: Literal["scores", "severity", "matched_severity"] = "scores",
+                   estimator: Literal["MML", "CML"] | None = None,
                    reader_errors: Literal["independent", "shared", "unknown"] = "unknown",
                    allocation: Literal["unknown", "independent", "ability"] = "unknown",
                    selection: Literal["planned", "score", "quota", "unknown"] | None = None,
@@ -138,8 +178,11 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     scores gives the median matched grade gap per person, without fitting.
     Read coverage for matches at each level. With selective retention the
     median describes the observed subset only and has no population bounds.
-    severity uses all ratings in a common normal population (estimated-SD MML),
-    with JMLE and matched comparisons as sensitivity checks. matched_severity
+    For severity, prespecify MML (default, common normal population,
+    estimated SD) or CML (short planned records, conditioning on person
+    totals, no population model). CML assumes ignorable selection within
+    totals and conditionally independent grades under a shared-step RSM.
+    MML includes JMLE and matched sensitivity checks. matched_severity
     conditions on paired grades and deletes whole people for uncertainty.
     Both severity targets require independent reader errors given performance.
     Use one row per grade, integer rubric endpoints and a declared work key.
@@ -151,13 +194,16 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
         raise ValueError("Specify independent, shared or unknown reader_errors")
     if work_facets is None or rating_min is None or rating_max is None:
         raise ValueError("Declare both rubric endpoints and work_facets, using [] for one work per person")
+    if estimator is not None and (target != "severity" or estimator not in ("MML", "CML")):
+        raise ValueError("Choose estimator='MML' or 'CML' only for target='severity'")
+    conditional = estimator == "CML"
     severity = target != "scores"
     run = severity and reader_errors == "independent"
     audit = check_rater_contrast(
         data, person=person, facets=facets, score=score, rater=rater, difference=difference,
         work_facets=work_facets, rating_min=rating_min, rating_max=rating_max,
         allocation=allocation, selection=selection, planned_assignments=planned_assignments,
-        compare_methods=("paired" if target == "matched_severity" else True) if run else False)
+        compare_methods=("paired" if target == "matched_severity" else True) if run and not conditional else False)
     a, b = (term["rater_level"] for term in audit["contrast_weights"])
     info = audit["pair_evidence"]
     observed, reasons = _scores(audit)
@@ -165,7 +211,10 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     rows = [observed]
     if audit["status"] != "observed" and (run or gap is None):
         reasons.append(audit["status"])
-    primary = {"scores":"Median", "severity":"MML", "matched_severity":"Paired"}[target]
+    primary = {"scores":"Median", "severity":estimator or "MML", "matched_severity":"Paired"}[target]
+    if conditional and run:
+        rows.append(_conditional_row(data, audit, reasons, person, facets, score, rater, (a, b),
+                                     rating_min, rating_max))
     if severity and not run:
         reasons.append("reader_errors")
     if "sensitivity" in audit:
@@ -183,9 +232,20 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
         rows.append(_row("Paired", "Matched conditional contrast", p["estimate"], p["se"],
                          p["lower"], p["upper"], p["use"], p["reason"]))
     if severity and not run:
-        rows.append(_row(primary, "Full roster, normal population" if primary == "MML"
-                         else "Matched conditional contrast", None, None, None, None, "withheld", "reader_errors"))
+        scope = {"MML": "Full roster, normal population", "CML": "Conditional on person totals",
+                 "Paired": "Matched conditional contrast"}
+        rows.append(_row(primary, scope[primary], None, None, None, None, "withheld", "reader_errors"))
     evidence = pd.DataFrame(rows).set_index("Method")
+    bias = audit.get("sensitivity", {}).get("jmle_bias")
+    if bias is not None:
+        # Keep the adjustment away from the original SE and interval.
+        evidence.loc["JMLE", "SensitivityPointOnly"] = -bias["AdjustedJMLE"]
+        evidence.loc["JMLE", "AdjustmentUse"] = bias["Use"]
+        evidence.loc["JMLE", "AdjustmentReason"] = bias["Reason"]
+    lengths = audit.get("ratings_per_person")
+    if lengths:
+        for name, count in lengths.items():
+            evidence[name.title()+"RatingsPerPerson"] = count
     evidence["FirstReader"] = a
     evidence["SecondReader"] = b
     evidence["MatchedPeople"] = info["MatchedIDs"]
@@ -233,12 +293,27 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
             lines.append("Observed matches only. Hold the population median bounds.")
         elif not severity:
             lines.append("Median bounds require independently sampled people with representative matches.")
+    if target == "severity" and lengths:
+        lines.append(length_summary(lengths))
+        if conditional:
+            n = audit.get("person_total", {}).get("informative_people")
+            if n:
+                lines.append(f"CML · {n} informative people. Limits use a profile approximation.")
+        else:
+            lines.append("MML assumes one normal population. Few ratings per person can bias JMLE.")
+            if info.get("AllocationHold"):
+                lines.append("Hold the common-population MML comparison. Check assignment and score selection. "
+                             "For planned short records, consider CML before analysis.")
     if severity and not available and main.Reason and main.Reason not in reasons:
         lines.append(f"{primary} unavailable. {main.Reason}")
-    if severity and available:
+    if severity and available and not (primary == "MML" and info["AllocationHold"]):
         bounds = f" · 95% {interval_text(main.Lower, main.Upper)}" if pd.notna(main.Lower) else " · interval withheld"
         se = f" · SE {brief_number(main.SE)}" if pd.notna(main.SE) else ""
         lines.append(f"{primary} · {main.Target} · {brief_number(value)} logits{se}{bounds}. Positive means higher ratings by {a}.")
+    if bias is not None and pd.notna(bias["AdjustedJMLE"]):
+        lines.append(f"JMLE sensitivity only · {brief_number(-bias['JMLE'])} to "
+                     f"{brief_number(-bias['AdjustedJMLE'])} logits after first-order adjustment. "
+                     f"Positive means higher ratings by {a}. No adjusted interval.")
     if severity:
         lines.append((f"{higher} appears less severe. Check on independent work." if higher else
                       "Hold the severity direction.") + " Exploratory only.")

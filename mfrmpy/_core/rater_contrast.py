@@ -123,7 +123,7 @@ def _sensitivity(data, settings, rater, pair, status, work_facets, allocation):
     request = dict(facet=rater, difference=pair)
     if work_facets is not None:
         request.update(work_facets=work_facets, allocation=allocation)
-    conditional = None
+    conditional = bias = None
     rows = []
     for method, options in (("MML", dict(population_sd="estimate", quad_points="adaptive")), ("JMLE", {})):
         row = dict(Method=method, Estimate=None, SE=None, Lower=None, Upper=None, IncludesZero=None,
@@ -137,7 +137,11 @@ def _sensitivity(data, settings, rater, pair, status, work_facets, allocation):
                 row.update(Status="failed", Reason=str(exc))
             else:
                 # Only the last row is the difference. A level may share its label.
-                target = model.tables("interval")[0][1].iloc[-1]
+                tables = model.tables("interval")
+                target = tables[0][1].iloc[-1]
+                if method == "JMLE":
+                    from .jmle_bias import check
+                    bias = check(model, tables).iloc[-1].to_dict()
                 if "ConditionalStatus" in target:
                     conditional = {key: target[key] for key in (
                         "ConditionalStatus", "ConditionalUse", "CompletePairs", "IncompletePairs",
@@ -158,7 +162,7 @@ def _sensitivity(data, settings, rater, pair, status, work_facets, allocation):
     changed = bool(mml["Estimate"] * jmle["Estimate"] < 0) if signed else None
     decision = "reversed" if changed else "incomplete" if not both else (
         "same_sign" if signed else "undetermined")
-    return dict(estimates=pd.DataFrame(rows), difference=pair, conditional=conditional,
+    return dict(estimates=pd.DataFrame(rows), difference=pair, conditional=conditional, jmle_bias=bias,
                 sign_changed=changed, direction=decision, hold_direction=decision != "same_sign",
                 mml_minus_jmle=float(mml["Estimate"] - jmle["Estimate"]) if both else None,
                 zero_inclusion_changed=mml["IncludesZero"] != jmle["IncludesZero"] if both else None)
@@ -537,6 +541,8 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
         del obs
     del matrix
     if rating_min is not None:
+        from .jmle_bias import record_lengths
+        result["ratings_per_person"] = record_lengths(ratings)
         result["score_support"] = _score_support(ratings, scores, (rating_min, rating_max), levels, signs,
                                                  rater, group, weights, result["observation_estimable"])
     if planned is not None:
@@ -637,6 +643,8 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
             reasons.append(comparison["direction"])
         if info.get("AllocationHold"):
             reasons.append("allocation_review")
+        if comparison["jmle_bias"] and comparison["jmle_bias"]["DirectionReversed"]:
+            reasons.append("bias_reversal")
         if comparison["zero_inclusion_changed"]:
             reasons.append("zero_inclusion_changed")
         if info["Review"] != "matched":
@@ -719,6 +727,8 @@ def _check_requested_pairs(result, requests, data, *, step_facet=None, **columns
         else:
             advice = "Check the fitted interval and its permitted use."
         check.update(facet=facet, difference=pair, ready=ready, advice=advice)
+        if "work_facets" in request and check.get("ratings_per_person"):
+            check["estimator_guidance"] = _estimator_guidance(check, columns, step_facet)
         result["comparisons"].append(check)
         if not ready and result["ok"]:
             result.update(ok=False, status="comparison_review")
@@ -749,3 +759,29 @@ def _check_requested_pairs(result, requests, data, *, step_facet=None, **columns
         held = sum(not pair["ready"] for pair in result["comparisons"])
         result["summary"] += f" {held} of {len(requests)} pairs need review. See comparisons for all pairs."
         result["summary_ja"] += f"全{len(requests)}組中{held}組は要確認です。comparisons を確認してください。"
+
+
+def _estimator_guidance(check, columns, step_facet):
+    """Questions to settle before fitting a pair, independent of fitted effect sizes."""
+    info = check["pair_evidence"]
+    if not check["ready"]:
+        return check["advice"]
+    if check["excluded_rows"] or info.get("ProfileCheck") or info.get("DependenceCheck") == "size_limit":
+        return "Review excluded ratings and within-work dependence before choosing a model."
+    if info.get("AllocationHold") and info["Allocation"] == "unknown":
+        return "Readers saw different people. Check assignment before choosing a population model."
+    guidance = ("Ability-based assignment. Hold the common-population MML comparison."
+                if info.get("AllocationHold") else
+                "Consider MML with estimated SD if one normal population and ignorable assignment are defensible.")
+    lengths = check["ratings_per_person"]
+    from .jmle_bias import length_summary
+    guidance += f" {length_summary(lengths)} With short records JMLE contrasts can be biased."
+    if (info["Review"] == "matched" and not step_facet and not check.get("rating_scale")
+            and not check["anchors"] and not check["group_anchors"]
+            and check["noncenter_facet"] == "Person" and all(check["facet_signs"][k] == -1 for k in columns["facets"])):
+        k = int(columns["rating_max"])-int(columns["rating_min"])+1
+        n = lengths["maximum"]
+        if n <= 16 and k**n <= 100_000:
+            guidance += (" For planned independent marks with shared steps and ignorable selection "
+                         "within person totals, consider CML in compare_raters.")
+    return guidance

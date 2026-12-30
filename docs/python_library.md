@@ -28,14 +28,14 @@ task ID and, when relevant, an attempt ID. Set the target before fitting.
 | Question | Target | Primary evidence |
 |---|---|---|
 | Who gave higher scores on this matched sample? | `"scores"` (default) | Average matched criterion gaps within work, then works within person. Take the median across people, including ties. No model fit. |
-| Who appears less severe in the full additive rating model? | `"severity"` | MML with estimated SD in a common normal population. The fixed-person JMLE fit and matched contrast check sensitivity. |
+| Who appears less severe in the full additive rating model? | `"severity"` | Choose [MML or CML](#short-person-records) in advance. MML assumes a common normal population and estimates the SD. CML conditions on each person's total. |
 | What is the common severity difference conditional on paired grades? | `"matched_severity"` | Matched conditional logits, deleting a person with all their ratings for uncertainty. Ties give no directional information. |
 
 The logit targets require independent people and `reader_errors="independent"`
 given performance. With unknown or shared errors, report the observed
-pattern and review the scoring process. Full-model limits also assume
-conditional independence across marks, an ignorable assignment and missingness,
-and a suitable population model. With several criteria on the same essay,
+pattern and review the scoring process. Both full-model routes assume
+conditional independence across marks. Review assignment and missingness
+under the chosen model. With several criteria on the same essay,
 [review dependence](#multiple-criteria-on-the-same-work) before using them.
 The paired target needs common steps within each pair and a stable reader effect.
 A person with more informative disagreements can contribute more.
@@ -59,6 +59,87 @@ different weights or assignment. Review them without averaging the answers.
 An unavailable primary analysis stays unavailable even if another interval
 looks decisive. No result certifies a reader or establishes a formal test.
 
+
+### Short person records
+
+Choose the reader order once. For a severity contrast, specify a primary
+model **before** comparing results. If you have only scores and no record
+of how the work was selected, start with `target="scores"`.
+
+1. Check the [assignment and common work](#what-was-actually-paired).
+   Do the two readers see comparable people? Are marks independent given
+   person and facet effects? A copied criterion adds no independent work.
+2. With one plausible normal population and ignorable assignment, choose
+   `estimator="MML"` (the severity default). It estimates the population SD
+   with adaptive quadrature. Inspect quadrature, SD boundary warnings and
+   disagreement with the fixed-person and matched sensitivity checks.
+   In a separate `fit`, request these settings explicitly. Fix the SD only
+   with an external justification in the same units.
+3. If people differ systematically across assignments, consider
+   `estimator="CML"` for short planned records. It uses all eligible
+   facets and removes the fixed person intercept by conditioning on the
+   total across the person's grades. It assumes a common step structure,
+   additive effects and independent grades given those effects. Allocation
+   by ability alone can be compatible. Selecting grades after seeing them
+   can change probabilities within a total. Declare actual selection and
+   allocation. Reconcile losses before drawing conclusions.
+4. For a joint fixed-person calibration, `fit` keeps ordinary JMLE.
+   Short records make its reader contrasts vulnerable to bias.
+   Use `jmle_bias_check()` for sensitivity. Keep the original interval
+   attached only to the original point. A reversal calls for review.
+
+In this synthetic example, A gives the higher mark three times and B nine.
+A positive native severity difference means A is stricter. The comparison
+table reports the same interpretation with **negative** higher-score logits.
+The conditional estimate is −1.099 logits in that table. Its interval
+includes zero. A few people can change the apparent direction.
+
+```python
+import pandas as pd
+import mfrmpy as mf
+
+ratings = pd.DataFrame({
+    "Writer": [i // 2 for i in range(24)],
+    "Reader": list("AB" * 12),
+    "Mark": [1, 0] * 3 + [0, 1] * 9,
+})
+columns = dict(person="Writer", facets=["Reader"], score="Mark",
+               rating_min=0, rating_max=1)
+pair = dict(facet="Reader", difference=("A", "B"), work_facets=[],
+            allocation="independent")
+design = mf.check_design(ratings, **columns, interval_requests=[pair],
+                         selection="planned")
+print(design["comparisons"][0]["estimator_guidance"])
+answer = mf.compare_raters(
+    ratings, **columns, rater="Reader", difference=("A", "B"),
+    work_facets=[], target="severity", estimator="CML",
+    reader_errors="independent", allocation="independent", selection="planned",
+)
+print(answer)
+fixed = mf.fit(ratings, **columns, method="JMLE", interval_requests=[pair],
+               selection="planned", outputs=[])
+print(fixed.jmle_bias_check()[["Target", "Scale", "JMLE", "AdjustedJMLE", "Use"]])
+```
+
+With two binary marks per person, the native conditional gap equals
+log(9/3) and ordinary JMLE gives twice that. The first-order adjusted
+point is +0.753 here. The correction can overshoot. For 29 against one,
+it even reverses direction. Read `DirectionReversed` and `Reason`. The
+MML comparison carries this diagnostic as `SensitivityPointOnly` on the
+JMLE row in the same higher-score direction as the primary comparison.
+The SE and limits on that row always belong to ordinary JMLE.
+
+`compare_raters` runs CML only when explicitly requested. Person totals
+with just one possible pattern contribute no information. Inspect
+`answer.details["person_total"]` for native estimates, informative people
+and support checks when the fit runs. The count includes records that
+inform nuisance effects alone. CML needs planned selection or a complete
+plan and verified matches. It enumerates at most 100,000 possible patterns
+per assignment with at most 16 marks per person and a five-million-cell
+calculation budget. A limit, separation or unidentified contrast can
+leave no interval. No alternative model is selected automatically.
+`fit(method="CML")` is unavailable. The conditional comparison supplies
+no person measures. [Simulation results and limits](analysis_scope.md#short-record-bias)
 
 ### What was actually paired?
 
@@ -230,7 +311,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev57-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev58-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -247,7 +328,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev57` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev58` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -270,7 +351,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev57-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev58-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -301,8 +382,13 @@ ratings to estimate each person separately.
 | Question | Python settings | What to check |
 |---|---|---|
 | Estimate a severity contrast under a common normal ability distribution | `method="MML", population_sd="estimate", quad_points="adaptive"` | Review the population assumption, the supported comparison and `tables("quadrature")`. Fix the SD only when justified. |
+| Estimate a reader difference conditional on each person's total | `compare_raters(..., target="severity", estimator="CML")` | Short planned records, additive shared steps, independent marks and ignorable selection within totals. |
 | Estimate individual locations as fixed parameters | `method="JMLE"` (existing default) | Check connectedness, separation and ratings per person. Very short records may bias the contrast. |
 | Compare a main-effect analysis with FACETS and score extreme persons | `method="FACETS"` | Check the direction, centering, step structure and retained ratings. Read `tables("facets")` for the conditional person measures. |
+
+[Choose a route for short person records](#short-person-records) before
+inspecting estimates. These options answer different questions about what
+is fixed or modelled. The number of ratings alone cannot choose for you.
 
 The example uses synthetic ratings. For your own CSV, [read the ID columns
 as text and check the scoring design](#first-analysis). Replace the column
@@ -588,7 +674,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev57.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev58.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -7237,6 +7323,11 @@ cell diagnostics are not a substitute for this ordered difference of rater
 differences. Missing observed overlap cannot be supplied by a planned roster.
 
 ### Public output API
+
+For a requested ordinary JMLE contrast, `analysis.jmle_bias_check()`
+returns a separate point-sensitivity table without refitting. For
+`compare_raters` only the severity target accepts `estimator`. See
+[short records](#short-person-records) for the sign conventions.
 
 For a fitted result, use `analysis.tables("interval")` or
 `analysis.plot("interval")` to inspect a requested comparison.

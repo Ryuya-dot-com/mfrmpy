@@ -118,7 +118,7 @@ def entries(analysis):
     return items
 
 
-def _information(cfg, params, data, loss, expansion, rank, *, point=False):
+def _information(cfg, params, data, loss, expansion, rank, *, point=False, adjustment=False):
     """Return an inverse square root restricted to the identified directions."""
     theta = cfg["theta_spec"]
     n = theta["n_params"] if not theta["centered"] and not any(theta["groups"]) else 0
@@ -180,6 +180,13 @@ def _information(cfg, params, data, loss, expansion, rank, *, point=False):
             return None, "stationarity_unverified"
     elif not np.isfinite(decrement) or decrement > 1e-6:
         return None, "stationarity_unverified"
+    if adjustment:
+        from .jmle_bias import shift
+        if not n or root.shape[1] != H.shape[0]:
+            return None, "unidentified_calibration"
+        if (len(data)*(k+1)+len(active))*root.shape[1] > design_rank.MAX_DENSE_CELLS:
+            return None, "audit_size_limit"
+        return shift(X[:, active], X[:, n:], p.reshape(len(data), k), variance, cross, root)
     return (n, root), "provided"
 
 

@@ -133,7 +133,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev53-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev54-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -150,7 +150,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev53` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev54` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -173,7 +173,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev53-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev54-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -491,7 +491,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev53.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev54.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -3268,6 +3268,75 @@ the paired estimate itself. Neither a quiet diagnostic nor clustering can
 rule these out. With a known roster, see the separate
 [marginal sensitivity analysis](#selective-omissions-on-repeated-works).
 The observed median gap in points answers a different question.
+
+### Check benchmark groups with blind ratings
+
+Can an extra reader help when two readers might share errors? Arrange a
+third reader to grade each selected performance without seeing either grade.
+Fix the roster first. Use the same rubric, criterion and performance. Keep
+one performance and one criterion per person in the reference table.
+
+```python
+result = mf.check_rater_contrast(
+    grades, person="Person", facets=["Rater"], score="Score",
+    rater="Rater", difference=("A", "B"), work_facets=[],
+    rating_min=0, rating_max=2, selection="planned", allocation="independent",
+    compare_methods={"independent_reference": blind_grades},
+)
+print(result["review"])
+```
+
+Use `work_facets=[]` only for one work per person. If grades include a task
+or criterion, include its column in both tables and in `facets`. Mark actual
+tasks in `work_facets`. Match person IDs exactly and use different reader IDs
+in the two files. Document planned allocation and check all returns first.
+The name `independent_reference` declares conditional independence of blind
+ratings from both original readers and one another. Separate IDs alone
+cannot establish independence.
+
+**Read the first range as a reader comparison.** Positive A minus B severity
+means A is stricter. `result["reference"]` uses the reference reader covering
+the most selected works, with ties resolved by sorted ID. Plan that choice
+before scoring. The two conditional log odds use that same reader. Both
+performance location and the reference reader's constant severity cancel.
+The two estimates share people. Their uncertainty is combined by person.
+This comparison uses only the selected overlap. It does not depend on the
+estimated span or certify transfer to other work.
+
+The exploratory 95% interval assumes a common adjacent-category model,
+unit discrimination, common thresholds within each comparison and stable
+reader severity. A and B can have correlated errors given performance
+as long as those margins still hold. A shift in only one reader's rubric
+can bias the result. At least 12 different people and six disagreements in
+each comparison with the reference reader are needed. Each
+comparison must include disagreements in both directions. One person alone
+supporting a direction triggers a direction hold. The procedure uses half
+a unit win in each direction on each comparison, an allowance for the largest
+observed grade difference per comparison and a smaller t degrees of freedom
+when the directions are unbalanced. This is a simulation-checked approximation.
+
+**Check the actual benchmark works separately.** Add an optional `Boundary`
+column to the blind table to identify groups defined before scoring. Leave
+it out for one group. To check a prespecified maximum within-group span of
+0.5 logits, use `compare_methods={"independent_reference": blind_grades,
+"max_width": 0.5}`. Choose a limit for your purpose. A single blind grade per
+person may help the reader comparison while leaving the span unresolved.
+
+Under `result["reference"]["locations"]`, `positions` gives relative locations
+in logits centered on the selected works and `widths` describes each group.
+Point estimates are regularized. The limits use separate exact conditional
+comparisons and include uncertainty across all linked pairs. No grading
+information from A or B enters these location estimates. A missing endpoint
+is open. No common point estimate is available for disconnected comparisons.
+
+Read `span` for the largest observed group span. When there are multiple
+reference readers, the first half in sorted ID order selects contrasting
+works within each group. The others check these pairs independently. Combining
+the resulting lower limit with the pairwise limits targets at least 95%
+joint confidence under independent ratings. Identical reference columns
+trigger review. A narrow observed span cannot establish a population limit.
+Never use a fitted span as a hard limit for another study. With an open
+upper end, report that the proposed span remains unverified.
 
 ### Calibrate threshold spacing locally
 

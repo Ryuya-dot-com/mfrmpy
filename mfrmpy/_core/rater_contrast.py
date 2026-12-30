@@ -377,6 +377,13 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
     threshold spacings for a person-level exploratory range. Requires common
     ordered steps per matched cell and constant severity. Read result["review"].
 
+    For one blind reference grade per performance use
+    compare_methods={"independent_reference": reference_grades}.
+    This explicitly assumes conditionally independent reference errors.
+    Match on person, work and criterion. Add an optional Boundary group
+    in the reference table and max_width in logits to check its observed
+    span. Read result["reference"] and result["review"].
+
     Replace step_spacing with {"pilot": pilot} for local calibration.
     Provide a separate planned table with person, rater and grade columns,
     one grade per reader per person. Without location evidence a single
@@ -560,6 +567,13 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
                 block = "allocation_review"
             elif selection != "planned" and planned is None:
                 block = block or "selection_unconfirmed"
+            if custom and "independent_reference" in compare_methods:
+                from .reference import assess
+                result["reference"] = assess(compare_methods, ratings, scores, pair,
+                    (person, facets, rater, score), scale, (rating_min, rating_max),
+                    block, info, _finite)
+                result["review"] = result["reference"]["summary"]
+                return result
             if custom:
                 from .task_check import assess
                 name = "task_check" if "max_change" in compare_methods else "same_work"

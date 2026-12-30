@@ -2,6 +2,14 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev54
+
+- Pass an independent reference table to `check_rater_contrast` to compare
+  two readers through a common blind reader. Check relative benchmark
+  locations and observed group spans separately. Existing settings,
+  estimates and saved results are unchanged. See the
+  [blind rating example](docs/python_library.md#check-benchmark-groups-with-blind-ratings).
+
 ### 0.5.0.dev53
 
 - Use a separate local pilot inside `check_rater_contrast` to assess threshold

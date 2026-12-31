@@ -801,6 +801,9 @@ def _estimator_guidance(check, columns, step_facet):
         if len(columns["facets"]) == 2 and info.get("Allocation") == "independent" and not step_facet:
             prefix += ("Consider MML-impression only with one work per person and a defensible "
                        "normal reader-by-work shift. ")
+        if len(columns["facets"]) == 3 and info.get("Allocation") == "independent" and not step_facet:
+            prefix += ("With a task and a criterion, consider MML-impression for temporary shifts only. "
+                       "Pairwise-impression also models persistent shifts if the same readers return across tasks. ")
     if not check["ready"]:
         return prefix + check["advice"]
     if check["excluded_rows"] or info.get("ProfileCheck") or info.get("DependenceCheck") == "size_limit":

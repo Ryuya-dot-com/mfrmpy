@@ -1,0 +1,176 @@
+"""Person-weighted pairwise likelihood for persistent and work-specific shifts."""
+from itertools import combinations
+
+import numpy as np
+from scipy.optimize import minimize
+from scipy.sparse import csr_matrix
+
+from ._impression import _Likelihood, _information, _normalize, _rule
+
+
+# Columns are person, reader-by-person, work, reader-by-work.
+# Rows are indexed by same task + 2 * same reader within a person.
+_SHARED = np.array([[1, 0, 0, 0], [1, 0, 1, 0], [1, 1, 0, 0], [1, 1, 1, 1]])
+_LABELS = ("different_reader_task", "shared_work", "returning_reader", "within_reader_work")
+
+
+class _Pairs(_Likelihood):
+    def __init__(self, rows, scores, reader, criterion, maximum, task):
+        super().__init__(rows, scores, reader, criterion, maximum, task)
+        self.effects = ("person", "persistent", "work", "impression")
+        by_person = [[] for _ in range(self.n)]
+        for i, a, t, cell, grade in zip(self.person_index, rows[reader], rows[task],
+                                       self.cell_index, scores.astype(int), strict=True):
+            by_person[i].append((a, t, cell*(maximum+1)+grade))
+        if sum(len(m)**2 for m in by_person) > 2_000_000:
+            raise ArithmeticError("impression_size")
+        cases = {}
+        people, indices, weights = [], [], []
+        support = np.zeros((self.n, 4), dtype=int)
+        for i, marks in enumerate(by_person):
+            if len(marks) == 1:
+                people.append(i)
+                indices.append(cases.setdefault((4, marks[0][2], -1), len(cases)))
+                weights.append(1.)
+                continue
+            weight = 2/(len(marks)*(len(marks)-1))
+            for (a, t, x), (b, u, y) in combinations(marks, 2):
+                kind = int(t == u) + 2*int(a == b)
+                support[i, kind] += 1
+                people.append(i)
+                indices.append(cases.setdefault((kind, min(x,y), max(x,y)), len(cases)))
+                weights.append(weight)
+        self.units = csr_matrix((weights, (people, indices)), shape=(self.n, len(cases)))
+        self.weights = np.asarray(self.units.sum(axis=0)).ravel()
+        kind, self.left, self.right = np.array(list(cases)).T
+        self.parts = [np.flatnonzero(kind == i) for i in range(5)]
+        self.support = {label: dict(people=int(np.count_nonzero(col)), pairs=int(col.sum()))
+                        for label, col in zip(_LABELS, support.T, strict=True)}
+
+    def probabilities(self, b, order):
+        """Joint probabilities and their derivatives on the same Gaussian rule."""
+        nodes, logw = _rule(order)
+        w = np.exp(logw)
+        v = np.expm1(b[-4:])
+        n = self.design.shape[1]
+        shift = self.design @ b[:n]
+        offsets = np.r_[0., b[n:-4], 0.]
+        out = np.empty(len(self.weights))
+        jac = np.empty((len(out), len(b)))
+        for kind, group in enumerate(self.parts):
+            if not len(group):
+                continue
+            common = _SHARED[min(kind, 3)]
+            s = np.sqrt(common @ v)
+            r = np.sqrt((1-common) @ v)
+            independent = nodes if r else np.zeros(1)
+            pw = w if r else np.ones(1)
+            z = s*nodes[:,None] + r*independent
+            eta = z - shift[:,None,None]
+            p = _normalize(eta[...,None]*self.scale + offsets)[1]
+            weighted = p*pw[:,None]
+            f = weighted.sum(axis=2)
+            slope = weighted*(self.scale - (p @ self.scale.astype(float))[...,None])
+            grad = slope.sum(axis=2)
+            d = np.empty((*f.shape, len(b)))
+            d[...,:n] = -grad[...,None]*self.design[:,None,None,:]
+            d[...,n:-4] = (f[...,None]*np.eye(len(self.scale))[:,1:-1]
+                            - np.einsum("cxyk,cxyl->cxkl", weighted, p[...,1:-1]))
+            shared = grad*nodes[:,None]/(2*s)
+            separate = np.einsum("cxyk,y->cxk", slope, independent)/(2*r) if r else 0.
+            d[...,-4:] = np.where(common, shared[...,None],
+                                   np.expand_dims(separate, -1))*(1+v)
+            # Integrate products of conditional grade probabilities. A singleton
+            # contributes its univariate probability with the same total variance.
+            f = f.transpose(0,2,1).reshape(-1,len(w))
+            d = d.transpose(0,2,3,1).reshape(-1,len(b),len(w))
+            a = self.left[group]
+            if kind == 4:
+                out[group] = (f @ w)[a]
+                jac[group] = (d @ w)[a]
+                continue
+            other = self.right[group]
+            fw = f*w
+            out[group] = (fw @ f.T)[a,other]
+            direction = d @ fw.T
+            jac[group] = direction[a,:,other] + direction[other,:,a]
+        if not np.all(out > 0):
+            raise FloatingPointError
+        return out, jac
+
+    def evaluate(self, b, order):
+        p, d = self.probabilities(b, order)
+        return -self.weights @ np.log(p), -(self.weights/p) @ d
+
+
+def fit(model, pair):
+    support = model.support
+    for key, reason in zip(_LABELS, ("no_cross_link", "no_shared_works", "no_returning_reader",
+                                     "no_repeated_criteria"), strict=True):
+        if not support[key]["people"]:
+            return dict(reason=reason, support=support)
+    b = np.r_[np.zeros(len(model.observed)), np.log1p([1., .36, .49, .36])]
+    c = np.zeros_like(b)
+    for name, sign in zip(pair, (1,-1), strict=True):
+        c[list(model.names).index(name)] = sign
+    floor = 1.e-6
+    bounds = [(-30.,30.)]*len(model.observed)+[(floor,np.log(101.))]*4
+    history = []
+    report = dict(history=history, support=support, people=model.n, works=model.works,
+                  reader_works=model.blocks, repeated_people=int((np.bincount(model.owners)>1).sum()),
+                  shared_works=int((model.incidence.sum(axis=1)>1).sum()),
+                  multi_criterion_blocks=sum(len(group)>1 for group in model.groups))
+    for order in (13,25,49,97,193):
+        check = 2*order-1
+        cells = len(model.design)*len(model.scale)
+        if max(cells*check**2, cells**2*len(b), cells*check*len(b)) > 4_000_000:
+            break
+        opt = minimize(model.evaluate, b, args=(order,), method="L-BFGS-B", jac=True,
+                       bounds=bounds, options=dict(ftol=1.e-13, gtol=1.e-7, maxiter=400, maxls=60))
+        b = opt.x
+        if not opt.success or not np.isfinite(opt.fun):
+            return dict(report, reason="impression_convergence")
+        if np.any(abs(b[:-4]) >= 30.-1.e-6) or np.any(b[-4:] >= np.log(101.)-1.e-6):
+            return dict(report, reason="impression_limit")
+        value, g = model.evaluate(b, check)
+        projected = g.copy()
+        projected[-4:] = np.where((b[-4:] <= floor*1.01) & (g[-4:] > 0), 0., g[-4:])
+        row = dict(points=order, likelihood_change=float(abs(opt.fun-value)),
+                   scaled_score=float(abs(projected).max()/np.sqrt(model.n)))
+        history.append(row)
+        if row["likelihood_change"] > .001 or row["scaled_score"] > .001:
+            continue
+        sd = np.sqrt(np.expm1(b[-4:]))
+        point = dict(report, estimate=float(c @ b), composite_loglik=float(-value),
+                     **{key+"_sd":float(x) for key,x in zip(model.effects,sd,strict=True)},
+                     **model.tie_check(b))
+        boundary = tuple(key for key,x in zip(model.effects,b[-4:],strict=True) if x <= 2.e-5)
+        if boundary:
+            return dict(point, reason="variance_boundary", boundary=boundary)
+        if min(x["people"] for x in support.values()) < 2:
+            return dict(point, reason="single_replication")
+        if model.n <= len(b):
+            return dict(point, reason="few_clusters")
+        h = _information(model, b, check)
+        if np.linalg.eigvalsh(h)[0] <= 1.e-8 or np.linalg.cond(h) > 1.e9:
+            return dict(report, reason="weak_information")
+        bread = np.linalg.inv(h)
+        root = np.linalg.cholesky(bread)
+        row["score_step"] = float(np.linalg.norm(root.T @ g))
+        row["curvature_change"] = float(np.linalg.norm(root.T @ (h-_information(model,b,order)) @ root, 2))
+        if row["score_step"] > .005 or row["curvature_change"] > .02:
+            continue
+        p, d = model.probabilities(b, check)
+        scores = model.units @ (d/p[:,None])
+        if np.linalg.matrix_rank(scores-scores.mean(axis=0)) < len(b):
+            return dict(point, reason="few_clusters")
+        # H is for the sum of person objectives, hence n times the sample
+        # covariance of the individual influences estimates H^-1 J H^-1.
+        influence = scores @ bread
+        cov = np.cov(influence, rowvar=False)*model.n
+        se = float(np.sqrt(c @ cov @ c))
+        sd_se = np.sqrt(np.diag(cov)[-4:])*(1+sd**2)/(2*sd)
+        return dict(point, reason="", se=se, lower=point["estimate"]-1.95996398454*se,
+                    upper=point["estimate"]+1.95996398454*se,
+                    sd_se=dict(zip(model.effects,map(float,sd_se),strict=True)))
+    return dict(report, reason="impression_quadrature")

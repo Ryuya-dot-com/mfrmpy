@@ -8,6 +8,8 @@
 
 ## マイルストーン
 
+**0.5.0.dev63　同じ評価者が別課題も採点する場合**　[持続する印象と作品限りの印象の分離](docs/python_library.md#persistent-and-temporary-impressions)には同じ人・評価者を複数課題で結ぶ配置が必要です。[採点基準と先行評点の表示を別々に割り付ける実験](docs/python_library.md#randomize-rubric-and-display)では評点分布と観点間の連動を比較できます。[同じ評点表を生む異なる仕組みと追加記録](docs/analysis_scope.md#rubric-and-display-experiment)を確認してください。従来の推定法の既定値は維持しています。
+
 **0.5.0.dev62　複数課題と局所依存**　[同一人物の複数作品を使う推定](docs/python_library.md#several-works-per-person)で人物・人物内作品・評価者×作品の標準偏差を分け、反復不足と分散境界を表示します。[採点手順の比較](docs/python_library.md#compare-criterion-ties)には、同じ2観点を採点し手順を人ごとに無作為に割り付けた記録を使います。[反例と検証条件](docs/analysis_scope.md#repeated-works-and-protocols)を踏まえ、原因の断定や推定法の自動選択には使いません。
 
 **0.5.0.dev61　同じ答案の複数観点と共通採点の計画**　[印象効果を指定する比較](docs/python_library.md#model-a-reader-impression)は、人ごとに1作品を採点し、作品と評価者の組に固有の正規効果が妥当な場合に使えます。依存の仕組みが異なると差が過大になるため、[反例と検証範囲](docs/analysis_scope.md#reader-by-work-effects)を確認してください。[予算を変えない担当交換](docs/python_library.md#exchange-assignments-at-fixed-cost)は採点前の名簿で、全体または指定した2人のつながりを改善します。

@@ -72,6 +72,7 @@ class _Likelihood:
         # Mean work location and both endpoint offsets are zero.
         # Reference criterion at zero, one location for each reader.
         cells, index = np.unique((task_id*r+j)*c+k, return_inverse=True)
+        self.person_index, self.cell_index = person, index
         self.design = np.column_stack((np.eye(r)[cells//c % r], np.eye(c)[cells%c, 1:],
                                        np.eye(h)[cells//(r*c), 1:]))
         if np.linalg.matrix_rank(self.design) < r+c+h-2:
@@ -265,7 +266,7 @@ def _solve(model, pair):
     return dict(reason="impression_quadrature", history=history)
 
 
-def estimate(data, person, facets, score, reader, pair, low, high, task=None):
+def estimate(data, person, facets, score, reader, pair, low, high, task=None, *, crossed=False):
     rows, y, keep = _observed_assignments(data, person, facets, score, low, high)
     if not keep.all():
         return dict(reason="reconcile_roster")
@@ -276,6 +277,9 @@ def estimate(data, person, facets, score, reader, pair, low, high, task=None):
     criterion, = [f for f in facets if f not in (reader, task)]
     try:
         with np.errstate(over="raise", invalid="raise", divide="raise"):
+            if crossed:
+                from ._crossed import _Pairs, fit
+                return fit(_Pairs(rows, y-low, reader, criterion, int(high)-int(low), task), pair)
             model = _Likelihood(rows, y-low, reader, criterion, int(high)-int(low), task)
             return _solve(model, pair)
     except (np.linalg.LinAlgError, FloatingPointError):

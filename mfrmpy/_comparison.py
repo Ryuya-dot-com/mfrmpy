@@ -38,6 +38,11 @@ _ADVICE = {
     "audit_size_limit": "The design check exceeded its size limit. Identification is unresolved.",
     "reader_errors": "Check blind independent scoring before interpreting severity.",
     "variance_boundary": "A variance is near zero. Keep the point as sensitivity only. No interval.",
+    "no_returning_reader": "No reader rated the same person on different tasks. "
+                           "Repeat some reader assignments to separate persistent and temporary shifts.",
+    "no_cross_link": "Link different tasks for one person through different readers.",
+    "single_replication": "One person alone supports a pair type. Keep only the sensitivity point.",
+    "few_clusters": "Too few independent person scores for joint uncertainty. Keep only the sensitivity point.",
     "no_shared_works": "Separating work and reader-by-work requires works with multiple readers.",
     "no_repeated_criteria": "Use multiple criteria scored by the same reader on the same work.",
     "no_repeated_people": "Separating person and work requires people observed on multiple tasks.",
@@ -177,7 +182,13 @@ def _conditional_row(data, audit, reasons, person, facets, score, rater, pair, l
                 "withheld" if out["reason"] else "screening_only", out["reason"])
 
 
-def _impression_row(data, audit, reasons, person, facets, score, rater, pair, low, high, task):
+_SHIFT_TARGET = {
+    "MML-impression": "Conditional severity with normal reader-by-work effects",
+    "Pairwise-impression": "Conditional severity with persistent and temporary reader shifts",
+}
+
+
+def _impression_row(data, audit, reasons, person, facets, score, rater, pair, low, high, task, method):
     from ._impression import estimate
 
     info = audit["pair_evidence"]
@@ -192,7 +203,8 @@ def _impression_row(data, audit, reasons, person, facets, score, rater, pair, lo
     # The model can use indirect links. Never infer a matched difference from them.
     blocks = [r for r in reasons if r != "no_matches"]
     out = (dict(reason=blocks[0]) if blocks else
-           estimate(data, person, facets, score, rater, pair, low, high, task))
+           estimate(data, person, facets, score, rater, pair, low, high, task,
+                    crossed=method == "Pairwise-impression"))
     audit["impression"] = out
     if out["reason"]:
         reasons.append(out["reason"])
@@ -200,12 +212,17 @@ def _impression_row(data, audit, reasons, person, facets, score, rater, pair, lo
         reasons.append("single_link")
     use = "screening_only" if not out["reason"] else (
         "sensitivity_only" if "estimate" in out else "withheld")
-    row = _row("MML-impression", "Conditional severity with normal reader-by-work effects",
+    row = _row(method, _SHIFT_TARGET[method],
                out.get("estimate"), out.get("se"), out.get("lower"), out.get("upper"), use, out["reason"])
     if task is not None:
         sd_se = out.get("sd_se", {})
         row.update(PersonSD=out.get("person_sd"), WorkFacet=task, PersonSD_SE=sd_se.get("person"),
                    WorkSD_SE=sd_se.get("work"), ImpressionSD_SE=sd_se.get("impression"))
+    if method == "Pairwise-impression":
+        row.update(PersistentSD=out.get("persistent_sd"),
+                   PersistentSD_SE=out.get("sd_se", {}).get("persistent"),
+                   ReturningReaderPeople=out.get("support", {}).get("returning_reader", {}).get("people"),
+                   SEType="person_cluster_sandwich" if "se" in out else None)
     row.update(WorkSD=out.get("work_sd"), ImpressionSD=out.get("impression_sd"),
                VarianceBoundary=", ".join(out.get("boundary", ())),
                TieOpportunities=out.get("eligible_pairs"), ObservedTies=out.get("ties"),
@@ -217,7 +234,7 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
                    rater: str, difference: Sequence[str], work_facets: Sequence[str],
                    rating_min: int, rating_max: int,
                    target: Literal["scores", "severity", "matched_severity"] = "scores",
-                   estimator: Literal["MML", "CML", "MML-impression"] | None = None,
+                   estimator: Literal["MML", "CML", "MML-impression", "Pairwise-impression"] | None = None,
                    reader_errors: Literal["independent", "shared", "unknown"] = "unknown",
                    criterion_errors: Literal["independent", "dependent", "unknown"] | None = None,
                    allocation: Literal["unknown", "independent", "ability"] = "unknown",
@@ -246,6 +263,10 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     separate normal person and within-person work intercepts and fixed
     task difficulties. Use one work per person or per person-task,
     planned retention and independent assignment. Unknown errors hold this fit.
+    Pairwise-impression adds persistent reader-by-person shifts across tasks.
+    It uses person-weighted pairwise likelihood and person-clustered SEs.
+    Designate a task facet. Repeated readers and multiple readers per work
+    are needed. ImpressionSD is the temporary SD, PersistentSD the persistent SD.
     Use one row per grade, integer rubric endpoints and a declared work key.
     All logit comparisons are exploratory. No fallback to a more favorable estimate.
     """
@@ -257,14 +278,17 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
         raise ValueError("Specify independent, dependent or unknown criterion_errors")
     if work_facets is None or rating_min is None or rating_max is None:
         raise ValueError("Declare both rubric endpoints and work_facets, using [] for one work per person")
-    if estimator is not None and (target != "severity" or estimator not in ("MML", "CML", "MML-impression")):
-        raise ValueError("Choose estimator='MML', 'CML' or 'MML-impression' only for target='severity'")
-    impression = estimator == "MML-impression"
+    if estimator is not None and (target != "severity" or estimator not in ("MML", "CML", *_SHIFT_TARGET)):
+        raise ValueError("Choose estimator='MML', 'CML', 'MML-impression' or 'Pairwise-impression' only for target='severity'")
+    impression = estimator in _SHIFT_TARGET
+    crossed = estimator == "Pairwise-impression"
     if impression:
         if (not isinstance(work_facets, (list, tuple)) or len(work_facets) > 1 or
                 not isinstance(facets, (tuple, list)) or len(facets) != 2 + len(work_facets)):
-            raise ValueError("MML-impression requires one work per person or person-task, "
+            raise ValueError(f"{estimator} requires one work per person or person-task, "
                              "reader and criterion facets and at most one task facet")
+        if crossed and not work_facets:
+            raise ValueError("Pairwise-impression requires one task facet in work_facets")
         if criterion_errors == "independent":
             if work_facets:
                 raise ValueError("Independent criterion_errors exclude a shared reader-by-work shift. "
@@ -302,7 +326,7 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
             reasons.append(info["Review"])
     if impression and run:
         rows.append(_impression_row(data, audit, reasons, person, facets, score, rater, (a, b),
-                                    rating_min, rating_max, work_facets[0] if work_facets else None))
+                                    rating_min, rating_max, work_facets[0] if work_facets else None, primary))
     if conditional and run and not concern:
         rows.append(_conditional_row(data, audit, reasons, person, facets, score, rater, (a, b),
                                      rating_min, rating_max))
@@ -324,7 +348,7 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
                          p["lower"], p["upper"], p["use"], p["reason"]))
     if severity and (not run or (pooled and concern)):
         scope = {"MML": "Full roster, normal population", "CML": "Conditional on person totals",
-                 "MML-impression": "Conditional severity with normal reader-by-work effects",
+                 **_SHIFT_TARGET,
                  "Paired": "Matched conditional contrast"}
         reason = "criterion_errors" if run else "reader_errors"
         rows.append(_row(primary, scope[primary], None, None, None, None, "withheld", reason))
@@ -350,7 +374,8 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
         for name, count in lengths.items():
             evidence[name.title()+"RatingsPerPerson"] = count
     if severity:
-        evidence["CriterionErrors"] = criterion_errors or ("normal_reader_work" if impression else "undeclared")
+        default = "normal_reader_person_and_work" if crossed else "normal_reader_work"
+        evidence["CriterionErrors"] = criterion_errors or (default if impression else "undeclared")
         for name, count in records.items():
             evidence[name] = count
     evidence["FirstReader"] = a
@@ -419,9 +444,16 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
             if n:
                 lines.append(f"CML · {n} informative people. Limits use a profile approximation.")
         elif impression:
-            lines.append("Assumes normal work locations and independent normal reader-by-work shifts. "
-                         "Other dependence can exaggerate the contrast.")
             fit = audit.get("impression", {})
+            if crossed:
+                lines.append("Normal person, work, reader-by-person and reader-by-work shifts. "
+                             "Pairwise likelihood with independent people. Other dependence can exaggerate the contrast.")
+                if "support" in fit:
+                    count = fit["support"]["returning_reader"]["people"]
+                    lines.append(f"Same reader across tasks for {count} people.")
+            else:
+                lines.append("Assumes normal work locations and independent normal reader-by-work shifts. "
+                             "Other dependence can exaggerate the contrast.")
             if "work_sd" in fit:
                 def spread(name):
                     if name in fit.get("boundary", ()):
@@ -437,6 +469,9 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
                                  f"{fit['multi_criterion_blocks']} reader-work pairs with multiple criteria.")
                     label = "Within-person work SD"
                 lines.append(f"{label} {spread('work')} · reader-by-work SD {spread('impression')} logits.")
+                if crossed:
+                    lines.append(f"Persistent reader-by-person SD {spread('persistent')} logits. "
+                                 "The reader-by-work SD is temporary. These shifts cannot establish a cause.")
                 if fit["eligible_pairs"]:
                     lines.append(f"Same-reader ties at eligible pair totals · {fit['ties']} observed, "
                                  f"{fit['expected_ties']:.1f} expected in {fit['eligible_pairs']} pairs. "

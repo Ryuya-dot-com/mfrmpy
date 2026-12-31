@@ -484,6 +484,127 @@ at gap −1.2 the new intervals covered 464 of 497 returns. Two fits
 reached a boundary and one failed to converge. These exploratory limits
 do not certify nominal coverage or identify a psychological mechanism.
 
+## Crossed reader shifts
+
+The [returning reader analysis](python_library.md#persistent-and-temporary-impressions)
+fits one location per reader, fixed task and criterion difficulties
+(first levels zero), and shared category offsets (endpoints zero).
+For grade k starting at zero, its log weight is k times the sum of four
+random shifts minus k times the fixed severity and difficulties, plus
+the category offset. Shifts are mutually independent zero-mean normals
+with one variance per type. Write P, W, S, T for person, work within
+person, stable reader by person, and temporary reader by work variances.
+
+| Within-person pair | Shared latent variance |
+|---|---|
+| Different reader and different task | P |
+| Different readers of one work | P + W |
+| Returning reader on different tasks | P + S |
+| Different criteria within one reader and work | P + W + S + T |
+
+These are covariances of latent locations. Subtracting observed grade
+covariances would change the calculation. The implementation requires
+all four patterns, full fixed-effect rank and observed categories.
+With no returning reader, S and T enter only through their sum.
+A stable reader-by-person pattern could also reflect a consistent
+response to writing style. There is no inferred time of formation.
+
+The objective sums the **average log pair probability per person**.
+A singleton contributes a univariate marginal. Gaussian quadrature
+integrates independent remaining shifts before the shared shift.
+This is composite likelihood. Its value is unsuitable for likelihood
+ratio comparisons against full MML. Independent people supply scores
+for the sandwich covariance. The sensitivity matrix is the numerical
+derivative of the summed analytic gradient. The variability matrix is
+the sample covariance of person scores times the number of people.
+The SD standard errors use a delta approximation. The working severity
+interval uses 1.96 SE on either side of the estimate.
+
+Orders start at 13 and grow to twice the previous order minus one.
+The next rule checks objective change and maximum projected score
+divided by the square root of the person count (both at most 0.001).
+For interior fits the information-scaled score step must be at most
+0.005 and relative curvature change at most 0.02. Size, convergence,
+conditioning and rank checks can stop estimation. A log of one plus
+variance at or below 0.00002, just one person supporting a pair type,
+or insufficient independent scores prevents an interval. The boundary
+point remains a sensitivity result. A sandwich SE cannot correct a
+wrong joint response model.
+
+In 500 runs per plan, 120 people completed two tasks. Two of four readers
+gave two marks per work (960 marks). Person and work SDs were 1 and
+0.65. The first reader was 1.2 logits more severe. The table gives
+mean estimated SDs and root mean squared error for the severity contrast.
+The last columns count intervals returned and those including truth
+among returns. Widths are means over returns.
+
+| Readers retained | True S, T as SDs | Estimated SDs | RMSE | Returned | Included | Width |
+|---|---|---|---:|---:|---:|---:|
+| Both | 0.8, 0.4 | 0.791, 0.361 | 0.267 | 411/500 | 389/411 | 1.023 |
+| One | 0.8, 0.4 | 0.763, 0.370 | 0.225 | 353/500 | 340/353 | 0.916 |
+| Both | 0.4, 0.8 | 0.361, 0.778 | 0.249 | 404/500 | 379/404 | 0.950 |
+
+With only a stable reader shift (SD 0.8) in 60 people and two readers,
+the mean estimated work SD moved from 0.268 under the three-shift model
+to 0.586. Severity RMSE increased from 0.230 to 0.236. Interval returns
+fell from 324 to 232 of 500. Under dependent grade draws preserving
+single-mark probabilities, the four-shift severity estimate overshot
+by an average 1.437 logits. Only 6 of 234 returned intervals included
+truth in 500 trials. Avoid automatic selection by estimated SD or fit.
+
+## Rubric and display experiment
+
+[Randomize rubric and display](python_library.md#randomize-rubric-and-display)
+independently of the work. For each planned comparison use two-sided
+Fisher tests for each marginal probability at each boundary. For the
+association use two preselected boundaries. Estimate each arm's two
+thresholds from its margins and solve the bivariate standard normal
+CDF for the correlation matching the low-low probability. A multinomial
+delta variance accounts for estimation of both thresholds. Independent
+arm variances add for differences and their interaction. Two-sided
+normal tests are approximate. Holm adjustment includes all contrasts
+and all scheduled checks (22 on a 0–3 scale). Screening cannot certify
+invariance or absence of an effect.
+
+In 500 synthetic experiments per condition, the reference latent
+correlation was 0.25. The display manipulation increased it to 0.73
+when active. A rubric change moved all three boundaries of each
+criterion. Each arm had 240 people. With no changes, any adjusted
+p at most 0.05 occurred in 13 runs. With a rubric change alone,
+500 runs flagged a hidden-display margin and 4 and 2 flagged a
+display association effect under the original and revised versions.
+When both changed, 494 runs flagged a revision margin and at least
+one display association. With 60 per arm in a separate series, this
+fell to 59. With a display effect confined to the revised version,
+the direct association interaction was flagged in 182 and 29 runs
+respectively. These rates depend on effect size and cutoffs.
+
+**Why grades alone can fail.** Fix the old Y threshold at 0.15 in
+a bivariate normal example and increase correlation from 0.25 to
+0.73 when X is visible. Alternatively keep correlation at 0.25 and
+use Y thresholds of 1.244, 0.533, −0.123 and −0.841 for reaching
+grade 2 when X is 0, 1, 2 and 3 respectively. For each X grade,
+choose all Y boundaries by matching the conditional cumulative
+probabilities. Both accounts give the same entire grade table up
+to rounding. The display comparison can detect a change in association
+without determining which process changed. Nonlinear dependence can
+also disappear at a particular cut.
+
+**A separate design with more information.** If the rubric converts
+a genuinely recorded continuous measure to a grade by a known rule,
+lock the measure before conversion. Randomly assign display by person,
+reveal the condition only after X is locked and use the same two
+independent readers on every work. Compare deviations from the locked
+rule by arm. For each criterion subtract the two readers' continuous
+measurements on each work. The association of these two differences
+removes common work effects under unit additive loadings and stable
+reader offsets. It recovers the within-reader error correlation when
+the readers have equal error covariance matrices and independent errors.
+Any effect common to both readers cancels as well. Transcription errors
+can mimic a change in conversion. This simulation design requires extra
+observations and assumptions. Never substitute fitted scores or grades
+for the original continuous measurements.
+
 ## Repeated works and protocols
 
 With [one named task facet](python_library.md#several-works-per-person),

@@ -21,6 +21,8 @@ from ._parallel import parallel_group_contrast as parallel_group_contrast
 from ._replay import plan_replay as plan_replay
 from ._overlap import plan_overlap as plan_overlap
 from ._protocols import compare_criterion_ties as compare_criterion_ties
+from ._scoring_experiment import plan_scoring_experiment as plan_scoring_experiment
+from ._scoring_experiment import compare_scoring_experiment as compare_scoring_experiment
 from ._comparison import compare_raters as compare_raters
 from ._rubric_review import review_rubric as review_rubric
 from ._coaching import plan_workshop as plan_workshop

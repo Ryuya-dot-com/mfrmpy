@@ -256,6 +256,120 @@ work, restricting to pair totals that allow both ties and non-ties.
 They are descriptive, overlap within works and cannot verify the model.
 [Read the counterexample and numerical limits](analysis_scope.md#reader-by-work-effects)
 
+### Persistent and temporary impressions
+
+If the same reader may react consistently to one writer across tasks,
+keep the writer ID stable. Plan two or more tasks, some returning
+readers, some shared works and several criteria per reader and work.
+A person and task must identify one work. For each writer, vary who
+scores the work independently of ability. Keep every planned grade
+and check missing or repeated cells against the roster.
+
+```python
+import mfrmpy as mf
+
+result = mf.compare_raters(
+    mf.load_example(), person="Person", rater="Rater",
+    facets=["Rater", "Task", "Criterion"], work_facets=["Task"],
+    score="Score", rating_min=0, rating_max=5, difference=("R1", "R2"),
+    target="severity", estimator="Pairwise-impression",
+    selection="planned", allocation="independent",
+    reader_errors="independent", criterion_errors="dependent",
+)
+print(result.evidence.loc["Pairwise-impression"])
+print(result.details["impression"].get("support", result.reasons))
+```
+
+In this synthetic example the work variance reaches its lower bound.
+The R1 relative to R2 point is about +0.63 logits. Positive means higher
+grades by R1. Treat the point as sensitivity only. There is no interval or
+direction recommendation. Use `VarianceBoundary` to identify the affected
+component and ignore the numerical floor of 0.001 logits.
+
+| What varies | Field | Evidence within a person |
+|---|---|---|
+| Stable person location | `PersonSD` | Different readers on different tasks |
+| Work quality around that location | `WorkSD` | Different readers of one work |
+| Persistent reader response | `PersistentSD` | Same reader on different tasks |
+| Temporary reader response | `ImpressionSD` | Same reader and work, different criteria |
+
+Check the people and pairs in `support`. A new panel on every task can
+leave zero returning readers. Keep at least some readers across tasks
+when the two responses matter. In one fixed-budget simulation, keeping
+both readers improved separation. Replacing one improved the severity
+comparison. Counts alone cannot establish adequate precision.
+
+Choose this pairwise composite likelihood before looking at the grades.
+It assumes independent people, independent normal additive shifts, fixed
+reader severities, common rating steps and conditional independence given
+the shifts. Read the approximate person-cluster SEs on interior fits.
+For a model with only temporary reader shifts, keep
+[the three-component analysis](#several-works-per-person). If dependence
+is unclear, report the matched grades and investigate the procedure.
+[Conditions and a severe failure](analysis_scope.md#crossed-reader-shifts)
+
+### Randomize rubric and display
+
+Separate two questions. Does a revised rubric change the probability of
+reaching a grade? Does seeing the first mark change how two marks move
+together? Use **one independent work per person** in this separate study.
+
+1. Freeze the roster, the X then Y order, the two boundaries for the
+   association and the analysis plan. Save the randomized plan separately.
+   Assign readers independently of condition. Avoid spillover between
+   versions and residual clustering of people within readers or classes.
+2. Use the allocated rubric throughout. Keep the display assignment secret
+   until X is recorded and locked. Show or hide X during Y. A hidden
+   display cannot prevent recall. Record actual assignments, order,
+   lock times, reader, deviations and withdrawals.
+3. Compare the actual records with the plan. Use `design="randomized"`
+   only after checking the procedure. A matching table cannot verify it.
+
+```python
+import mfrmpy as mf
+import numpy as np
+import pandas as pd
+
+roster = pd.DataFrame({"ID": range(960)})
+plan = mf.plan_scoring_experiment(roster, person="ID", seed=63012001)
+# Synthetic grades only. In a study, enter actual assignments independently.
+x, noise = np.random.default_rng([63012, 1]).normal(size=(2, len(plan)))
+new = plan.Rubric.eq("revised").to_numpy()[:, None]
+rho = .25 + .48 * plan.Display.eq("shown").to_numpy()
+y = rho*x + np.sqrt(1-rho**2)*noise
+xc = np.where(new, [-1.6, -.5, 1.45], [-.95, 0., .95])
+yc = np.where(new, [-1.4, -.35, 1.5], [-.8, .15, 1.1])
+records = plan.assign(X=(x[:, None] >= xc).sum(1), Y=(y[:, None] >= yc).sum(1))
+out = mf.compare_scoring_experiment(
+    records, person="ID", criteria=("X", "Y"), cutoffs=(2, 2),
+    rating_min=0, rating_max=3, design="randomized", planned_assignments=plan,
+)
+print(out["arms"])
+print(out["contrasts"].to_string(index=False))
+```
+
+Read `revision_hidden` as revised minus original with X hidden.
+At boundary 2 the Y rate rises from 43.75% to 62.92% in this example.
+`display_original` and `display_revised` are shown minus hidden within
+each version. The estimated changes in threshold correlation are +0.472
+and +0.605. Their difference, `display_interaction`, is +0.133 with
+Holm-adjusted p = 1. Compare the changes directly. Never treat a signal
+in just one arm as evidence that the effects differ.
+
+- Inspect the first mark as a negative control for display. A difference
+  warrants checking concealment and allocation. Check *both* margins
+  before interpreting association. `FirstRate` and `ReferenceRate` are
+  probabilities of reaching or exceeding `Boundary`.
+- Review the four counts and `MinCell` per arm. An empty cell holds affected
+  correlation comparisons. Very small counts make normal approximations
+  unreliable. `HolmP` adjusts across all planned checks, including holds.
+- With uncertain randomization, a missing plan or different allocations,
+  use the descriptive rows only. Resolve absent arms, duplicate people
+  and missing grades before analysis. Retain all original assignments.
+- A display effect is compatible with changing how a grade is assigned.
+  Even the entire table can be identical under two different mechanisms.
+  [See the counterexample and the extra measurements needed](analysis_scope.md#rubric-and-display-experiment).
+
 ### Several works per person
 
 Use one row per observed mark. A person and task must identify a
@@ -613,7 +727,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev62-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev63-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -630,7 +744,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev62` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev63` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -653,7 +767,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev62-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev63-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -976,7 +1090,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev62.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev63.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -7685,6 +7799,8 @@ mapping. When supplied, the additional `allocation` entry is a
 | `conditional_rater_contrast()` | [Condition on work totals](#conditional-severity-with-several-raters) |
 | `parallel_group_contrast()` | [Assess a practical mean difference](#parallel-ratings-and-practical-group-differences) |
 | `compare_criterion_ties()` | [Check two scoring procedures at the same total](#compare-criterion-ties) |
+| `plan_scoring_experiment()` | [Randomize rubric and display](#randomize-rubric-and-display) |
+| `compare_scoring_experiment()` | [Check the two interventions separately](#randomize-rubric-and-display) |
 | `plan_overlap()` | [Exchange assignments at fixed cost](#exchange-assignments-at-fixed-cost) |
 | `plan_replay()` | [Compare reference budgets](#replay-planning-with-two-windows) |
 | `bootstrap_residual_pca()` | [Check axes and subspaces under refitting](#refit-residual-pca-on-resampled-people) |

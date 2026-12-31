@@ -2,6 +2,18 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev63
+
+- [Separate persistent and temporary reader responses](docs/python_library.md#persistent-and-temporary-impressions)
+  with `compare_raters(..., estimator="Pairwise-impression", target="severity")`.
+  This opt-in composite likelihood uses a person-cluster sandwich SE.
+  Keep `MML-impression` for the previous model. Existing `fit` settings
+  and saved results are unchanged.
+- [Plan and check a randomized rubric and display experiment](docs/python_library.md#randomize-rubric-and-display)
+  with `plan_scoring_experiment` and `compare_scoring_experiment`.
+  The four groups require separate records. Existing two-group tie
+  comparisons keep their original interpretation.
+
 ### 0.5.0.dev62
 
 - [Separate person, work and reader-by-work variation](docs/python_library.md#several-works-per-person)

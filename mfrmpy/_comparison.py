@@ -28,6 +28,28 @@ class RaterComparison:
         """Distinct units in reader order. Completed counts only the exact planned matches returned."""
         return pd.DataFrame.from_dict(self.details["match_counts"], orient="index").astype("Int64")
 
+    @property
+    def criterion_returns(self) -> pd.DataFrame:
+        """Planned grade bounds and other observed marks, when roster keys are verified."""
+        return pd.DataFrame(self.details.get("returns_by_criterion", ()))
+
+    @property
+    def criterion_ties(self) -> pd.DataFrame:
+        """Observed and expected ties by criterion pair and eligible raw total."""
+        return pd.DataFrame(self.details.get("impression", {}).get("tie_cells", ()))
+
+    @property
+    def centered_steps(self) -> pd.DataFrame:
+        """Adjacent step locations relative to each center, in rubric order."""
+        table = pd.DataFrame(self.details.get("impression", {}).get("centered_steps", {}))
+        table.index = pd.RangeIndex(1, len(table)+1, name="Step")
+        return table
+
+    @property
+    def variance_components(self) -> pd.DataFrame:
+        """SD, boundary flags and local loss slope per variance for the four-component fit."""
+        return pd.DataFrame(self.details.get("impression", {}).get("variance_diagnostics", ()))
+
     def __repr__(self):
         return self.summary
 
@@ -51,6 +73,8 @@ _ADVICE = {
     "impression_convergence": "The reader-by-work optimization did not converge.",
     "impression_quadrature": "The integrated likelihood or curvature changed with quadrature order.",
     "impression_size": "The design exceeds the supported reader-by-work calculation size.",
+    "unused_criterion_category": "A criterion lacks a grade. Inspect category support before fitting separate steps.",
+    "binary_steps": "Binary grades have no separate step spacing. Use shared steps.",
     "unused_category": "Check the unused rubric category. No adjacent step is inferred across it.",
     "criterion_errors": "Check how one reader scored several criteria on a work. "
                         "Use a prespecified criterion or justify the dependence model.",
@@ -205,7 +229,8 @@ def _impression_row(data, audit, reasons, person, facets, score, rater, pair, lo
     blocks = [r for r in reasons if r != "no_matches"]
     out = (dict(reason=blocks[0]) if blocks else
            estimate(data, person, facets, score, rater, pair, low, high, task,
-                    crossed=method == "Pairwise-impression", weighting=audit.get("pair_weighting", "person")))
+                    crossed=method == "Pairwise-impression", weighting=audit.get("pair_weighting", "person"),
+                    steps=audit.get("step_structure", "shared")))
     audit["impression"] = out
     if out["reason"]:
         reasons.append(out["reason"])
@@ -221,7 +246,7 @@ def _impression_row(data, audit, reasons, person, facets, score, rater, pair, lo
                    WorkSD_SE=sd_se.get("work"), ImpressionSD_SE=sd_se.get("impression"))
     if method == "Pairwise-impression":
         losses = audit.get("returns", {})
-        row.update(PairWeighting=audit["pair_weighting"], MissingPolicy=audit["missing"],
+        row.update(StepStructure=audit["step_structure"], PairWeighting=audit["pair_weighting"], MissingPolicy=audit["missing"],
                    LostPeople=losses.get("lost_people"), LostReaderWorks=losses.get("lost_reader_works"),
                    PartialReaderWorks=losses.get("partial_reader_works"),
                    LostReturningPeople=losses.get("lost_returning_people"),
@@ -249,7 +274,8 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
                    selection: Literal["planned", "score", "quota", "unknown"] | None = None,
                    planned_assignments: pd.DataFrame | None = None,
                    missing: Literal["hold", "independent"] = "hold",
-                   pair_weighting: Literal["person", "rating"] = "person") -> RaterComparison:
+                   pair_weighting: Literal["person", "rating"] = "person",
+                   step_structure: Literal["shared", "criterion"] = "shared") -> RaterComparison:
     """Compare two readers in the order given. Positive means higher scores by the first.
 
     scores gives the median matched grade gap per person, without fitting.
@@ -280,6 +306,11 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     The default holds mismatches. For Pairwise-impression, pair_weighting
     gives each person's mean pair log likelihood equal weight ("person")
     or weight proportional to observed mark count ("rating").
+    Pairwise-impression uses shared steps by default. Choose step_structure="criterion"
+    to estimate centered step locations separately on each criterion of the same scale.
+    Inspect criterion_ties, centered_steps and variance_components on the result.
+    With verified planned keys, criterion_returns bounds the
+    planned mean grade and describes other marks on the same reader-work.
     Designate a task facet. Repeated readers and multiple readers per work
     are needed. ImpressionSD is the temporary SD, PersistentSD the persistent SD.
     Use one row per grade, integer rubric endpoints and a declared work key.
@@ -297,6 +328,8 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
         raise ValueError("Choose estimator='MML', 'CML', 'MML-impression' or 'Pairwise-impression' only for target='severity'")
     impression = estimator in _SHIFT_TARGET
     crossed = estimator == "Pairwise-impression"
+    if step_structure not in ("shared", "criterion") or (not crossed and step_structure != "shared"):
+        raise ValueError("Use shared steps or specify step_structure='criterion' for Pairwise-impression")
     if missing not in ("hold", "independent") or pair_weighting not in ("person", "rating"):
         raise ValueError("Choose missing='hold' or 'independent' and pair_weighting='person' or 'rating'")
     if not crossed and (missing != "hold" or pair_weighting != "person"):
@@ -337,11 +370,11 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     info = audit["pair_evidence"]
     observed, reasons = _scores(audit)
     if crossed:
-        audit.update(missing=missing, pair_weighting=pair_weighting)
+        audit.update(missing=missing, pair_weighting=pair_weighting, step_structure=step_structure)
         if planned_assignments is not None:
             from ._crossed import returns
             losses = audit["returns"] = returns(data, planned_assignments, person, facets, score,
-                                                rater, work_facets[0], audit)
+                                                rater, work_facets[0], audit, rating_min, rating_max)
             if not losses["verified"]:
                 reasons.append("unverified_returns")
             elif (missing == "independent" and not audit["plan"]["unplanned"]
@@ -455,6 +488,9 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
             lines.append(f"Lost {loss['lost_people']} people and {loss['lost_reader_works']} reader-work blocks. "
                          f"Partial blocks {loss['partial_reader_works']}. "
                          f"Lost repeat coverage for {loss['lost_returning_people']} people.")
+            if audit["plan"]["missing"]:
+                lines.append("Check criterion_returns for missing grades and possible roster means. "
+                             "Observed marks cannot establish why a grade is missing.")
             if missing == "independent" and audit["plan"]["missing"]:
                 lines.append("Assumes independent losses. No grades imputed. Verify the reason for every loss.")
         if pair_weighting == "rating":
@@ -495,6 +531,8 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
             if crossed:
                 lines.append("Normal person, work, reader-by-person and reader-by-work shifts. "
                              "Pairwise likelihood with independent people. Other dependence can exaggerate the contrast.")
+                if step_structure == "criterion":
+                    lines.append("Separate centered steps for each criterion. Residual ties cannot establish a cause.")
                 if "support" in fit:
                     count = fit["support"]["returning_reader"]["people"]
                     repeated = fit["returning_by_reader"]
@@ -512,20 +550,28 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
 
                 label = "Work SD"
                 if "person_sd" in fit:
-                    lines.append(f"Person SD {spread('person')} logits over "
+                    unit = "" if "person" in fit.get("boundary", ()) else " logits"
+                    lines.append(f"Person SD {spread('person')}{unit} over "
                                  f"{fit['people']} people and {fit['works']} works. Fixed task difficulties.")
                     lines.append(f"Multiple tasks for {fit['repeated_people']} people · "
                                  f"{fit['shared_works']} works with multiple readers · "
                                  f"{fit['multi_criterion_blocks']} reader-work pairs with multiple criteria.")
                     label = "Within-person work SD"
-                lines.append(f"{label} {spread('work')} · reader-by-work SD {spread('impression')} logits.")
+                unit = "" if "impression" in fit.get("boundary", ()) else " logits"
+                lines.append(f"{label} {spread('work')} · reader-by-work SD {spread('impression')}{unit}.")
                 if crossed:
-                    lines.append(f"Persistent reader-by-person SD {spread('persistent')} logits. "
+                    if fit.get("boundary"):
+                        lines.append("A near-zero estimate can reflect sparse repetition. Check variance_components "
+                                     "before dropping a component.")
+                    unit = "" if "persistent" in fit.get("boundary", ()) else " logits"
+                    lines.append(f"Persistent reader-by-person SD {spread('persistent')}{unit}. "
                                  "The reader-by-work SD is temporary. These shifts cannot establish a cause.")
                 if fit["eligible_pairs"]:
                     lines.append(f"Same-reader ties at eligible pair totals · {fit['ties']} observed, "
                                  f"{fit['expected_ties']:.1f} expected in {fit['eligible_pairs']} pairs. "
                                  "Check discrepancies against the rubric.")
+                    if crossed:
+                        lines.append("Inspect criterion_ties by criterion pair and total. Overlapping pairs are dependent.")
         elif not concern:
             lines.append("MML assumes one normal population. Few ratings per person can bias JMLE.")
             if info.get("AllocationHold"):

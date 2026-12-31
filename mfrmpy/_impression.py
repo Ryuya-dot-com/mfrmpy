@@ -94,6 +94,7 @@ class _Likelihood:
         self.blocks = len(groups)
         self.groups = groups.values()
         if pairs:
+            self.cell_criterion = cells % c
             self.shared_works = int((np.bincount([key[0] for key in groups]) > 1).sum())
             return
         types = {}
@@ -111,10 +112,15 @@ class _Likelihood:
             self.mask[m, list(pattern)] = 1.
         self.totals = np.array([t for _, t in types])
 
+    def category_offsets(self, b):
+        return np.r_[0., b[self.design.shape[1]:-len(self.effects)], 0.]
+
     def tie_check(self, b):
         """Compare exact ties at fixed pair totals. All shared random shifts cancel."""
         n = self.design.shape[1]
-        offsets = np.r_[0., b[n:-len(self.effects)], 0.]
+        offsets = self.category_offsets(b)
+        by_cell = np.broadcast_to(offsets, (len(self.design), len(self.scale)))
+        strata = {}
         location = self.design @ b[:n]
         maximum = self.scale[-1]
         observed = count = 0
@@ -128,12 +134,24 @@ class _Likelihood:
                 key = i, j, t
                 if key not in cache:
                     a = np.arange(max(0, t-maximum), min(maximum, t)+1)
-                    logp = offsets[a]+offsets[t-a] + (location[j]-location[i])*a
+                    logp = by_cell[i,a]+by_cell[j,t-a] + (location[j]-location[i])*a
                     cache[key] = _normalize(logp)[1][len(a)//2]
                 count += 1
                 observed += int(x == y)
                 expected += cache[key]
-        return dict(eligible_pairs=count, ties=observed, expected_ties=float(expected))
+                if len(self.effects) == 4:
+                    left, right = sorted((self.cell_criterion[i], self.cell_criterion[j]))
+                    cell = strata.setdefault((left, right, t), [0, 0, 0.])
+                    cell[0] += 1
+                    cell[1] += int(x == y)
+                    cell[2] += cache[key]
+        result = dict(eligible_pairs=count, ties=observed, expected_ties=float(expected))
+        if len(self.effects) == 4:
+            result["tie_cells"] = [
+                dict(First=str(self.criteria[i]), Second=str(self.criteria[j]), Total=int(t)+2*self.low,
+                     Pairs=num, Observed=ties, Expected=float(mean), Excess=float(ties-mean))
+                for (i, j, t), (num, ties, mean) in sorted(strata.items())]
+        return result
 
     def evaluate(self, b, order):
         """Negative marginal log likelihood and analytic gradient on the same nodes."""
@@ -272,7 +290,7 @@ def _solve(model, pair):
     return dict(reason="impression_quadrature", history=history)
 
 
-def estimate(data, person, facets, score, reader, pair, low, high, task=None, *, crossed=False, weighting="person"):
+def estimate(data, person, facets, score, reader, pair, low, high, task=None, *, crossed=False, weighting="person", steps="shared"):
     rows, y, keep = _observed_assignments(data, person, facets, score, low, high)
     if not keep.all():
         return dict(reason="reconcile_roster")
@@ -285,7 +303,8 @@ def estimate(data, person, facets, score, reader, pair, low, high, task=None, *,
         with np.errstate(over="raise", invalid="raise", divide="raise"):
             if crossed:
                 from ._crossed import _Pairs, fit
-                return fit(_Pairs(rows, y-low, reader, criterion, int(high)-int(low), task, weighting=weighting), pair)
+                return fit(_Pairs(rows, y-low, reader, criterion, int(high)-int(low), task,
+                                  weighting=weighting, steps=steps, low=int(low)), pair)
             model = _Likelihood(rows, y-low, reader, criterion, int(high)-int(low), task)
             return _solve(model, pair)
     except (np.linalg.LinAlgError, FloatingPointError):

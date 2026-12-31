@@ -42,7 +42,10 @@ def project(model, b, order, *, individual):
     n, grades = model.design.shape[1], len(model.scale)
     z = np.sqrt(total)*x
     eta = z - (model.design @ b[:n])[:, None]
-    p = _normalize(eta[..., None]*model.scale + np.r_[0., b[n:-4], 0.])[1]
+    intercepts = model.category_offsets(b)
+    if model.steps == "criterion":
+        intercepts = intercepts[:, None, :]
+    p = _normalize(eta[..., None]*model.scale + intercepts)[1]
     count = len(p)*grades
 
     def transform(values):
@@ -70,7 +73,7 @@ def project(model, b, order, *, individual):
                 jac[group, :n] = location[a, 0, None]*model.design[a//grades]
                 jac[group, -4:] = variance[a, 0, None]*(1+v)
                 for k, d in enumerate(offsets, 1):
-                    jac[group, n+k-1] = d[a, 0]+(a % grades == k)*prob[group]
+                    jac[group, n+k-1+(grades-2)*model.step_group[a//grades]] = d[a, 0]+(a % grades == k)*prob[group]
             else:
                 np.add.at(adjoint[:, 0], a, model.weights[group]/prob[group])
             continue
@@ -87,7 +90,7 @@ def project(model, b, order, *, individual):
                 jac[group, :n] += _dots(location, scaled, i, j)[:, None]*model.design[i//grades]
                 jac[group, -4:] += _dots(variance, scaled, i, j)[:, None]*(1+v)
                 for k, d in enumerate(offsets, 1):
-                    jac[group, n+k-1] += _dots(d, scaled, i, j)+(i % grades == k)*mass
+                    jac[group, n+k-1+(grades-2)*model.step_group[i//grades]] += _dots(d, scaled, i, j)+(i % grades == k)*mass
             jac[group, -4:] += _dots(f, f*prime, a, other)[:, None]*(common-rho)*(1+v)/total
         else:
             # Differentiate the sum without building a cases-by-parameters tensor.
@@ -102,5 +105,10 @@ def project(model, b, order, *, individual):
     logits = p*(back - np.sum(p*back, axis=2, keepdims=True))
     grad = logits @ model.scale.astype(float)
     cov_grad += grad.sum(axis=0) @ z/(2*total)
-    score = np.r_[-grad.sum(axis=1) @ model.design, logits.sum(axis=(0,1))[1:-1], cov_grad*(1+v)]
+    if model.steps == "criterion":
+        steps = np.zeros((len(model.criteria), grades-2))
+        np.add.at(steps, model.step_group, logits.sum(axis=1)[:, 1:-1])
+    else:
+        steps = logits.sum(axis=(0, 1))[1:-1]
+    score = np.r_[-grad.sum(axis=1) @ model.design, steps.ravel(), cov_grad*(1+v)]
     return -model.weights @ np.log(prob), -score

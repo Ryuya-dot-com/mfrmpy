@@ -365,6 +365,91 @@ lower boundary. Keep the point (+0.632 logits) as a sensitivity result.
 Both options apply to `Pairwise-impression` only.
 [Large panels and the limits of this comparison](analysis_scope.md#incomplete-reader-panels)
 
+### Check ties and separate criterion steps
+
+A high tie count can reflect the spacing of the categories. It can also
+reflect the way one reader uses several criteria together. Start with
+a check on the same works, then examine sensitivity to step spacing.
+Here the pair is fixed before looking at scores. The separate model
+comparison uses the full panel.
+
+```python
+import mfrmpy as mf
+
+d = mf.load_example()
+rubric = dict(person="Person", task="Task", rater="Rater", criterion="Criterion",
+              score="Score", rating_min=0, rating_max=5)
+# Fix the two readers before inspecting the marks.
+pair = d[d.Rater.isin(["R1", "R2"])]
+swap = mf.check_within_reader_ties(pair, **rubric)
+print(swap["coverage"])
+print(swap["pairs"].to_string(index=False))
+
+# Compare the step assumptions on all four readers.
+options = dict(person="Person", facets=["Rater", "Task", "Criterion"], score="Score",
+               rater="Rater", difference=("R1", "R2"), work_facets=["Task"],
+               rating_min=0, rating_max=5, target="severity", estimator="Pairwise-impression",
+               allocation="independent", reader_errors="independent",
+               criterion_errors="dependent", selection="planned")
+shared = mf.compare_raters(d, **options)
+separate = mf.compare_raters(d, **options, step_structure="criterion")
+print(separate.centered_steps)
+print(separate.criterion_ties)
+print(separate.variance_components)
+print(shared)
+print(separate)
+```
+
+**Which works inform the check?** For R1 and R2 all 60 works have two
+complete readings. Only 10 works from 9 writers can change the number
+of Content–Language ties while preserving both readers' totals and
+both marks on each criterion. R1 and R2 together gave 5 such ties,
+compared with 5.75 expected on those works. Each work can contribute
+zero, one or two ties. Do not count a work more than once per pair.
+With only two criteria this check has no informative swaps.
+
+Supply one row per person, task, reader and criterion. Include the full
+rubric for each work. `coverage` counts work with other than two readers
+first, then incomplete rubrics among the rest. A blank mark or an omitted
+cell makes the rubric incomplete. Whole missing readers, works or criteria
+cannot always be recognized from observed rows. Compare with the plan.
+A missing ID or duplicate key needs correction. `pairs` shows counts
+on informative works only. An empty excess means no comparison. This
+description assumes a common category structure across readers *within*
+each criterion, unit slopes, common additive reader shifts across criteria,
+conditional independence and no selective reporting of the paired marks.
+
+**How much does the model change?** `step_structure="criterion"` estimates
+separate centered step locations with common grade endpoints. The default
+is `"shared"`. Choose the specification before interpreting a reader
+difference. Each criterion must have every grade and at least three
+categories to estimate separate spacing. Inspect the following tables on
+the result. Tables without the required evidence are empty.
+
+| Table | Interpretation |
+|---|---|
+| `centered_steps` | Adjacent thresholds in grade order relative to the criterion center. Each column sums to zero. |
+| `criterion_ties` | Within a reading, ties by pair and original grade total. Only totals at which a tie is possible but not forced. Expectations use estimated model parameters. |
+| `variance_components` | SD in logits, proximity to zero, numerical floor and slope of the negative composite log likelihood as each variance increases with other parameters fixed. A positive slope at the floor favors the lower limit locally. |
+| `criterion_returns` | For verified roster keys, each criterion's planned and missing counts, other observed marks, and bounds on the planned mean. |
+
+These two tie comparisons condition on different information and have
+different denominators. On all four readers the gap is +0.632 logits
+with common steps and +0.633 with criterion steps. The work variance
+is at the boundary in both fits. Hold both intervals. Stability of a
+point cannot establish a direction.
+
+For the [incomplete roster above](#missing-marks-and-unequal-panels),
+inspect `checked.criterion_returns`. The lower and upper means use
+respectively the lowest and highest possible grade for every missing
+mark, without fitting or imputing. Other means average the **remaining**
+criteria on that reader's work, once per planned focal mark with at
+least one other observed grade. Compare their denominators. An entire
+missing reading has no such comparison. Neither similar nor different
+means can determine the missingness mechanism.
+
+[Derivation, numerical boundaries and limits of identification](analysis_scope.md#interpreting-excess-ties)
+
 ### Randomize rubric and display
 
 Separate two questions. Does a revised rubric change the probability of
@@ -784,7 +869,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev64-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev65-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -801,7 +886,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev64` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev65` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -824,7 +909,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev64-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev65-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -1147,7 +1232,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev64.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev65.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -7855,6 +7940,7 @@ mapping. When supplied, the additional `allocation` entry is a
 | `plan_group_contrast()` | [Plan precision, power and allocation](#plan-a-group-difference-before-collecting-scores) |
 | `conditional_rater_contrast()` | [Condition on work totals](#conditional-severity-with-several-raters) |
 | `parallel_group_contrast()` | [Assess a practical mean difference](#parallel-ratings-and-practical-group-differences) |
+| `check_within_reader_ties()` | [Fix both reader totals and the two marks for each criterion](#check-ties-and-separate-criterion-steps) |
 | `compare_criterion_ties()` | [Check two scoring procedures at the same total](#compare-criterion-ties) |
 | `plan_scoring_experiment()` | [Randomize rubric and display](#randomize-rubric-and-display) |
 | `compare_scoring_experiment()` | [Check the two interventions separately](#randomize-rubric-and-display) |

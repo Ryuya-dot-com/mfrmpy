@@ -2,6 +2,15 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev65
+
+- [Check ties within a reader](docs/python_library.md#check-ties-and-separate-criterion-steps)
+  with `check_within_reader_ties` on doubly rated work.
+- `compare_raters` with `Pairwise-impression` can estimate separate
+  criterion steps and show tie counts, variance boundaries, and
+  missing-grade bounds. Shared steps remain the default. The four
+  comparison tables are available as result properties.
+
 ### 0.5.0.dev64
 
 - [Check missing marks and unequal panels](docs/python_library.md#missing-marks-and-unequal-panels)
@@ -836,6 +845,9 @@ See the [migration table](#migrating-from-03x) before running an older script.
   for the current design before sharing results.
 
 ### Migrating from 0.3.x
+
+The [within-reader tie check and separate criterion steps](docs/python_library.md#check-ties-and-separate-criterion-steps)
+are optional. They do not change existing `fit` calls.
 
 The 0.3.0 quick start reported four rater coefficients. To repeat that
 analysis, keep JMLE and request the measures when fitting.

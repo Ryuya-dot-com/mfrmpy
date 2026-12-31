@@ -281,3 +281,90 @@ def test_many_reader_design_uses_observed_pairs_only():
     result = fit(m,("A0","B0"))
     assert result["integration"]=="hermite_projection" and len(result["history"])>0
     assert np.isfinite(result["estimate"])
+
+
+def test_separate_steps_and_raw_total_diagnostics():
+    d = panel()
+    a = compare(d, step_structure="criterion")
+    q = a.evidence.iloc[-1]
+    assert q.StepStructure == "criterion" and not q.Reason
+    assert a.centered_steps.shape == (3, 2)
+    np.testing.assert_allclose(a.centered_steps.sum(), 0, atol=1.e-12)
+    cells = a.criterion_ties
+    assert cells.Pairs.sum() == q.TieOpportunities and cells.Observed.sum() == q.ObservedTies
+    assert cells.Expected.sum() == pytest.approx(q.ExpectedTies)
+    wide = d.pivot(index=["Person", "Task", "Reader"], columns="Criterion", values="Grade")
+    for row in cells.itertuples():
+        pair = wide.loc[wide.sum(axis=1).eq(row.Total)]
+        assert row.Pairs == len(pair) and row.Observed == (pair[0] == pair[1]).sum()
+        assert row.Excess == pytest.approx(row.Observed-row.Expected)
+    b = compare(d.assign(Grade=d.Grade-2, Criterion=d.Criterion.map({0:"Z", 1:"A"})).sample(
+        frac=1, random_state=5), rating_min=-2, rating_max=1, difference=("B","A"),
+        step_structure="criterion")
+    assert b.evidence.iloc[-1].Estimate == pytest.approx(-q.Estimate, abs=2.e-5)
+    np.testing.assert_allclose(a.centered_steps["0"], b.centered_steps["Z"], atol=2.e-5)
+    np.testing.assert_array_equal(b.criterion_ties.Total, cells.Total-4)
+    np.testing.assert_allclose(b.criterion_ties.Expected, cells.Expected, atol=2.e-4)
+    assert not a.variance_components.NearZero.any()
+    assert len(a.variance_components) == 4 and a.criterion_returns.empty
+    assert compare(d).centered_steps.columns.tolist() == ["shared"]
+
+
+def test_separate_step_scores_match_finite_differences_and_sparse_integrals():
+    from mfrmpy._wide_pairs import project
+    d = panel().iloc[:40].drop(index=list(range(1,8)))
+    m = _Pairs(d, d.Grade.to_numpy(), "Reader", "Criterion", 3, "Task", steps="criterion",
+               weighting="rating")
+    b = np.r_[np.linspace(-.2,.4,len(m.observed)),np.log1p([.36,.16,.25,.16])]
+    p,j = m.probabilities(b,65)
+    u,v = project(m,b,97,individual=True)
+    np.testing.assert_allclose(p,u,atol=2.e-9)
+    np.testing.assert_allclose(j,v,atol=2.e-8)
+    value,g = project(m,b,97,individual=False)
+    np.testing.assert_allclose(g,-(m.weights/u)@v,atol=1.e-10)
+    for ix,step in enumerate(np.eye(len(b))*1.e-5):
+        a = project(m,b+step,97,individual=False)[0]
+        c = project(m,b-step,97,individual=False)[0]
+        assert g[ix] == pytest.approx((a-c)/2.e-5, abs=1.e-8)
+        z = (m.probabilities(b+step,13)[0]-m.probabilities(b-step,13)[0])/2.e-5
+        np.testing.assert_allclose(m.probabilities(b,13)[1][:,ix],z,atol=2.e-9)
+
+
+def test_missing_criterion_does_not_identify_mechanism_or_change_bounds():
+    d = panel()
+    plan = d.drop(columns="Grade").sample(frac=1, random_state=11)
+    lost = ((d.Criterion == 0) & (d.index < 12)) | (d.index < 2)
+    a = compare(d[~lost], planned_assignments=plan)
+    b = compare(d.assign(Grade=d.Grade.mask(lost)).sample(frac=1, random_state=43),
+                planned_assignments=plan)
+    assert "reconcile_roster" in a.reasons
+    assert a.criterion_ties.empty and a.variance_components.empty
+    pd.testing.assert_frame_equal(a.criterion_returns,b.criterion_returns)
+    r = a.criterion_returns.set_index("Criterion").loc["0"]
+    assert r.Planned == 480 and r.Missing == 6 and r.NoOtherWhenMissing == 1
+    assert r.OtherCountWhenMissing == 5 and r.OtherCountWhenReturned == 474
+    assert r.OtherMeanWhenMissing == pytest.approx(d.Grade.iloc[3:12:2].mean())
+    total = d.loc[(~lost)&d.Criterion.eq(0), "Grade"].sum()
+    assert r.MinimumMean == total/480 and r.MaximumMean == (total+18)/480
+    bad = pd.concat([d,d.iloc[:1].assign(Grade=np.nan)])
+    assert compare(bad,planned_assignments=plan).criterion_returns.empty
+
+
+def test_distinguish_absent_grade_and_boundary():
+    d = panel()
+    with pytest.raises(ValueError, match="step_structure"):
+        compare(d,step_structure="free")
+    with pytest.raises(ValueError, match="step_structure"):
+        compare(d,step_structure="criterion",estimator="MML-impression")
+    a = compare(d.assign(Grade=d.Grade.mask((d.Grade==1)&(d.Criterion==1),2)),step_structure="criterion")
+    assert "unused_criterion_category" in a.reasons and a.centered_steps.empty
+    b = compare(d.assign(Grade=(d.Grade>=2).astype(int)),rating_max=1,step_structure="criterion")
+    assert "binary_steps" in b.reasons
+    data = mf.load_example()
+    a = mf.compare_raters(data,person="Person",facets=["Rater","Task","Criterion"],score="Score",
+        rater="Rater",difference=("R1","R2"),work_facets=["Task"],rating_min=0,rating_max=5,
+        target="severity",estimator="Pairwise-impression",allocation="independent",
+        selection="planned",reader_errors="independent",criterion_errors="dependent")
+    row = a.variance_components.set_index("Component").loc["work"]
+    assert row.NearZero and row.AtFloor and row.LossSlope>0
+    assert pd.isna(a.evidence.iloc[-1].Lower) and a.less_severe_reader is None

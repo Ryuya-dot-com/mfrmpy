@@ -14,7 +14,7 @@ _SHARED = np.array([[1, 0, 0, 0], [1, 0, 1, 0], [1, 1, 0, 0], [1, 1, 1, 1]])
 _LABELS = ("different_reader_task", "shared_work", "returning_reader", "within_reader_work")
 
 
-def returns(data, planned, person, facets, score, reader, task, audit):
+def returns(data, planned, person, facets, score, reader, task, audit, low, high):
     """Describe assignment losses using complete keys, including explicit blank grades."""
     import pandas as pd
     from ._core.engine import _blank_or_na_mask, normalized_rating_ids
@@ -39,6 +39,30 @@ def returns(data, planned, person, facets, score, reader, task, audit):
     expected = roster.groupby(block).size()
     received = observed.groupby(block).size().reindex(expected.index, fill_value=0)
 
+    # Align values to the pre-scoring plan, including omitted rows. The
+    # reference mean excludes the focal mark even when it was returned.
+    criterion, = [f for f in facets if f not in (reader, task)]
+    values = pd.Series(pd.to_numeric(data.loc[~blank, score]).to_numpy(dtype=float),
+                       index=pd.MultiIndex.from_frame(observed))
+    grades = values.reindex(pd.MultiIndex.from_frame(roster)).reset_index(drop=True)
+    by_block = grades.groupby([roster[col] for col in block])
+    others = by_block.transform("count") - grades.notna().astype(int)
+    reference = (by_block.transform("sum") - grades.fillna(0))/others.where(others > 0)
+    table = []
+    for label, idx in roster.groupby(criterion).groups.items():
+        marked = grades.loc[idx]
+        missing = marked.isna()
+        absent = reference.loc[idx][missing].dropna()
+        present = reference.loc[idx][~missing].dropna()
+        table.append(dict(Criterion=label, Planned=len(idx), Missing=int(missing.sum()),
+                          NoOtherWhenMissing=int(missing.sum())-len(absent),
+                          OtherCountWhenMissing=len(absent), OtherCountWhenReturned=len(present),
+                          OtherMeanWhenMissing=float(absent.mean()) if len(absent) else None,
+                          OtherMeanWhenReturned=float(present.mean()) if len(present) else None,
+                          MinimumMean=float(marked.fillna(low).mean()),
+                          MaximumMean=float(marked.fillna(high).mean())))
+    audit["returns_by_criterion"] = table
+
     def returning(frame):
         repeated = frame.groupby(["Person", reader])[task].nunique().gt(1)
         return set(repeated[repeated].index.get_level_values(0))
@@ -50,9 +74,23 @@ def returns(data, planned, person, facets, score, reader, task, audit):
 
 
 class _Pairs(_Likelihood):
-    def __init__(self, rows, scores, reader, criterion, maximum, task, *, weighting="person"):
+    def __init__(self, rows, scores, reader, criterion, maximum, task, *, weighting="person", steps="shared", low=0):
         super().__init__(rows, scores, reader, criterion, maximum, task, pairs=True)
         self.effects = ("person", "persistent", "work", "impression")
+        self.steps, self.low = steps, low
+        self.step_group = self.cell_criterion if steps == "criterion" else np.zeros(len(self.design), int)
+        if steps == "criterion":
+            if maximum == 1:
+                raise ArithmeticError("binary_steps")
+            # Keep the two endpoint offsets at zero within each criterion.
+            size = len(self.criteria)*(maximum+1)
+            counts = np.bincount(self.step_group[self.cell_index]*(maximum+1) + scores.astype(int),
+                                 minlength=size).reshape(-1, maximum+1)
+            if not counts.all():
+                raise ArithmeticError("unused_criterion_category")
+            self.observed = np.r_[self.observed[:self.design.shape[1]], counts[:, 1:-1].ravel()]
+            if len(self.observed)+4 > 96:
+                raise ArithmeticError("impression_size")
         repetitions = rows.groupby(["Person", reader], observed=True)[task].nunique().gt(1)
         self.returns = {str(a): int(n) for a, n in repetitions.groupby(level=1).sum().items()}
         by_person = [[] for _ in range(self.n)]
@@ -91,6 +129,12 @@ class _Pairs(_Likelihood):
         self.support = {label: dict(people=int(np.count_nonzero(col)), pairs=int(col.sum()))
                         for label, col in zip(_LABELS, support.T, strict=True)}
 
+    def category_offsets(self, b):
+        if self.steps == "shared":
+            return super().category_offsets(b)
+        inner = b[self.design.shape[1]:-4].reshape(len(self.criteria), -1)
+        return np.pad(inner, ((0, 0), (1, 1)))[self.step_group]
+
     def probabilities(self, b, order):
         """Joint probabilities and their derivatives on the same Gaussian rule."""
         if self.wide:
@@ -101,7 +145,9 @@ class _Pairs(_Likelihood):
         v = np.expm1(b[-4:])
         n = self.design.shape[1]
         shift = self.design @ b[:n]
-        offsets = np.r_[0., b[n:-4], 0.]
+        offsets = self.category_offsets(b)
+        if self.steps == "criterion":
+            offsets = offsets[:, None, None, :]
         out = np.empty(len(self.weights))
         jac = np.empty((len(out), len(b)))
         for kind, group in enumerate(self.parts):
@@ -121,8 +167,14 @@ class _Pairs(_Likelihood):
             grad = slope.sum(axis=2)
             d = np.empty((*f.shape, len(b)))
             d[...,:n] = -grad[...,None]*self.design[:,None,None,:]
-            d[...,n:-4] = (f[...,None]*np.eye(len(self.scale))[:,1:-1]
-                            - np.einsum("cxyk,cxyl->cxkl", weighted, p[...,1:-1]))
+            intercept = (f[...,None]*np.eye(len(self.scale))[:,1:-1]
+                         - np.einsum("cxyk,cxyl->cxkl", weighted, p[...,1:-1]))
+            if self.steps == "shared":
+                d[...,n:-4] = intercept
+            else:
+                d[...,n:-4] = 0.
+                blocks = d[...,n:-4].reshape(*f.shape, len(self.criteria), len(self.scale)-2)
+                blocks[np.arange(len(f)), :, :, self.step_group, :] = intercept
             shared = grad*nodes[:,None]/(2*s)
             separate = np.einsum("cxyk,y->cxk", slope, independent)/(2*r) if r else 0.
             d[...,-4:] = np.where(common, shared[...,None],
@@ -166,7 +218,7 @@ def fit(model, pair):
     floor = 1.e-6
     bounds = [(-30.,30.)]*len(model.observed)+[(floor,np.log(101.))]*4
     history = []
-    report = dict(weighting=model.weighting, history=history, support=support,
+    report = dict(steps=model.steps, weighting=model.weighting, history=history, support=support,
                   returning_by_reader=model.returns, integration="hermite_projection" if model.wide else "nested",
                   people=model.n, works=model.works,
                   reader_works=model.blocks, repeated_people=int((np.bincount(model.owners)>1).sum()),
@@ -205,6 +257,19 @@ def fit(model, pair):
         point = dict(report, estimate=float(c @ b), composite_loglik=float(-value),
                      **{key+"_sd":float(x) for key,x in zip(model.effects,sd,strict=True)},
                      **model.tie_check(b))
+        offsets = model.category_offsets(b)
+        if model.steps == "criterion":
+            first = np.unique(model.step_group, return_index=True)[1]
+            point["centered_steps"] = {str(label): (-np.diff(offsets[index])).tolist()
+                                       for label, index in zip(model.criteria, first, strict=True)}
+        else:
+            point["centered_steps"] = {"shared": (-np.diff(offsets)).tolist()}
+        # A positive slope of the negative objective means that increasing
+        # this variance alone makes the fit worse. This is not a test.
+        point["variance_diagnostics"] = [
+            dict(Component=key, SD=float(s), AtFloor=bool(x <= floor*1.01),
+                 NearZero=bool(x <= 2.e-5), LossSlope=float(grad/np.exp(x)))
+            for key, x, s, grad in zip(model.effects, b[-4:], sd, g[-4:], strict=True)]
         boundary = tuple(key for key,x in zip(model.effects,b[-4:],strict=True) if x <= 2.e-5)
         if boundary:
             return dict(point, reason="variance_boundary", boundary=boundary)

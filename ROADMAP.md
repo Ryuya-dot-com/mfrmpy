@@ -8,6 +8,8 @@
 
 ## マイルストーン
 
+**0.5.0.dev65　観点間の同点と分散境界**　[二重採点の同点診断と観点別段階の推定](docs/python_library.md#check-ties-and-separate-criterion-steps)を追加。予定表があれば観点ごとの欠測と平均の範囲も表示します。[段階・連動・欠測が区別できない条件](docs/analysis_scope.md#interpreting-excess-ties)を確認し、少ない反復から分散ゼロを断定しないでください。
+
 **0.5.0.dev64　欠員・観点欠測と不均衡な共通採点**　[予定表と回収状況を照合](docs/python_library.md#missing-marks-and-unequal-panels)し、失われた担当・一部観点の欠測・再担当を失った人数を確認できます。欠測の独立性が確認できる場合のみ観測評定で4成分を推定し、評定数で重みを変える感度分析も選べます。[大規模な配置での検証と仮定の限界](docs/analysis_scope.md#incomplete-reader-panels)を参照してください。
 
 **0.5.0.dev63　同じ評価者が別課題も採点する場合**　[持続する印象と作品限りの印象の分離](docs/python_library.md#persistent-and-temporary-impressions)には同じ人・評価者を複数課題で結ぶ配置が必要です。[採点基準と先行評点の表示を別々に割り付ける実験](docs/python_library.md#randomize-rubric-and-display)では評点分布と観点間の連動を比較できます。[同じ評点表を生む異なる仕組みと追加記録](docs/analysis_scope.md#rubric-and-display-experiment)を確認してください。従来の推定法の既定値は維持しています。

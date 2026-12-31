@@ -606,6 +606,67 @@ with 38,622 expected at the fitted settings. A stable numerical result
 can coexist with serious model misfit. Extra dependence, category use
 and assignment require investigation before interpreting these shifts.
 
+## Interpreting excess ties
+
+For the four-component [reader comparison](python_library.md#check-ties-and-separate-criterion-steps)
+let the unnormalized log mass of grade k on criterion c be
+`k * (z - location_c) + offset_c[k]`. Both endpoint offsets are zero.
+With shared steps each criterion uses the same offsets. Criterion steps
+add a distinct set of interior offsets to each criterion. Adjacent step
+locations relative to the center are the negative successive differences
+of the offsets. This choice preserves a common unit and does not force
+the steps into increasing order. The separate fit supports at most 96
+parameters including the four variances.
+
+**Fix one reader's total for two criteria.** If their sum is t and the
+first grade is x, its conditional log weight up to a constant is
+`offset_c[x] + offset_d[t-x] + x * (location_d - location_c)`.
+The shared person, work, reader-by-person and reader-by-work shifts
+cancel. An excess can remain even after fitting separate steps. On the
+two [example panels](#incomplete-reader-panels), the observed counts
+are 47,814 and 43,595. Expected counts with common steps are 38,622
+and 40,169. With separate steps they are 40,109 and 40,149.
+These are fitted checks. Do not use a binomial test on overlapping pairs.
+
+**Fix two readers' totals on one work.** Also preserve the two grades
+seen on each criterion, ignoring which reader gave which. Under the
+stated assumptions each reader's total fixes their location term and
+each grade pair fixes its criterion terms. Every remaining allocation
+has the same probability. Exchanging a subset of criteria preserves
+totals precisely when their signed grade differences sum to zero.
+`check_within_reader_ties` counts such subsets, including identical
+grades with constant multiplicity. It compares observed ties with
+their conditional mean only when the count can vary. The calculation
+supports up to 32 criteria. Above 16, the number of criteria times
+the grade range must not exceed 4,096.
+
+For GR and VOC the first panel gives 355 ties against 214.83 expected
+on 325 informative works out of 4,028 double readings. The second gives
+140 against 91.92 on 132 of 1,647. These checks are descriptive.
+Reader-specific category use, differential severity by criterion,
+selection, and dependence can all matter. Dependence on another mark
+cannot be uniquely identified by fitting steps or counting ties.
+
+**What the table cannot separate.** With grades 0, 1 and 2, doubling
+the weight of a tie within a fixed total gives the same conditional
+probabilities as multiplying both middle-category weights by the square
+root of two. Only the total 2 has a choice between a tie and a non-tie.
+More generally, incomplete data identify the product of the full
+cell probability and its probability of being reported. Multiple
+combinations can produce the same observed marks and return counts.
+Record withdrawals and reasons, preserve initial marks and obtain
+an independent check of unreturned work where possible.
+
+**Variance boundaries.** The optimizer uses log of one plus the variance
+with a numerical floor of 0.000001. `AtFloor` allows 1% numerical
+tolerance and `NearZero` uses the existing cutoff of 0.00002 on that
+scale. The slope divides the finer-rule gradient by one plus the
+variance to return to variance units. Its magnitude depends on sample
+size and weighting. A floor is consistent with either a small true
+variance or limited information. A positive estimate also need not
+indicate the proposed psychological mechanism. Retain the interval
+hold near zero. Avoid selecting a model by the interval it returns.
+
 ## Rubric and display experiment
 
 [Randomize rubric and display](python_library.md#randomize-rubric-and-display)

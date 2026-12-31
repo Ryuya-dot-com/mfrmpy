@@ -20,6 +20,7 @@ from ._conditional import conditional_rater_contrast as conditional_rater_contra
 from ._parallel import parallel_group_contrast as parallel_group_contrast
 from ._replay import plan_replay as plan_replay
 from ._overlap import plan_overlap as plan_overlap
+from ._within_ties import check_within_reader_ties as check_within_reader_ties
 from ._protocols import compare_criterion_ties as compare_criterion_ties
 from ._scoring_experiment import plan_scoring_experiment as plan_scoring_experiment
 from ._scoring_experiment import compare_scoring_experiment as compare_scoring_experiment

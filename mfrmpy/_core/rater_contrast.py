@@ -583,12 +583,13 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
                 info.pop(k, None)
         result["pair_evidence"] = info
         result["review"] = pair_review.message(info)
+        roster = result.get("plan", {})
+        roster_mismatch = bool(roster.get("missing") or roster.get("unplanned"))
         if across or custom:
             if across and (len(work_facets) > 1 or additional is not None):
                 raise ValueError("Use one task column and plan crossover assignments separately")
-            roster = result.get("plan", {})
             block = hold
-            if roster.get("missing") or roster.get("unplanned") or not keep.all():
+            if roster_mismatch or not keep.all():
                 block = "reconcile_roster"
             elif allocation != "independent":
                 block = "allocation_review"
@@ -631,13 +632,12 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
             result["review"] = result["crossover"]["summary"]
         if paired is not None:
             from .id_contrast import summarize
-            roster = result.get("plan", {})
             # A different roster already blocks limits. Preserve a descriptive matched
             # point unless returns or selection are themselves unresolved.
             unmatched = ratings[rater].isin(pair).sum() != 2*info["MatchedCells"]
             incomplete = not keep.all() or (unmatched and not info["AllocationHold"])
             block = hold or selection_rule(selection, incomplete)
-            if roster.get("missing") or roster.get("unplanned"):
+            if roster_mismatch:
                 block = "reconcile_roster"
             result["paired"] = summarize(paired, pair, info, block)
             if paired_only:
@@ -672,6 +672,9 @@ def check_rater_contrast(data, *, person, facets, score, rater, difference,
                 reasons.append(direct["reason"] or "paired_review")
             elif any(pd.notna(x) and x*direct["estimate"] < 0 for x in comparison["estimates"].Estimate):
                 reasons.append("paired_sign_changed")
+        # The fitted contrast uses the full roster even without a paired analysis.
+        if roster_mismatch and "reconcile_roster" not in reasons:
+            reasons.append("reconcile_roster")
         comparison.update(hold_direction=bool(reasons), review_reasons=reasons)
         if comparison["hold_direction"]:
             result["review"] += (" Hold the direction. MML and JMLE give opposite signs."

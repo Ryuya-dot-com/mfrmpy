@@ -150,6 +150,8 @@ def _gd_settings(settings):
     if not multivariate and "composite_weights" in raw:
         raise ValueError("composite_weights requires score_cols")
     ci_request = gd_intervals.validate_request(raw.pop("coefficient_intervals", None))
+    if ci_request and 1 - ci_request["confidence"] == 1:
+        raise ValueError("Interval confidence is too small for a distinct normal tail probability")
     fixed_raw = raw.pop("fixed_condition", None)
     out = dict(score_col="Score", n_max_per_facet=10, target_population="", selected_plan=None)
     out.update(raw)
@@ -2006,6 +2008,8 @@ def current_additional_tables(analysis, *, extended: bool = False, include=None,
             if output_qualification.repeated_cells(analysis['result']):
                 raise ValueError(output_qualification.REPEATED_MESSAGE)
             table, note = joint.publication_table(analysis['result'], entry['record'])
+            if hold := selection_rule(analysis.get("rating_selection"), False):
+                note += interval_reporting.withhold_selected_intervals(table, hold)
             targets = entry['record']['targets']
             table.insert(1, 'Kind', [target['Kind'] for target in targets])
             table.insert(2, 'Ratings', pd.array([target['Ratings'] for target in targets], dtype='Int64'))

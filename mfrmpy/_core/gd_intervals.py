@@ -75,11 +75,11 @@ def coefficient_row(components, design, terms, covariance, counts, confidence):
                 status = "unavailable_numerical_range"
             else:
                 logit = np.log(universe) - np.log(error)
-                spread = norm.ppf((1 + confidence) / 2) * np.sqrt(variance)
+                spread = norm.isf((1 - confidence) / 2) * np.sqrt(variance)
                 lower, upper = expit([logit - spread, logit + spread])
                 point = universe / (universe + error)
                 se = point * (1 - point) * np.sqrt(variance)
-                if not np.isfinite([lower, upper, se]).all():
+                if not np.isfinite([lower, upper, se, spread]).all() or lower >= upper:
                     lower = upper = se = np.nan
                     status = "unavailable_numerical_range"
         out.update({f"{name}_SE": se, f"{name}_lower": lower, f"{name}_upper": upper, f"{name}_width": upper-lower,

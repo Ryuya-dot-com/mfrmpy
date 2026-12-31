@@ -90,6 +90,10 @@ def _paired_comparison(analysis, settings, table):
         table["ConditionalUse"] = "Withheld"
         table["ConditionalStatus"] = "no_discordance"
         return " No discordant pairs identify the conditional difference."
+    if hold and analysis.get("rating_selection") is not None:
+        table["ConditionalStatus"] = "withheld"
+        table["ConditionalUse"] = "Withheld"
+        return " Conditional comparison withheld pending review of selection."
     # Under common additive effects the nuisance person and shared facet
     # terms cancel. Invert the two binomial tails, including one-sided data.
     ci = binomtest(wins, n).proportion_ci(confidence_level=settings["level"], method="exact")
@@ -116,6 +120,8 @@ def conditional_text(row):
     status = getattr(row, "ConditionalStatus", "")
     if not status:
         return ""
+    if status == "withheld":
+        return f"Conditional comparison withheld ({row.SelectionHold})."
     if status == "no_discordance":
         return (f"Conditional comparison unavailable without discordant pairs. "
                 f"{row.CompletePairs} complete, {row.IncompletePairs} single.")
@@ -159,6 +165,20 @@ def _check_location_targets(result, entry, table):
     if "CIUse" in table:
         table.loc[mask, "CIUse"] = "withheld"
     return " " + mml_support.MESSAGES[design.reason]
+
+
+def withhold_selected_intervals(table, hold):
+    """Mask inference only on the reporting copy. Keep any stronger structural holds."""
+    mask = table.CIEligible.copy()
+    for column in ("SE", "Lower", "Upper", "WaldP", "HolmP"):
+        if column in table:
+            table.loc[mask, column] = np.nan
+    for name, value in (("Use", "Withheld"), ("Reason", hold), ("Interval", ""),
+                        ("CIEligible", False), ("CIUse", "withheld"),
+                        ("CoverageQualified", False), ("Status", hold)):
+        if name in table:
+            table.loc[mask, name] = value
+    return " Exploratory values only. Inference withheld pending review of assignment and retention."
 
 
 def interval_table(analysis, entry, *, extended=False, display=False, common_gap=""):
@@ -230,13 +250,7 @@ def interval_table(analysis, entry, *, extended=False, display=False, common_gap
     if "SelectionHold" in table and len(table):
         hold = table.SelectionHold.iloc[0]
     if hold:
-        mask = table.CIEligible.copy()
-        table.loc[mask, ["Use", "Reason", "Interval"]] = ["Withheld", hold, ""]
-        table.loc[mask, "CIEligible"] = False
-        for name, value in (("CIUse", "withheld"), ("CoverageQualified", False), ("Status", hold)):
-            if name in table:
-                table.loc[mask, name] = value
-        note += " Exploratory values only. Inference withheld pending review of assignment and retention."
+        note += withhold_selected_intervals(table, hold)
     note += pair_review.annotate(analysis, entry["settings"], table, hold)
     if entry["settings"].get("difference"):
         facet = entry["settings"]["facet"]

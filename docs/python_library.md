@@ -487,6 +487,12 @@ This requires a real recording stage for each criterion, on a stable
 scale across readers and conditions. A decimal copy of the grade or a
 model prediction from final grades cannot recover this information.
 
+Keep person IDs consistent across the files. Resolve ambiguous numeric
+spellings such as integer 1 and floating-point 1.0 against the original
+roster. Preserve leading zeros in text IDs. A hidden display may be a
+missing value or an empty CSV cell. A shown display must contain the
+reader's actual first grade.
+
 1. Freeze an independent calibration file from other people under both
    rubrics, with the first grade hidden. Record `ID`, `Reader`, `Rubric`
    (`original` or `revised`), `Display` (`hidden`), measurements
@@ -981,7 +987,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev66-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev67-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -998,7 +1004,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev66` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev67` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -1021,7 +1027,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev66-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev67-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -1344,7 +1350,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev66.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev67.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -2340,6 +2346,20 @@ A sum of positions can correspond to several original sums. Use the
 original records for observed-score G/D studies. Fit these separately.
 
 ### Decide whether a comparison can be used
+
+For a fit with `selection="score"`, `"quota"` or `"unknown"`, treat the
+point estimates as descriptions of the retained ratings. Requested
+contrast intervals, joint interaction tests, group DFF intervals and
+anchor sensitivity intervals are withheld, including after reopening
+a project. Numerical records remain in the project. Use the table's
+reason and the original assignments to review the selection rule.
+Omitting a work key does not resolve a discrepancy with the planned
+roster. Check missing and unexpected assignments before interpreting
+the direction of the comparison.
+
+When reading a CSV, pass a sequence of distinct column names to
+`read_ratings(usecols=...)`. Rename selected fields that conflict with
+the row audit, for example `ScoreNumeric` or `ExclusionReason`.
 
 - Use `first="A"` on the plan or audit, or a per-work `FirstRater` in the
   plan. Reversing `difference` changes signs and directional counts.

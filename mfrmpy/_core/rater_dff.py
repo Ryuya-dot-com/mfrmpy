@@ -6,6 +6,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from . import basic_analysis, engine, output_qualification, project, structural_intervals
+from .._rubric import selection_rule
 from ._selection import validate_rating_values
 from .rater_contrast import _finite, _overlap, _pair, check_rater_contrast, interval_landmarks
 
@@ -281,7 +282,10 @@ def report(analysis):
         weights = {cell_label(t["rater_level"], t["group_level"]): -t["weight"] for t in audit["contrast_weights"]}
         try:
             row.update(Estimate=_model_point(analysis, s["cell_facet"], weights), Status="point_only")
-            row.update(_interval(analysis, s["cell_facet"], weights, row["Estimate"]))
+            if hold := selection_rule(analysis.get("rating_selection"), False):
+                row["Reason"] = hold
+            else:
+                row.update(_interval(analysis, s["cell_facet"], weights, row["Estimate"]))
         except ValueError as exc:
             row["Reason"] = str(exc)
     elif row["AssignmentSupport"] != "unverified":

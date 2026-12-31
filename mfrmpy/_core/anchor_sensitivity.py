@@ -6,6 +6,7 @@ import pandas as pd
 from scipy.stats import norm
 
 from . import anchor_intervals, anchor_levels, basic_analysis, output_qualification, project, shared_calibration
+from .._rubric import selection_rule
 from ._selection import numeric_id_issue
 from .rater_contrast import _finite, _overlap, check_rater_contrast, interval_landmarks
 
@@ -491,6 +492,7 @@ def _work_id_issue(analysis, calibration, source=None):
 def reporting_entry(analysis):
     """Apply current holds to older archives without altering their fingerprint."""
     entry = analysis["anchor_sensitivity"]
+    hold = selection_rule(analysis.get("rating_selection"), False)
     unchecked_occasion = "occasion" in entry and "rating_id_occasion" not in entry
     scenarios = []
     for row in entry["scenarios"]:
@@ -506,6 +508,17 @@ def reporting_entry(analysis):
         elif unchecked_occasion and source.get("reused_ratings") and "level_map" not in source:
             # Older direct links matched works and scores but skipped the occasion.
             row = dict(row, calibration=dict(calibration, source=dict(source, reused_ratings=None)))
+        if hold:
+            row = dict(row, reason=row["reason"] or hold)
+            if "interval" in row:
+                info = row["interval"]
+                row["interval"] = dict(info, se=None, propagated_se=None, sensitivity=None,
+                                       reason=info["reason"] or hold,
+                                       propagation_reason=info.get("propagation_reason") or hold)
+            if levels := row.get("level_estimates"):
+                row["level_estimates"] = dict(levels, covariance=None, propagated_covariance=None,
+                                              reason=levels["reason"] or hold,
+                                              propagation_reason=levels.get("propagation_reason") or hold)
         scenarios.append(row)
     entry = dict(entry, scenarios=scenarios)
     if entry["rater"] in analysis["fit_settings"].get("dummy_facets", ()):

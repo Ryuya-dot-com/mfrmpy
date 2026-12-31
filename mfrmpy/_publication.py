@@ -181,7 +181,9 @@ def _paired_panel(number, title, frame, note, analysis):
     bounds = (interval_reporting.interval_text(r.ConditionalLower, r.ConditionalUpper)
               if status in ("finite", "one_sided") else _DASH)
     use = "Exploratory" if r.SelectionHold else "Check assumptions"
-    if status == "no_discordance":
+    if status == "withheld":
+        use = "Withheld"
+    elif status == "no_discordance":
         use = "No unequal pairs"
     elif status == "one_sided":
         use = "One-sided" + (" only, exploratory" if r.SelectionHold else "")

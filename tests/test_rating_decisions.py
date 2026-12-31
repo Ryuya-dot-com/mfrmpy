@@ -128,7 +128,12 @@ def test_selection_requires_roster_and_a_bound_even_after_filtering():
     assert "first_score_mismatch" in audit(Initial=1-d.A)["selection_issues"]
     assert "zero_probability" in audit(InclusionProbability=chosen.astype(int))["selection_issues"]
     m = mf.fit(long(d), **LONG, rating_min=0, rating_max=1, selection="score", interval_requests=REQUEST)
-    assert not m.tables("intervals")[0][1].CIEligible.any()
+    table = m.tables("intervals")[0][1]
+    assert not table.CIEligible.any()
+    assert table[["SE", "Lower", "Upper"]].isna().all().all()
+    assert table.ConditionalUse.eq("Withheld").all()
+    assert "ConditionalLower" not in table and "ConditionalUpper" not in table
+    assert "score_selection" in m.report("html")
 
 
 def test_singleton_does_not_erase_exact_interval(tmp_path):

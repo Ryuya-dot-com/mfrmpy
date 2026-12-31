@@ -167,3 +167,35 @@ def test_fixed_reader_pair_weights():
         a[key] = pd.concat([a[key],second])
     actual = mf.compare_reader_experiment(**a)
     np.testing.assert_allclose(actual["contrasts"].Estimate, expected, atol=1e-14)
+
+
+@pytest.mark.parametrize("float_plan", [True, False])
+def test_reject_ambiguous_calibration_people(float_plan):
+    options = inputs()
+    if float_plan:
+        for key in ("data", "locked", "planned_assignments"):
+            options[key]["ID"] = options[key].ID.astype(float)
+    calibration = options["calibration"]
+    calibration["ID"] = np.arange(len(calibration), dtype=int if float_plan else float)
+    with pytest.raises(ValueError, match="Ambiguous numeric IDs"):
+        mf.compare_reader_experiment(**options)
+    calibration["ID"] = -1-calibration.ID
+    assert mf.compare_reader_experiment(**options)["use"] == "screening_only"
+
+
+def test_read_experiment_round_trip_and_concealment(tmp_path):
+    options = inputs()
+    for key in ("data", "locked", "planned_assignments", "calibration"):
+        file = tmp_path / (key + ".csv")
+        options[key].to_csv(file, index=False)
+        options[key] = mf.read_ratings(file)
+    frame = options["data"]
+    hidden = frame.Display.eq("hidden")
+    assert frame.loc[hidden, "DisplayedGrade"].eq("").all()
+    actual = mf.compare_reader_experiment(**options)
+    pd.testing.assert_frame_equal(actual["contrasts"], mf.compare_reader_experiment(**inputs())["contrasts"])
+    for mask, value in [(hidden, "0"), (hidden, "NA"), (~hidden, "")]:
+        changed = frame.copy()
+        changed.loc[mask, "DisplayedGrade"] = value
+        with pytest.raises(ValueError):
+            mf.compare_reader_experiment(**dict(options, data=changed))

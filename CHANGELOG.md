@@ -2,6 +2,20 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev67
+
+- [Selection and reporting](docs/python_library.md#decide-whether-a-comparison-can-be-used).
+  Apply declared selection holds to requested intervals, joint interactions,
+  group differences and anchor sensitivity, including reopened analyses.
+  Missing or unexpected assignments flag the comparison direction even
+  when no work columns were specified.
+- Check numeric person IDs across calibration and scoring files. Accept
+  empty hidden display cells after a CSV round trip. Reject selected
+  column names that would overwrite the row audit.
+- Use stable upper tails for G/D intervals and chi-square probabilities.
+  Accept column-name sequences in `read_ratings`, reject duplicate names
+  in ZIP exports and link the development wheel to the main guide.
+
 ### 0.5.0.dev66
 
 - `check_reader_step_ties` conditions on each reader's category use

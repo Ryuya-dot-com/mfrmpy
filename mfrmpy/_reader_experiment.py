@@ -5,6 +5,7 @@ from typing import Literal
 import numpy as np
 import pandas as pd
 
+from ._core._selection import numeric_id_issue
 from ._core.bias_analysis import adjust_p_values
 from ._core.presentation_order import schedule_ids
 from ._double import _integer
@@ -305,6 +306,10 @@ def compare_reader_experiment(data: pd.DataFrame, *, person: str, rater: str,
     cal = _keys(calibration,person,rater)
     if not cal.get_level_values(0).intersection(keys.get_level_values(0)).empty:
         raise ValueError("Use separate calibration people outside the planned experiment")
+    issue = (numeric_id_issue(calibration[person], keys.get_level_values(0))
+             or numeric_id_issue(planned_assignments[person], cal.get_level_values(0)))
+    if issue:
+        raise ValueError(issue)
     data = _align(data,keys,person,rater)
     if not np.array_equal(arm,_codes(data)):
         raise ValueError("Observed rubric or display does not match the master plan")
@@ -313,7 +318,7 @@ def compare_reader_experiment(data: pd.DataFrame, *, person: str, rater: str,
             signal,_values(data,signals[0])):
         raise ValueError("The first mark or its measurement changed after locking")
     revealed = arm%2==1
-    if ("DisplayedGrade" not in data or data.loc[~revealed,"DisplayedGrade"].notna().any()
+    if ("DisplayedGrade" not in data or not data.loc[~revealed, "DisplayedGrade"].dropna().eq("").all()
             or not np.array_equal(_grades(data.loc[revealed],"DisplayedGrade",lo,hi),first[revealed])):
         raise ValueError("Record only the reader's own first grade when shown and a blank when hidden")
     show, finish = _values(data,"DisplayAt"), _values(data,"FinishedAt")

@@ -8,6 +8,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import norm
 
+from .._rubric import selection_rule
 from . import anchor_sensitivity, basic_analysis as basic, engine, interval_reporting, output_qualification, project, rater_dff
 from .desktop_analysis import current_tables as current_tables, saved_pca_hold, pca_axis_holds
 from . import interval_precision, visual_maps as maps
@@ -1832,6 +1833,8 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
             if output_qualification.repeated_cells(analysis['result']):
                 raise ValueError(output_qualification.REPEATED_MESSAGE)
             table = joint.read_joint_interaction(analysis['result'], entry['record'])
+            if hold := selection_rule(analysis.get("rating_selection"), False):
+                interval_reporting.withhold_selected_intervals(table, hold)
         except ValueError as exc:
             _empty(ax, 'Withheld: '+str(exc))
         else:

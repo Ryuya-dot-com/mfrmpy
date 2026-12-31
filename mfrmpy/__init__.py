@@ -7,7 +7,7 @@ Use load_project() to reopen saved results without refitting.
 For double scoring use allocate_double_ratings() before scoring and
 audit_double_ratings() on the original roster and returned scores.
 """
-__version__ = "0.5.0.dev66"
+__version__ = "0.5.0.dev67"
 
 from importlib.resources import files as _files
 from pathlib import Path as _Path
@@ -111,6 +111,7 @@ def read_ratings(path, *, usecols=None):
     score coding and missing values separately before calling check_design.
     """
     import csv
+    from collections.abc import Sequence
 
     with _Path(path).open(encoding="utf-8-sig", newline="") as source:
         reader = csv.reader(source, strict=True)
@@ -121,8 +122,11 @@ def read_ratings(path, *, usecols=None):
             if len(set(names)) != len(names):
                 raise ValueError("Duplicate CSV headers. Identify the intended columns before analysis.")
             columns = names if usecols is None else usecols
-            if (not isinstance(columns, (tuple, list)) or not columns
-                    or any(c not in names for c in columns) or len(set(columns)) != len(columns)):
+            if not isinstance(columns, Sequence) or isinstance(columns, (str, bytes)):
+                raise ValueError("Select columns using a sequence of column names.")
+            columns = list(columns)
+            if (not columns or any(not isinstance(c, str) or c not in names for c in columns)
+                    or len(set(columns)) != len(columns)):
                 raise ValueError("Select distinct column names present in the CSV header.")
             indices = [names.index(c) for c in columns]
             rows = []

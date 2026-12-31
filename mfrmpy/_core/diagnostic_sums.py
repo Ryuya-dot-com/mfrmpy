@@ -56,7 +56,7 @@ def facet_bias(data, facets):
             ts = np.where(np.isfinite(se_std) & (se_std > 0), standard/se_std, np.nan)
         pr = np.where(np.isfinite(tr), 2*t.cdf(-np.abs(tr),df), np.nan)
         ps = np.where(np.isfinite(ts), 2*t.cdf(-np.abs(ts),df), np.nan)
-        pc = np.where(np.isfinite(chi), 1-chi2.cdf(chi,df), np.nan)
+        pc = np.where(np.isfinite(chi), chi2.sf(chi,df), np.nan)
         frames.append(pd.DataFrame(dict(Facet=facet, Level=labels, N=n, ObservedAverage=observed,
             ExpectedAverage=expected, Bias=residual, MeanResidual=residual, MeanStdResidual=standard,
             MeanAbsStdResidual=mean(np.abs(arrays['StdResidual'])), ChiSq=chi, ChiDf=df, ChiP=pc,

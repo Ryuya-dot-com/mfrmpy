@@ -8,6 +8,8 @@
 
 ## マイルストーン
 
+**0.5.0.dev67　選抜と予定表の確認**　[比較を報告する条件](docs/python_library.md#decide-whether-a-comparison-can-be-used)を追加分析と保存結果にも適用します。予定と回収が違うときは評価者差の向きを保留します。[二重採点の実験](docs/python_library.md#separate-reader-steps-and-display-effects)では別標本の人物IDと非表示欄を確認します。
+
 **0.5.0.dev66　評価者ごとの段階と先行評点の影響**　[同点の点検と二重採点の実験](docs/python_library.md#separate-reader-steps-and-display-effects)で、評価者と観点ごとの段階使用を考慮し、基準の改訂と先行評点の表示を独立に割り付けます。変換前の測定値と別の較正記録があれば、評点への変換と測定値の連動を別々に確認できます。[作品への感度差でも連動が生じる条件](docs/analysis_scope.md#reader-specific-steps-and-display-effects)を確認してください。
 
 **0.5.0.dev65　観点間の同点と分散境界**　[二重採点の同点診断と観点別段階の推定](docs/python_library.md#check-ties-and-separate-criterion-steps)を追加。予定表があれば観点ごとの欠測と平均の範囲も表示します。[段階・連動・欠測が区別できない条件](docs/analysis_scope.md#interpreting-excess-ties)を確認し、少ない反復から分散ゼロを断定しないでください。

@@ -86,6 +86,15 @@ def to_html_report(frames: dict[str, pd.DataFrame], title: str = "MFRM Report") 
     return "\n".join(parts).encode("utf-8")
 
 
+def _write_entry(archive, entry, data):
+    try:
+        archive.getinfo(entry)
+    except KeyError:
+        archive.writestr(entry, data)
+        return
+    raise ValueError(f"Duplicate ZIP entry after formatting the file name: {entry!r}")
+
+
 def build_tables_zip(
     frames: dict[str, pd.DataFrame],
     text_assets: dict[str, str] | None = None,
@@ -93,17 +102,12 @@ def build_tables_zip(
     """Create a ZIP archive containing CSV tables and optional text sidecars."""
     zip_buf = io.BytesIO()
     with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        written: set[str] = set()
         for name, df in frames.items():
             entry = safe_zip_entry_name(name, extension="csv")
-            if entry not in written:
-                zf.writestr(entry, df.to_csv(index=False))
-                written.add(entry)
+            _write_entry(zf, entry, df.to_csv(index=False))
         for name, text in (text_assets or {}).items():
             entry = safe_zip_entry_name(name)
-            if entry not in written:
-                zf.writestr(entry, str(text))
-                written.add(entry)
+            _write_entry(zf, entry, str(text))
     return zip_buf.getvalue()
 
 
@@ -115,25 +119,16 @@ def build_osf_zip(
     """Create a ZIP archive with CSV, Excel, HTML, and optional text assets."""
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        written: set[str] = set()
         for name, df in frames.items():
             entry = safe_zip_entry_name(name, extension="csv")
-            if entry not in written:
-                zf.writestr(entry, df.to_csv(index=False))
-                written.add(entry)
+            _write_entry(zf, entry, df.to_csv(index=False))
         xlsx_entry = safe_zip_entry_name(title, extension="xlsx")
-        if xlsx_entry not in written:
-            zf.writestr(xlsx_entry, to_excel_bytes(frames))
-            written.add(xlsx_entry)
+        _write_entry(zf, xlsx_entry, to_excel_bytes(frames))
         html_entry = safe_zip_entry_name(title, extension="html")
-        if html_entry not in written:
-            zf.writestr(html_entry, to_html_report(frames, title))
-            written.add(html_entry)
+        _write_entry(zf, html_entry, to_html_report(frames, title))
         for name, text in (text_assets or {}).items():
             entry = safe_zip_entry_name(name)
-            if entry not in written:
-                zf.writestr(entry, str(text))
-                written.add(entry)
+            _write_entry(zf, entry, str(text))
     return buf.getvalue()
 
 
@@ -154,7 +149,7 @@ def build_named_asset_zip(assets: dict[str, bytes | str], extension: str) -> byt
     with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for name, value in assets.items():
             raw = value.encode("utf-8") if isinstance(value, str) else bytes(value)
-            zf.writestr(safe_zip_entry_name(name, extension=extension), raw)
+            _write_entry(zf, safe_zip_entry_name(name, extension=extension), raw)
     return zip_buf.getvalue()
 
 
@@ -164,5 +159,5 @@ def build_mixed_asset_zip(assets: dict[str, bytes | str]) -> bytes:
     with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for name, value in assets.items():
             raw = value.encode("utf-8") if isinstance(value, str) else bytes(value)
-            zf.writestr(safe_zip_entry_name(name), raw)
+            _write_entry(zf, safe_zip_entry_name(name), raw)
     return zip_buf.getvalue()

@@ -33,7 +33,7 @@ test = ["pytest>=8"]
 [project.urls]
 Homepage = "https://github.com/Ryuya-dot-com/mfrmpy"
 Repository = "https://github.com/Ryuya-dot-com/mfrmpy"
-Documentation = "https://github.com/Ryuya-dot-com/mfrmpy/blob/70e8491f68f1ffe78048ea5a026c51d969734028/docs/python_library.md"
+Documentation = "https://github.com/Ryuya-dot-com/mfrmpy/blob/5cd7839eb7871566562b9da702108a78edcbe276/docs/python_library.md"
 Issues = "https://github.com/Ryuya-dot-com/mfrmpy/issues"
 "Web and desktop applications" = "https://github.com/Ryuya-dot-com/MFRM_Python_Application"
 

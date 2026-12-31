@@ -54,9 +54,9 @@ def test_joint_and_anchor_selection(ratings, rule, reason, tmp_path):
         for kind in ("joint", "anchor_sensitivity", "intervals"):
             manifest = pd.read_csv(result.export(tmp_path / kind, format="csv", kind=kind)[0])
             assert not manifest.CIEligible.any()
+        pytest.importorskip("matplotlib")
         assert reason in result.report("html")
         if rule == "score":
-            pytest.importorskip("matplotlib")
             for options in (dict(kind="joint"), dict(kind="anchor_sensitivity"),
                             dict(kind="anchor_sensitivity", view="difference")):
                 fig = result.plot(**options)

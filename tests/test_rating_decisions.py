@@ -133,6 +133,7 @@ def test_selection_requires_roster_and_a_bound_even_after_filtering():
     assert table[["SE", "Lower", "Upper"]].isna().all().all()
     assert table.ConditionalUse.eq("Withheld").all()
     assert "ConditionalLower" not in table and "ConditionalUpper" not in table
+    pytest.importorskip("matplotlib")
     assert "score_selection" in m.report("html")
 
 

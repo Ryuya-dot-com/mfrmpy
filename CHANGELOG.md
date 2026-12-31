@@ -2,6 +2,17 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev64
+
+- [Check missing marks and unequal panels](docs/python_library.md#missing-marks-and-unequal-panels)
+  in `compare_raters` with `estimator="Pairwise-impression"`. Default
+  `missing="hold"` and `pair_weighting="person"` retain the earlier
+  policy. Independent losses need an explicit declaration and a plan.
+  Duplicate planned cells must be resolved first.
+- Use sparse calculations for [wide reader panels](docs/analysis_scope.md#incomplete-reader-panels).
+  A panel previously beyond the size limit may now yield a comparison.
+  Existing `fit` choices and saved projects keep their meanings.
+
 ### 0.5.0.dev63
 
 - [Separate persistent and temporary reader responses](docs/python_library.md#persistent-and-temporary-impressions)

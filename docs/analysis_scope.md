@@ -552,6 +552,60 @@ single-mark probabilities, the four-shift severity estimate overshot
 by an average 1.437 logits. Only 6 of 234 returned intervals included
 truth in 500 trials. Avoid automatic selection by estimated SD or fit.
 
+## Incomplete reader panels
+
+A [planned roster](python_library.md#missing-marks-and-unequal-panels)
+distinguishes a lost grade from a deliberately thin assignment.
+Incomplete panels can preserve fixed reader contrasts but lose the
+same-reader, different-task pairs needed for a persistent variance.
+Check the number of independent people and the concentration of
+their repeated ratings across readers.
+
+The default person weight is one. The optional rating weight is the
+observed count divided by its mean over observed people. Multiply the
+mean log pair probability and its score by this weight. A singleton
+uses its univariate log probability. People with no grades contribute
+to the loss report only. The person-cluster covariance uses these same
+weights in the score and sensitivity matrix. Neither analysis estimates
+a missingness process or the inverse probability of returning a grade.
+
+For wide panels the implementation projects each conditional grade
+probability onto orthonormal Hermite polynomials under the standard
+normal distribution. For two standardized Gaussian locations with
+correlation r, the joint probability sums products of coefficients at
+the same degree j times r raised to j. Here r is the shared variance
+divided by total variance. Only observed pairs enter the sparse score
+calculation. The numerical checks use successively finer rules for the
+objective, gradient and curvature. Small panels retain nested integration.
+Agreement of the integrals cannot establish the response assumptions.
+
+**Checks on two distributed example datasets.** In immer 1.5.13
+(`data.immer04a` and `data.immer05`), retain people with two tasks
+and one or two scoring records per task. Treat all four criteria as
+using grades 0–7. Choose the pair with the most directly shared work
+before inspecting grades. Documentation available for these examples
+does not establish allocation, sampling, the meaning of zero or the
+independence of the two datasets. With unknown allocation the model
+comparison is held. The following results assume independent allocation
+for sensitivity analysis only.
+
+| Example | People | Grades | People with a returning reader | Persistent SD | Temporary SD |
+|---|---:|---:|---:|---:|---:|
+| 04a | 9,727 | 93,928 | 404 | 0.466 | 0.597 |
+| 05 | 9,631 | 83,636 | 277 | 0.745 | 1.047 |
+
+In each example remove the most frequent returning reader outside the
+selected pair and every fifth vocabulary mark in source order. The
+returning counts fall to 362 and 238. The persistent SDs fall to
+0.348 and 0.649. In a separate check, excluding records with four
+zeros changes the second example's persistent SD to 0.358. This
+score-based exclusion serves only to show sensitivity to coding.
+
+In the first example 47,814 eligible pairs of criteria tied, compared
+with 38,622 expected at the fitted settings. A stable numerical result
+can coexist with serious model misfit. Extra dependence, category use
+and assignment require investigation before interpreting these shifts.
+
 ## Rubric and display experiment
 
 [Randomize rubric and display](python_library.md#randomize-rubric-and-display)

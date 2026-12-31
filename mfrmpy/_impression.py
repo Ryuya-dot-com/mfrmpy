@@ -35,7 +35,7 @@ class _Likelihood:
     sufficient statistics separately, including those for the steps.
     """
 
-    def __init__(self, rows, scores, reader, criterion, maximum, task=None):
+    def __init__(self, rows, scores, reader, criterion, maximum, task=None, *, pairs=False):
         people, readers, criteria = (np.unique(rows[f], return_inverse=True)
                                      for f in ("Person", reader, criterion))
         self.names, j = readers
@@ -61,7 +61,10 @@ class _Likelihood:
             raise ArithmeticError("no_repeated_criteria")
         if c < 2 or r < 2:
             raise ArithmeticError("insufficient_blocks")
-        if (maximum > 20 or r*c*h > (128 if task is None else 256) or r+c+h-1+maximum > 64
+        if pairs:
+            if maximum > 20 or r+c+h+maximum > 84 or r*c*h*(maximum+1) > 10_000:
+                raise ArithmeticError("impression_size")
+        elif (maximum > 20 or r*c*h > (128 if task is None else 256) or r+c+h-1+maximum > 64
                 or r*c*h*(maximum+1) > (640 if task is None else 1024)):
             raise ArithmeticError("impression_size")
         self.scale = np.arange(maximum+1)
@@ -90,6 +93,9 @@ class _Likelihood:
             raise ArithmeticError("insufficient_blocks")
         self.blocks = len(groups)
         self.groups = groups.values()
+        if pairs:
+            self.shared_works = int((np.bincount([key[0] for key in groups]) > 1).sum())
+            return
         types = {}
         work, block = [], []
         for (i, _), marks in groups.items():
@@ -266,7 +272,7 @@ def _solve(model, pair):
     return dict(reason="impression_quadrature", history=history)
 
 
-def estimate(data, person, facets, score, reader, pair, low, high, task=None, *, crossed=False):
+def estimate(data, person, facets, score, reader, pair, low, high, task=None, *, crossed=False, weighting="person"):
     rows, y, keep = _observed_assignments(data, person, facets, score, low, high)
     if not keep.all():
         return dict(reason="reconcile_roster")
@@ -279,7 +285,7 @@ def estimate(data, person, facets, score, reader, pair, low, high, task=None, *,
         with np.errstate(over="raise", invalid="raise", divide="raise"):
             if crossed:
                 from ._crossed import _Pairs, fit
-                return fit(_Pairs(rows, y-low, reader, criterion, int(high)-int(low), task), pair)
+                return fit(_Pairs(rows, y-low, reader, criterion, int(high)-int(low), task, weighting=weighting), pair)
             model = _Likelihood(rows, y-low, reader, criterion, int(high)-int(low), task)
             return _solve(model, pair)
     except (np.linalg.LinAlgError, FloatingPointError):

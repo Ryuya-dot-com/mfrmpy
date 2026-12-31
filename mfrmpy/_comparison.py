@@ -55,6 +55,7 @@ _ADVICE = {
     "criterion_errors": "Check how one reader scored several criteria on a work. "
                         "Use a prespecified criterion or justify the dependence model.",
     "conditional_bias_reversal": "The conditional sensitivity point reverses direction. Review sparse support.",
+    "unverified_returns": "Resolve blank identifiers, duplicate or unexpected assignments before fitting.",
     "reconcile_roster": "Check missing or unexpected ratings against the planned roster.",
     "allocation_review": "Review how the two readers were assigned.",
     "profile_review": "Check similar criterion columns against the original records.",
@@ -204,7 +205,7 @@ def _impression_row(data, audit, reasons, person, facets, score, rater, pair, lo
     blocks = [r for r in reasons if r != "no_matches"]
     out = (dict(reason=blocks[0]) if blocks else
            estimate(data, person, facets, score, rater, pair, low, high, task,
-                    crossed=method == "Pairwise-impression"))
+                    crossed=method == "Pairwise-impression", weighting=audit.get("pair_weighting", "person")))
     audit["impression"] = out
     if out["reason"]:
         reasons.append(out["reason"])
@@ -219,7 +220,14 @@ def _impression_row(data, audit, reasons, person, facets, score, rater, pair, lo
         row.update(PersonSD=out.get("person_sd"), WorkFacet=task, PersonSD_SE=sd_se.get("person"),
                    WorkSD_SE=sd_se.get("work"), ImpressionSD_SE=sd_se.get("impression"))
     if method == "Pairwise-impression":
-        row.update(PersistentSD=out.get("persistent_sd"),
+        losses = audit.get("returns", {})
+        row.update(PairWeighting=audit["pair_weighting"], MissingPolicy=audit["missing"],
+                   LostPeople=losses.get("lost_people"), LostReaderWorks=losses.get("lost_reader_works"),
+                   PartialReaderWorks=losses.get("partial_reader_works"),
+                   LostReturningPeople=losses.get("lost_returning_people"),
+                   ReturningReaders=sum(n>0 for n in out["returning_by_reader"].values())
+                   if "returning_by_reader" in out else None,
+                   PersistentSD=out.get("persistent_sd"),
                    PersistentSD_SE=out.get("sd_se", {}).get("persistent"),
                    ReturningReaderPeople=out.get("support", {}).get("returning_reader", {}).get("people"),
                    SEType="person_cluster_sandwich" if "se" in out else None)
@@ -239,7 +247,9 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
                    criterion_errors: Literal["independent", "dependent", "unknown"] | None = None,
                    allocation: Literal["unknown", "independent", "ability"] = "unknown",
                    selection: Literal["planned", "score", "quota", "unknown"] | None = None,
-                   planned_assignments: pd.DataFrame | None = None) -> RaterComparison:
+                   planned_assignments: pd.DataFrame | None = None,
+                   missing: Literal["hold", "independent"] = "hold",
+                   pair_weighting: Literal["person", "rating"] = "person") -> RaterComparison:
     """Compare two readers in the order given. Positive means higher scores by the first.
 
     scores gives the median matched grade gap per person, without fitting.
@@ -265,6 +275,11 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     planned retention and independent assignment. Unknown errors hold this fit.
     Pairwise-impression adds persistent reader-by-person shifts across tasks.
     It uses person-weighted pairwise likelihood and person-clustered SEs.
+    Use missing="independent" only for documented losses independent of
+    scores and latent effects under a complete planned roster. No imputation.
+    The default holds mismatches. For Pairwise-impression, pair_weighting
+    gives each person's mean pair log likelihood equal weight ("person")
+    or weight proportional to observed mark count ("rating").
     Designate a task facet. Repeated readers and multiple readers per work
     are needed. ImpressionSD is the temporary SD, PersistentSD the persistent SD.
     Use one row per grade, integer rubric endpoints and a declared work key.
@@ -282,6 +297,12 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
         raise ValueError("Choose estimator='MML', 'CML', 'MML-impression' or 'Pairwise-impression' only for target='severity'")
     impression = estimator in _SHIFT_TARGET
     crossed = estimator == "Pairwise-impression"
+    if missing not in ("hold", "independent") or pair_weighting not in ("person", "rating"):
+        raise ValueError("Choose missing='hold' or 'independent' and pair_weighting='person' or 'rating'")
+    if not crossed and (missing != "hold" or pair_weighting != "person"):
+        raise ValueError("Missingness and pair weighting options require Pairwise-impression")
+    if missing == "independent" and planned_assignments is None:
+        raise ValueError("Independent losses require complete planned_assignments")
     if impression:
         if (not isinstance(work_facets, (list, tuple)) or len(work_facets) > 1 or
                 not isinstance(facets, (tuple, list)) or len(facets) != 2 + len(work_facets)):
@@ -315,6 +336,22 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
     a, b = (term["rater_level"] for term in audit["contrast_weights"])
     info = audit["pair_evidence"]
     observed, reasons = _scores(audit)
+    if crossed:
+        audit.update(missing=missing, pair_weighting=pair_weighting)
+        if planned_assignments is not None:
+            from ._crossed import returns
+            losses = audit["returns"] = returns(data, planned_assignments, person, facets, score,
+                                                rater, work_facets[0], audit)
+            if not losses["verified"]:
+                reasons.append("unverified_returns")
+            elif (missing == "independent" and not audit["plan"]["unplanned"]
+                  and audit["plan"]["missing"] and audit.get("selection") == "planned"
+                  and "reconcile_roster" in reasons):
+                # Keep the raw median descriptive. Only the explicit model
+                # can proceed under the declared missingness assumption.
+                reasons.remove("reconcile_roster")
+                from ._core.engine import _blank_or_na_mask
+                data = data.loc[~_blank_or_na_mask(data[score])]
     gap = observed["Estimate"]
     rows = [observed]
     if audit["status"] != "observed" and (run or gap is None):
@@ -412,6 +449,16 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
               f"{works} {'work' if works == 1 else 'works'} · "
               f"{marks} matched {'mark' if marks == 1 else 'marks'}")
     lines = [f"{a} vs {b} · {counts}", *_support_lines(audit)]
+    if crossed:
+        loss = audit.get("returns", {})
+        if loss.get("verified"):
+            lines.append(f"Lost {loss['lost_people']} people and {loss['lost_reader_works']} reader-work blocks. "
+                         f"Partial blocks {loss['partial_reader_works']}. "
+                         f"Lost repeat coverage for {loss['lost_returning_people']} people.")
+            if missing == "independent" and audit["plan"]["missing"]:
+                lines.append("Assumes independent losses. No grades imputed. Verify the reason for every loss.")
+        if pair_weighting == "rating":
+            lines.append("Person weights proportional to observed marks. Check whether record length is informative.")
     if gap is None:
         lines.append("Matched score gap unavailable.")
     else:
@@ -450,7 +497,10 @@ def compare_raters(data: pd.DataFrame, *, person: str, facets: Sequence[str], sc
                              "Pairwise likelihood with independent people. Other dependence can exaggerate the contrast.")
                 if "support" in fit:
                     count = fit["support"]["returning_reader"]["people"]
-                    lines.append(f"Same reader across tasks for {count} people.")
+                    repeated = fit["returning_by_reader"]
+                    lines.append(f"Same reader across tasks for {count} people. "
+                                 f"Returning readers {sum(n > 0 for n in repeated.values())} of {len(repeated)}. "
+                                 f"Most people revisited by one reader {max(repeated.values())}.")
             else:
                 lines.append("Assumes normal work locations and independent normal reader-by-work shifts. "
                              "Other dependence can exaggerate the contrast.")

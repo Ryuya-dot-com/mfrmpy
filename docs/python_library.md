@@ -308,6 +308,63 @@ For a model with only temporary reader shifts, keep
 is unclear, report the matched grades and investigate the procedure.
 [Conditions and a severe failure](analysis_scope.md#crossed-reader-shifts)
 
+### Missing marks and unequal panels
+
+Freeze one row per planned person, task, reader and criterion **before**
+grading. Keep the full plan even if a reader withdraws. Supply a row with
+a blank score or omit the row in the returned file. Each observed key
+must occur once in the plan. Investigate duplicates and substitutions.
+Never enter a zero for a lost mark.
+
+```python
+import mfrmpy as mf
+
+full = mf.load_example()
+plan = full.drop(columns="Score")
+# Simulated absence on task 2 and one missing criterion on task 1.
+absent = (full.Rater == "R4") & (full.Task == "Task2")
+partial = ((full.Rater == "R3") & (full.Task == "Task1")
+           & (full.Criterion == full.Criterion.iloc[0]))
+returned = full.assign(Score=full.Score.mask(absent | partial))
+options = dict(person="Person", rater="Rater", facets=["Rater", "Task", "Criterion"],
+               work_facets=["Task"], score="Score", rating_min=0, rating_max=5,
+               difference=("R1", "R2"), target="severity", estimator="Pairwise-impression",
+               reader_errors="independent", criterion_errors="dependent",
+               allocation="independent", selection="planned", planned_assignments=plan)
+held = mf.compare_raters(returned, **options)
+print(held.details["returns"])
+checked = mf.compare_raters(returned, **options, missing="independent")
+print(checked)
+print(checked.details["impression"].get("returning_by_reader", {}))
+```
+
+All 240 R1 and R2 pairs were returned, yet 150 grades are missing.
+The plan reveals 30 completely lost reader-work combinations and 30
+partially scored combinations. R4 returns to no writer, but every
+writer still has a returning reader. The work variance is at its
+lower boundary. Keep the point (+0.632 logits) as a sensitivity result.
+
+- The default `missing="hold"` preserves the matched description and
+  withholds the model when the actual and planned assignments differ.
+  `details["returns"]["verified"]` checks the assignment keys only.
+  `LostReturningPeople` counts people who lost **all** returning readers.
+  Inspect `returning_by_reader` to see who still connects the tasks.
+- Choose `missing="independent"` only after documenting that the losses
+  are independent of grades and latent person, work and reader effects
+  given the planned design. A schedule change decided before grading
+  may qualify. Absence after seeing difficult work may violate this
+  assumption. This option requires the plan, independent assignment and
+  planned selection. It fits observed marks without imputation. Median
+  bounds remain on hold for incomplete returns.
+- `pair_weighting="person"` gives each observed person equal weight.
+  `pair_weighting="rating"` weights each person's mean pair contribution
+  by their observed grade count. Decide before fitting. Compare the two
+  as sensitivity analyses if lengths vary. Informative record length
+  can bias either result. Neither choice repairs selection by score.
+
+Both options apply to `Pairwise-impression` only.
+[Large panels and the limits of this comparison](analysis_scope.md#incomplete-reader-panels)
+
 ### Randomize rubric and display
 
 Separate two questions. Does a revised rubric change the probability of
@@ -727,7 +784,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev63-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev64-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -744,7 +801,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev63` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev64` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -767,7 +824,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev63-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev64-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -1090,7 +1147,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev63.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev64.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.

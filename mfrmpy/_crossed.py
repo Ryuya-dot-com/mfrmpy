@@ -14,10 +14,47 @@ _SHARED = np.array([[1, 0, 0, 0], [1, 0, 1, 0], [1, 1, 0, 0], [1, 1, 1, 1]])
 _LABELS = ("different_reader_task", "shared_work", "returning_reader", "within_reader_work")
 
 
+def returns(data, planned, person, facets, score, reader, task, audit):
+    """Describe assignment losses using complete keys, including explicit blank grades."""
+    import pandas as pd
+    from ._core.engine import _blank_or_na_mask, normalized_rating_ids
+    from ._core.rater_contrast import _planned_rows
+
+    def keys(frame):
+        raw = _planned_rows(frame, person, facets)
+        return raw.apply(normalized_rating_ids).reset_index(drop=True)
+
+    roster = keys(planned)
+    if roster.duplicated().any():
+        raise ValueError("Supply a planned roster with one row per person, task, reader and criterion")
+    if audit["excluded_rows"] and any(_blank_or_na_mask(data[col]).any() for col in [person, *facets]):
+        return dict(verified=False)
+    actual = keys(data) if len(data) else roster.iloc[:0]
+    blank = _blank_or_na_mask(data[score]).to_numpy()
+    if (actual.duplicated().any() or blank.sum() != audit["excluded_rows"] or
+            not pd.MultiIndex.from_frame(actual).isin(pd.MultiIndex.from_frame(roster)).all()):
+        return dict(verified=False)
+    observed = actual.loc[~blank]
+    block = ["Person", task, reader]
+    expected = roster.groupby(block).size()
+    received = observed.groupby(block).size().reindex(expected.index, fill_value=0)
+
+    def returning(frame):
+        repeated = frame.groupby(["Person", reader])[task].nunique().gt(1)
+        return set(repeated[repeated].index.get_level_values(0))
+
+    return dict(verified=True, lost_people=roster.Person.nunique()-observed.Person.nunique(),
+                lost_reader_works=int((received == 0).sum()),
+                partial_reader_works=int(((received > 0) & (received < expected)).sum()),
+                lost_returning_people=len(returning(roster)-returning(observed)))
+
+
 class _Pairs(_Likelihood):
-    def __init__(self, rows, scores, reader, criterion, maximum, task):
-        super().__init__(rows, scores, reader, criterion, maximum, task)
+    def __init__(self, rows, scores, reader, criterion, maximum, task, *, weighting="person"):
+        super().__init__(rows, scores, reader, criterion, maximum, task, pairs=True)
         self.effects = ("person", "persistent", "work", "impression")
+        repetitions = rows.groupby(["Person", reader], observed=True)[task].nunique().gt(1)
+        self.returns = {str(a): int(n) for a, n in repetitions.groupby(level=1).sum().items()}
         by_person = [[] for _ in range(self.n)]
         for i, a, t, cell, grade in zip(self.person_index, rows[reader], rows[task],
                                        self.cell_index, scores.astype(int), strict=True):
@@ -41,6 +78,13 @@ class _Pairs(_Likelihood):
                 indices.append(cases.setdefault((kind, min(x,y), max(x,y)), len(cases)))
                 weights.append(weight)
         self.units = csr_matrix((weights, (people, indices)), shape=(self.n, len(cases)))
+        if weighting == "rating":
+            counts = np.bincount(self.person_index)
+            self.units = self.units.multiply((counts/counts.mean())[:, None]).tocsr()
+        # Dense products over every possible pair can dwarf the observed panel.
+        cells = len(self.design)*len(self.scale)
+        self.wide = cells**2*(len(self.observed)+4) > 4_000_000
+        self.weighting = weighting
         self.weights = np.asarray(self.units.sum(axis=0)).ravel()
         kind, self.left, self.right = np.array(list(cases)).T
         self.parts = [np.flatnonzero(kind == i) for i in range(5)]
@@ -49,6 +93,9 @@ class _Pairs(_Likelihood):
 
     def probabilities(self, b, order):
         """Joint probabilities and their derivatives on the same Gaussian rule."""
+        if self.wide:
+            from ._wide_pairs import project
+            return project(self, b, order, individual=True)
         nodes, logw = _rule(order)
         w = np.exp(logw)
         v = np.expm1(b[-4:])
@@ -99,6 +146,9 @@ class _Pairs(_Likelihood):
         return out, jac
 
     def evaluate(self, b, order):
+        if self.wide:
+            from ._wide_pairs import project
+            return project(self, b, order, individual=False)
         p, d = self.probabilities(b, order)
         return -self.weights @ np.log(p), -(self.weights/p) @ d
 
@@ -108,7 +158,7 @@ def fit(model, pair):
     for key, reason in zip(_LABELS, ("no_cross_link", "no_shared_works", "no_returning_reader",
                                      "no_repeated_criteria"), strict=True):
         if not support[key]["people"]:
-            return dict(reason=reason, support=support)
+            return dict(reason=reason, support=support, returning_by_reader=model.returns)
     b = np.r_[np.zeros(len(model.observed)), np.log1p([1., .36, .49, .36])]
     c = np.zeros_like(b)
     for name, sign in zip(pair, (1,-1), strict=True):
@@ -116,17 +166,28 @@ def fit(model, pair):
     floor = 1.e-6
     bounds = [(-30.,30.)]*len(model.observed)+[(floor,np.log(101.))]*4
     history = []
-    report = dict(history=history, support=support, people=model.n, works=model.works,
+    report = dict(weighting=model.weighting, history=history, support=support,
+                  returning_by_reader=model.returns, integration="hermite_projection" if model.wide else "nested",
+                  people=model.n, works=model.works,
                   reader_works=model.blocks, repeated_people=int((np.bincount(model.owners)>1).sum()),
-                  shared_works=int((model.incidence.sum(axis=1)>1).sum()),
+                  shared_works=model.shared_works,
                   multi_criterion_blocks=sum(len(group)>1 for group in model.groups))
+    scale = model.n if model.wide else 1
+
+    def objective(x, order):
+        value, score = model.evaluate(x, order)
+        return value/scale, score/scale
+
     for order in (13,25,49,97,193):
         check = 2*order-1
         cells = len(model.design)*len(model.scale)
-        if max(cells*check**2, cells**2*len(b), cells*check*len(b)) > 4_000_000:
+        if model.wide and order < 49:
+            continue
+        if not model.wide and max(cells*check**2, cells**2*len(b), cells*check*len(b)) > 4_000_000:
             break
-        opt = minimize(model.evaluate, b, args=(order,), method="L-BFGS-B", jac=True,
-                       bounds=bounds, options=dict(ftol=1.e-13, gtol=1.e-7, maxiter=400, maxls=60))
+        opt = minimize(objective, b, args=(order,), method="L-BFGS-B", jac=True,
+                       bounds=bounds, options=dict(ftol=1.e-13, gtol=1.e-7/scale, maxiter=400,
+                                                   maxls=60, maxcor=30 if model.wide else 10))
         b = opt.x
         if not opt.success or not np.isfinite(opt.fun):
             return dict(report, reason="impression_convergence")
@@ -135,7 +196,7 @@ def fit(model, pair):
         value, g = model.evaluate(b, check)
         projected = g.copy()
         projected[-4:] = np.where((b[-4:] <= floor*1.01) & (g[-4:] > 0), 0., g[-4:])
-        row = dict(points=order, likelihood_change=float(abs(opt.fun-value)),
+        row = dict(points=order, likelihood_change=float(abs(opt.fun*scale-value)),
                    scaled_score=float(abs(projected).max()/np.sqrt(model.n)))
         history.append(row)
         if row["likelihood_change"] > .001 or row["scaled_score"] > .001:

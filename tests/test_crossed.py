@@ -177,3 +177,107 @@ def test_invalid_protocol(bad):
             check(d,plan,criteria=("X","X"))
         if bad=="seed":
             mf.plan_scoring_experiment(plan,person="ID",seed=True)
+
+
+def test_absence_and_blank_cells_are_identical_under_independent_losses():
+    d = panel()
+    roster = d.drop(columns="Grade")
+    lost = (d.Person == 0) | ((d.Task == 1) & (d.Reader == "D"))
+    partial = (d.Person == 1) & (d.Task == 1) & (d.Criterion == 1) & (d.Reader == "A")
+    kept = d[~(lost | partial)]
+    blank = d.assign(Grade=d.Grade.mask(lost | partial))
+    held = compare(blank, planned_assignments=roster)
+    assert "reconcile_roster" in held.reasons and held.less_severe_reader is None
+    for mode in ("rating","person"):
+        args = dict(missing="independent", pair_weighting=mode, planned_assignments=roster)
+        a = compare(kept, **args)
+        b = compare(blank.sample(frac=1,random_state=7), **args)
+        assert a.details["returns"] == b.details["returns"] == dict(
+            verified=True,lost_people=1,lost_reader_works=64,partial_reader_works=1,lost_returning_people=1)
+        x = a.evidence.iloc[-1]
+        assert x.ReturningReaders==3 and x.ReturningReaderPeople==119
+        assert x.PartialReaderWorks==1 and x.PairWeighting==mode and x.LostPeople==1
+        assert pd.notna(x.Estimate) and pd.isna(a.evidence.loc["Median","Lower"])
+        assert "No grades imputed" in str(a)
+        for col in ["Estimate","SE","WorkSD","PersistentSD","ImpressionSD","PersonSD"]:
+            np.testing.assert_allclose(x[col],b.evidence.iloc[-1][col],atol=2e-5)
+        point = compare(kept,pair_weighting=mode).evidence.iloc[-1]
+        assert point.Estimate == pytest.approx(x.Estimate,abs=1e-6)
+
+
+def test_loss_checks_do_not_waive_identity_or_selection(monkeypatch):
+    d = panel()
+    plan = d.drop(columns="Grade")
+    kept = d.iloc[1:].copy()
+    options = dict(missing="independent",planned_assignments=plan)
+    monkeypatch.setattr(_Pairs,"evaluate",lambda *a:pytest.fail("unexpected estimation"))
+    for args,reason in [(dict(selection="score"),"score_selection"),
+                        (dict(selection="unknown"),"selection_unconfirmed"),
+                        (dict(allocation="unknown"),"allocation_review"),
+                        (dict(criterion_errors="unknown"),"criterion_errors")]:
+        result = compare(kept,**(options|args))
+        assert reason in result.reasons and result.status=="withheld"
+    na = d.iloc[:1].assign(Grade=np.nan)
+    for extra in (na.assign(Person=999),na.assign(Reader=""),na.assign(Reader="D"),
+                  kept.iloc[:1],kept.iloc[:1].assign(Grade=np.nan)):
+        q = compare(pd.concat([kept, extra],ignore_index=True),**options)
+        assert "unverified_returns" in q.reasons and q.status=="withheld"
+    with pytest.raises(ValueError,match="Ambiguous numeric IDs"):
+        compare(pd.concat([kept,na.assign(Person=np.nan)],ignore_index=True),**options)
+    for bad in (dict(missing="independent"),dict(missing="drop"),dict(pair_weighting="pair"),
+                dict(pair_weighting="rating",estimator="MML-impression"),
+                options|dict(planned_assignments=pd.concat([plan,plan.iloc[:1]]))):
+        with pytest.raises(ValueError):
+            compare(kept,**bad)
+    with pytest.raises(ValueError):
+        compare(d.assign(Grade=d.Grade.astype(str).mask(d.index==0,"oops")),**options)
+
+
+def test_repeat_support_depends_on_returned_grades():
+    d = panel(True)
+    extra = panel().query("Person==0 and Task==1 and Reader=='A'")
+    observed = pd.concat([d,extra],ignore_index=True)
+    plan = observed.drop(columns="Grade")
+    a = compare(d,planned_assignments=plan,missing="independent")
+    assert "no_returning_reader" in a.reasons
+    assert a.evidence.iloc[-1].LostReturningPeople==1
+    b = compare(observed)
+    assert b.evidence.iloc[-1].ReturningReaderPeople==1
+    assert b.less_severe_reader is None and pd.isna(b.evidence.iloc[-1].Lower)
+    assert set(b.reasons) & {"variance_boundary","single_replication"}
+
+
+def test_projected_probabilities_and_both_scores_agree_with_nested_integration():
+    from mfrmpy._wide_pairs import project
+    d = panel().iloc[:32].drop(index=list(range(1,8)))
+    for mode in ("person","rating"):
+        m = _Pairs(d,d.Grade.to_numpy(),"Reader","Criterion",3,"Task",weighting=mode)
+        target = np.ones(4) if mode=="person" else np.array([1,8,8,8])/6.25
+        np.testing.assert_allclose(np.asarray(m.units.sum(axis=1)).ravel(),target)
+        b = np.r_[np.linspace(-.2,.4,len(m.observed)),np.log1p([.36,.16,.25,.16])]
+        prob,grad = m.probabilities(b,65)
+        p,j = project(m,b,97,individual=True)
+        np.testing.assert_allclose(prob,p,atol=2.e-9)
+        np.testing.assert_allclose(grad,j,atol=2.e-8)
+        value,g = project(m,b,97,individual=False)
+        assert value==pytest.approx(-m.weights @ np.log(prob),abs=2.e-9)
+        np.testing.assert_allclose(g,-(m.weights/p)@j,atol=1.e-10)
+        def objective(x):
+            return project(m,x,97,individual=False)[0]
+        numeric = [(objective(b+step)-objective(b-step))/2.e-5 for step in np.eye(len(b))*1e-5]
+        np.testing.assert_allclose(g,numeric,atol=2.e-8)
+        assert m.shared_works==6
+
+
+def test_many_reader_design_uses_observed_pairs_only():
+    d = panel()
+    # Extend the reader labels without changing the rating scale.
+    d["Reader"] += (d.Person//12).astype(str)
+    m = _Pairs(d,d.Grade.to_numpy(),"Reader","Criterion",3,"Task")
+    assert m.wide and not hasattr(m, "incidence")
+    assert not hasattr(m,"mask")
+    # Check the large-panel integration and the covariance, not just initialization.
+    from mfrmpy._crossed import fit
+    result = fit(m,("A0","B0"))
+    assert result["integration"]=="hermite_projection" and len(result["history"])>0
+    assert np.isfinite(result["estimate"])

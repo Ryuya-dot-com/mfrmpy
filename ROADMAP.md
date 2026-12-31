@@ -8,6 +8,8 @@
 
 ## マイルストーン
 
+**0.5.0.dev68　移行と図表の確認**　[0.4.1の制約を再現する方法](CHANGELOG.md#upgrading-from-041)と[共有する図表の選び方](docs/python_library.md#share-a-comparison-without-losing-its-scope)を確認してください。長い名称の対応表、得点・定員による選抜や選抜不明の注記、印刷時の列見出しを追加しました。初見での判読と正式版の公開は別に判断します。
+
 **0.5.0.dev67　選抜と予定表の確認**　[比較を報告する条件](docs/python_library.md#decide-whether-a-comparison-can-be-used)を追加分析と保存結果にも適用します。予定と回収が違うときは評価者差の向きを保留します。[二重採点の実験](docs/python_library.md#separate-reader-steps-and-display-effects)では別標本の人物IDと非表示欄を確認します。
 
 **0.5.0.dev66　評価者ごとの段階と先行評点の影響**　[同点の点検と二重採点の実験](docs/python_library.md#separate-reader-steps-and-display-effects)で、評価者と観点ごとの段階使用を考慮し、基準の改訂と先行評点の表示を独立に割り付けます。変換前の測定値と別の較正記録があれば、評点への変換と測定値の連動を別々に確認できます。[作品への感度差でも連動が生じる条件](docs/analysis_scope.md#reader-specific-steps-and-display-effects)を確認してください。
@@ -268,9 +270,9 @@ figure.savefig("cells.pdf")
 
 **試用時の注意**　周辺最尤法（MML）で得た個人の事後平均（EAP）は、母集団の設定と数値積分に依存します。個人得点と信頼性の理由欄（`StatusReason`）では、母集団の標準偏差を推定したときは `stat.mml_estimated_sd`、固定したときは `stat.mml_fixed_sd` で始まる診断コードを確認できます。探索的な利用に限る結果の扱いは同じです。
 
-数値精度の確認を通過しなくても EAP が表示される場合があります。現在は[求積の診断](docs/python_library.md#check-and-refine-mml-quadrature)で判定を確認してください。0.5.0 で最初に検討するのは、評定数、母集団の仮定、数値精度の確認結果、事後標準偏差や換算点を保留した理由を一人ずつ追える表です。[R 版と Python 版の比較](validation/cross_language/results/scores.csv)
+[個人表](docs/python_library.md#read-person-scores)では、対応する加法MMLで評定数、母集団、EAP、事後標準偏差、換算点と保留理由を一人ずつ確認できます。点推定の安定性と個人の精度は別に判定します。[求積の診断](docs/python_library.md#check-and-refine-mml-quadrature)も確認してください。合否への利用と共通配点の選択は対象外です。[R 版と Python 版の比較](validation/cross_language/results/scores.csv)
 
-**個人表を提供する条件**　同じ保存結果に、点推定だけが残る人と精度まで示せる人が混在する場合を試します。再読込後も、各人について使える数値と保留理由が表と CSV で一致することを確認します。精度を確認できない人には、その理由を示し、換算点の提供を保留します。
+**個人表の確認条件**　同じ保存結果に、点推定だけが残る人と精度まで示せる人が混在する場合を試します。再読込後も、各人について使える数値と保留理由が表と CSV で一致することを確認します。精度を確認できない人には、その理由を示し、換算点の提供を保留します。
 
 **採点規準をそろえて比べるための候補**　部分採点モデル（PCM）では、評価者の厳しさや観点の難度を平均位置に置く FairM と、ゼロに置く FairZ を区別します。その上で、何を平均するかを選べるようにする計画です。
 
@@ -851,6 +853,6 @@ R照合後の変更は階数許容差の記録、表・保留説明、数値範�
 
 - [ ] **採否**　公開候補ごとに、根拠がそろった対象・割付と、点推定のみ、診断用、保留のいずれで報告するかを記録する。区間・検定は検証できた条件と用途を明記する。
 - [ ] **利用経路**　その段階で増やした判定・理由・設定が、該当する公開API、表・図・CSV・HTML、`.mfrm`の保存・再読込で整合することを確認する。旧プロジェクトで根拠を復元できない項目には理由を示す。共有エンジンの変更はWeb・デスクトップの該当経路も検証する。
-- [ ] **リリース**　例・ガイド・変更履歴を合わせ、ソースと設定が同じ既存の検証を再利用する。変更に必要なCIを通し、検証済みの同じwheel・sdistをTestPyPIからPyPIへ進め、新規導入と旧版からの更新を確認する。版番号は変更内容と互換性で決める。[互換性方針](docs/python_library.md#api-and-compatibility-policy)・[リリースチェックリスト](https://github.com/Ryuya-dot-com/MFRM_Python_Application/blob/main/RELEASE_CHECKLIST.md)
+- [ ] **リリース**　例・ガイド・変更履歴を合わせ、ソースと設定が同じ既存の検証を再利用する。変更に必要なCIを通し、検証済みのwheel・ソース配布物をGitHubの配布物と照合し、新規導入と旧版からの更新を確認する。次のPyPI公開は1.0.0で別に判断する。版番号は変更内容と互換性で決める。[互換性方針](docs/python_library.md#api-and-compatibility-policy)・[リリースチェックリスト](https://github.com/Ryuya-dot-com/MFRM_Python_Application/blob/main/RELEASE_CHECKLIST.md)
 
 各チェックは、その判断を支える結果・テスト・公開記録へのリンクを付けて完了にする。外部ソフトとの一致は計算の照合に、生成真値を用いる反復実験は被覆率や偽陽性率の評価に使う。対象とする問いが変わる場合は、追加開発の前にこのロードマップの範囲を更新する。

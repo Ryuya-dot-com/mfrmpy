@@ -71,6 +71,8 @@ def request_settings(analysis):
         bias_requests=[e['settings'] for e in analysis.get('bias_analyses', [])],
         interval_requests=[e['settings'] for e in contrast_intervals.entries(analysis)],
         gd_settings=analysis.get('gd_analysis', {}).get('settings'))
+    if analysis.get("rating_selection"):
+        request["selection"] = analysis["rating_selection"]
     if request.pop("adaptive_quadrature", False):
         request["quad_points"] = "adaptive"
     if 'joint_analysis' in analysis:
@@ -574,6 +576,7 @@ def _anchor_sensitivity_figure(analysis, *, view='levels', style='forest', level
     colors = maps.COLORS
     markers = ('o', 's', '^', 'D', 'v', 'P', 'X', '*')
     spacing = .7/len(levels)
+    comparable = {}
     for ax, (name, rows) in zip(axes, groups, strict=True):
         bases = rows.Basis.drop_duplicates().tolist()
         ticks = []
@@ -599,6 +602,19 @@ def _anchor_sensitivity_figure(analysis, *, view='levels', style='forest', level
         if rows.Estimate.isna().all():
             ax.set_xticks([])
             ax.text(.5, .5, 'Level estimates not available', transform=ax.transAxes, ha='center')
+        else:
+            # Include the origin and retain visible scale even for rounding noise.
+            low, high = ax.dataLim.intervalx
+            ax.set_xlim(min(-.05, low - .05), max(.05, high + .05))
+            comparable.setdefault(rows.Origin.iloc[0], []).append(ax)
+            ax.ticklabel_format(axis="x", useOffset=False)
+            values = rows.Estimate.dropna()
+            if len(values) > 1 and np.ptp(values.to_numpy()) < 1e-9:
+                ax.set_xlabel("Native rater coefficient (logits) · displayed estimates differ by less than 1e-9")
+    for group in comparable.values():
+        lo, hi = zip(*(ax.get_xlim() for ax in group))
+        for ax in group:
+            ax.set_xlim(min(lo), max(hi))
     note = (f"FacetSign={int(table.FacetSign.iloc[0])}: "
             + ('larger coefficients lower predicted scores. ' if table.FacetSign.iloc[0] < 0 else 'larger coefficients raise predicted scores. ')
             + 'Origins may differ across scenarios. Interval overlap does not test the difference. '
@@ -1392,6 +1408,9 @@ def _interaction_panels(table, settings, *, observed=None, direction=None, style
         reason = ('No interior conditional bias estimates available' if conditional else
                   ', '.join(sorted(set(cells.Reason.dropna().astype(str)))))
         _empty(fig.subplots(), 'Withheld: ' + (reason or 'No eligible cells'))
+        if not conditional:
+            fig.suptitle(f'{a} × {b} · joint interaction', parse_math=False)
+            detail = "No eligible cells for the joint interaction plot. Check the retained comparison and its hold reason."
         if conditional:
             fig.suptitle(f'{a} × {b} · conditional shifts', parse_math=False)
         figure_note(fig, detail)
@@ -1674,14 +1693,28 @@ def analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statisti
         facets = result["config"]["facet_names"]
         if name not in facets:
             raise ValueError("Select the rater facet with facet=")
-        return rater_network(result["prep"]["data"], rater=name, score="Score",
-                             units=["Person", *(f for f in facets if f != name)],
-                             presentation=presentation)
+        fig = rater_network(result["prep"]["data"], rater=name, score="Score",
+                            units=["Person", *(f for f in facets if f != name)],
+                            presentation=presentation)
+        return _selection_caption(fig, analysis)
     if pending := pending_output(analysis, canonical):
         raise ValueError(f"Output not computed. Use details = analysis.diagnose(outputs='{pending}'), "
                          "then plot from details.")
     fig = _analysis_figure(analysis, canonical, level=level, index=index, facet=facet, statistic=statistic, gd_swap=gd_swap, top_n=top_n, view=view, style=style, levels=levels, presentation=presentation)
-    return matplotlib_figure(fig, presentation)
+    return _selection_caption(matplotlib_figure(fig, presentation), analysis)
+
+
+def _selection_caption(fig, analysis):
+    # Apply after manuscript styling so the restriction survives a standalone image.
+    notice = interval_reporting.selection_notice(analysis)
+    if notice:
+        fig._mfrm_caption["notes"].insert(0, notice)
+        prior = fig._supxlabel.get_text() if fig._supxlabel is not None else ""
+        warning = textwrap.fill(notice, max(30, int(fig.get_figwidth() * 13)))
+        fig.supxlabel("\n".join(filter(None, [prior, warning])), fontsize=8, color="#762f13")
+        if fig.get_layout_engine() is None:
+            fig.set_figheight(fig.get_figheight() + .4)
+    return fig
 
 
 def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statistic='Infit', gd_swap=False, top_n=40, view=None, style='forest', levels=None, presentation=DEFAULT_PRESENTATION):
@@ -2017,8 +2050,9 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
     parts = [f'<!doctype html><html lang="{language}"><head><meta charset="utf-8">',
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         '<title>' + escape(title) + ' | mfrmpy</title>',
-        '<style>' + REPORT_STYLE + '</style></head><body><main>',
-        '<h1>' + escape(title) + '</h1>']
+    ]
+    style_index = len(parts)
+    parts.extend(["", '<h1>' + escape(title) + '</h1>'])
     if 'result' in analysis:
         result = analysis['result']
         model, method = result['config']['model'], result['config']['method']
@@ -2026,7 +2060,12 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
         estimator = {'MML': 'marginal maximum likelihood (MML)',
                      'JMLE': 'joint maximum likelihood estimation (JMLE)'}.get(method, method)
         parts.append('<p class="method">' + escape(f'{model_name} with {estimator}') + '</p>')
+        if method == "MML":
+            origin = result["config"].get("noncenter_facet") or "Person"
+            parts.append('<p>MML location setting · noncenter_facet=' + escape(str(origin)) + '</p>')
         parts.append('<h2>Limits on comparisons and individual scores</h2>')
+        if notice := interval_reporting.selection_notice(analysis):
+            parts.append('<p><b>' + escape(notice) + '</b></p>')
         state = output_qualification.run_qualification_state(result)
         parts.extend('<p><b>' + escape(note) + '</b></p>' for note in _report_limits(state) if note)
         parts.append('<p>The general tables are exploratory. Check what you can report for each '
@@ -2075,6 +2114,9 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
         parts.append('</details>')
     index_position = len(parts)
     contents = []
+    # Repeat column names beside cells only when printing wide tables.
+    # CSS escapes keep user-provided names out of the style element's markup.
+    print_headers = []
     # The table list follows request order. Figures can select any order or view.
     requests = contrast_intervals.entries(analysis)
     interval_tables = iter(requests)
@@ -2087,10 +2129,16 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
                                     for key, col in table.items() if col.hasnans})
         else:
             heading = escape(text(title, language))
+        wide = len(table.columns) > 5
+        if wide:
+            for j, column in enumerate(table.columns, 1):
+                name = "".join(f"\\{ord(c):x} " for c in str(column))
+                print_headers.append(f'#table-{number} td:nth-child({j})::before {{content:"{name}"}}')
+        section = 'class="wide" ' if wide else ''
         contents.append(f'<li><a href="#table-{number}">Table {number}. {heading}</a></li>')
         parts.extend([
             f'<div class="result" id="table-{number}"><strong>Table {number}</strong>',
-            '<h2>' + heading + '</h2><section>',
+            '<h2>' + heading + f'</h2><section {section}tabindex="0" aria-label="Table {number}">',
             table.to_html(index=False, escape=True, border=0, formatters={"IntervalLevel": str}),
             '</section><p><em>Note.</em> ' + escape(text(note, language)) + '</p></div>',
         ])
@@ -2111,8 +2159,10 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
         else:
             heading = text(title, language) if title else fig._mfrm_caption['title'] or f'Figure {i+1}'
         contents.append(f'<li><a href="#figure-{i+1}">Figure {i+1}. {escape(heading)}</a></li>')
+        label = escape(f"Figure {i+1}. {heading}")
+        svg = svg[svg.index('<svg'):].replace('<svg ', f'<svg role="img" aria-label="{label}" ', 1)
         parts.extend([f'<figure id="figure-{i+1}"><strong>Figure {i+1}</strong>',
-                      '<h2>' + escape(heading) + '</h2>', svg[svg.index('<svg'):]])
+                      '<h2>' + escape(heading) + '</h2>', svg])
         guide = (maps.MAP_GUIDES_EN[kind][1] if kind in maps.MAP_GUIDES_EN
                  else DIAGNOSTIC_GUIDES["en"].get(kind, ""))
         parts.append(caption_html(fig._mfrm_caption, heading=heading, guide=guide,
@@ -2128,4 +2178,6 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
                      '<nav><ul>' + ''.join(contents) + '</ul></nav></details>')
     parts.append('<details><summary>Software versions and source checksums</summary><pre>' + escape(json.dumps(analysis['source'], ensure_ascii=False, indent=2))
                  + '</pre></details></main></body></html>')
+    style = REPORT_STYLE + "@media print {" + "\n".join(print_headers) + "}"
+    parts[style_index] = "<style>" + style + "</style></head><body><main>"
     return '\n'.join(parts)

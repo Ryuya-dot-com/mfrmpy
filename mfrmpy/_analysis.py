@@ -123,6 +123,8 @@ class Analysis(dict):
                  f"{len(result['prep']['data'])} ratings",
                  ", ".join(f"{f} ({len(cfg['facet_levels'][f])})" for f in cfg["facet_names"])]
         lines[0] += f" · mfrmpy {self['source'].get('mfrmpy_version', 'unknown')}"
+        if cfg["method"] == "MML":
+            lines.append(f"MML location setting · noncenter_facet={cfg.get('noncenter_facet') or 'Person'}")
         if cfg["method"] in {"JMLE", "MML"} and (counts := record_lengths(result["prep"]["data"])):
             caution = ("Short records can bias JMLE contrasts. Check the population assumption before choosing MML."
                        if cfg["method"] == "JMLE" else

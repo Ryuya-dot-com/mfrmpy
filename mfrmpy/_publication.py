@@ -11,7 +11,7 @@ import re
 import numpy as np
 import pandas as pd
 
-from ._core import bias_analysis, interval_reporting, rater_dff
+from ._core import bias_analysis, contrast_intervals, interval_reporting, rater_dff
 from ._core.basic_analysis import qualification_snapshot
 from ._core.figure_presentation import DEFAULT_PRESENTATION, mode
 from ._core.measure_reporting import PERSON_TITLE
@@ -30,6 +30,7 @@ class _Panel:
     centered: bool = False
     symbols: dict[int, str] = field(default_factory=dict)
     section: str = ""
+    warning: str = ""
 
     @property
     def caption(self):
@@ -279,8 +280,9 @@ def _person_scores_panel(number, frame, note):
     )
 
 
-def _panels(tables, context, analysis=None) -> Iterator[_Panel]:
+def _panels(tables, context, analysis=None, *, compact=False) -> Iterator[_Panel]:
     analysis = analysis or {}
+    requests = iter(contrast_intervals.entries(analysis))
     pairs = defaultdict(deque)
     for entry in analysis.get("bias_analyses", ()):
         settings = entry["settings"]
@@ -288,6 +290,7 @@ def _panels(tables, context, analysis=None) -> Iterator[_Panel]:
     # Repeat the first column and a stable row number across wide panels.
     # The first column alone can repeat (for example, a facet name).
     for number, (title, frame, note) in enumerate(tables, 1):
+        settings = next(requests, {}).get("settings", {}) if title.startswith("Specified intervals: ") else {}
         if title == rater_dff.TITLE:
             yield _dff_panel(number, frame.iloc[0], analysis["rater_dff"]["audit"])
             continue
@@ -313,6 +316,20 @@ def _panels(tables, context, analysis=None) -> Iterator[_Panel]:
                     for r in frame.itertuples()]
             yield _Panel(number, _plain(title), ["Facet", "Target", "Requested level", "Interval", "Reason"],
                          rows, [False] * 5, [.12, .18, .18, .16, .36], context + " " + _plain(note))
+            continue
+        if compact and settings.get("difference") and "Estimate" in frame and "ConditionalStatus" not in frame:
+            # A two-level difference is fully specified by its ordered target.
+            # Keep named weights and conditional comparisons on their own paths.
+            rows = []
+            for r in frame.itertuples():
+                use = "Exploratory" if r.CIEligible else _plain(r.Use)
+                if r.Reason:
+                    use += " · " + _plain(interval_reporting.brief_hold(analysis, r.Reason, fallback=r.Reason))
+                rows.append([_plain(r.Target), _number(r.Estimate), _number(r.SE),
+                             str(r.IntervalLevel), _plain(r.Interval) if r.CIEligible else _DASH, use])
+            yield _Panel(number, _plain(title), ["Target", "Logits", "SE", "Level", "Interval", "Use"],
+                         rows, [False, True, True, True, False, False], [.17, .12, .10, .16, .23, .22],
+                         context + " " + _plain(note) + " Full precision, weights and diagnostic fields are in the CSV export.")
             continue
         ncol = len(frame.columns)
         if not ncol:
@@ -366,14 +383,28 @@ def table_bytes(analysis, kind, format, *, presentation=DEFAULT_PRESENTATION):
         cfg = analysis["result"]["config"]
         state = qualification_snapshot(analysis["result"])
         context = f"{cfg['model']} / {cfg['method']}."
+        if cfg["method"] == "MML":
+            context += f" Noncentered facet setting = {cfg.get('noncenter_facet') or 'Person'}."
         if state["calibration_hold_message"]:
             context += " " + state["calibration_hold_message"]
         elif state["screening_block_reason"]:
             context += " Screening withheld. " + str(state["screening_block_reason"])
-    panels = _panels(tables, _plain(context), analysis)
+    panels = _panels(tables, _plain(context), analysis, compact=explained)
+    if notice := interval_reporting.selection_notice(analysis):
+        # Custom panels (e.g. bias and DFF) build their own notes. The warning
+        # must also be visible in manuscript output, not just in metadata.
+        panels = _selection_panels(panels, notice)
     if format == "docx":
         return _word(panels, analysis["analysis_id"], explained)
     return _latex(panels, analysis["analysis_id"], explained).encode("utf-8")
+
+
+def _selection_panels(panels, notice):
+    for panel in panels:
+        if notice not in panel.note:
+            panel.note = notice + " " + panel.note
+        panel.warning = notice
+        yield panel
 
 
 def _word(panels, analysis_id, explained):
@@ -423,6 +454,8 @@ def _word(panels, analysis_id, explained):
             # Keep adjacent Word tables separate without a visible caption.
             doc.add_paragraph().paragraph_format.space_before = Pt(6)
         previous = panel.number
+        if panel.warning and not explained:
+            doc.add_paragraph(panel.warning).paragraph_format.keep_with_next = True
         table = doc.add_table(rows=0, cols=len(panel.headers))
         table.autofit = False
         for col, width in zip(table.columns, panel.widths):
@@ -542,6 +575,8 @@ def _latex(panels, analysis_id, explained):
         if explained and panel.section:
             lines.append(rf"\multicolumn{{{n}}}{{c}}{{" + _tex(panel.section) + r"} \\[4pt]")
         if not explained:
+            if panel.warning:
+                lines.append(rf"\multicolumn{{{n}}}{{@{{}}p{{\linewidth}}@{{}}}}{{" + _tex(panel.warning) + r"} \\")
             for value in (panel.caption, panel.note):
                 lines.append("% " + _tex(" ".join(value.splitlines())))
         lines += [r"\toprule", row(panel.headers, header=True), r"\midrule", r"\endhead",

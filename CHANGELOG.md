@@ -2,6 +2,42 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev68
+
+- Use a visible level key on crowded maps. Compare anchor scenarios at a
+  common origin without magnifying negligible differences.
+- Keep selection restrictions on detached figures, tables and exports.
+  Wide HTML tables print with repeated labels. Regular two-level comparisons
+  fit one editable panel in explained mode. [Choose a report](docs/python_library.md#share-a-comparison-without-losing-its-scope).
+- Show the fitted MML location setting and link repository-only examples
+  and validation records to the matching archived sources.
+
+#### Upgrading from 0.4.1
+
+**Refitting the same data can reverse an MML contrast.** Opening a project
+keeps the saved calibration. Preserve your original project before updating.
+For ordinary unanchored additive MML with automatic population mean and no
+dummy facets or joint fit, the mean is still fixed at zero. The first selected
+facet now has a free overall location. In 0.4.1 the facet means were constrained
+to zero. This changes the model. It is independent of the sign convention
+used by `compare_raters`. The default tolerance for the new fit is 1e-11.
+
+For example, let B rate 1,000 people and A rate the first 10 in each block
+of 100. Within every ten, B gives 1 to the first eight and 0 to the rest.
+A gives 1 to all but the eighth. With fixed population SD 1 and tolerance
+1e-11 the severity contrast A minus B changes from +2.364 to −0.901 logits.
+These conditional results do not establish which assumption is appropriate.
+Choose constraints for your design before inspecting the contrast.
+
+- To reproduce the former automatic fit, use `noncenter_facet="Person"`
+  with the original data, coding, population and numerical settings.
+  For other fits check `NoncenterFacet` in `analysis.summary()` first.
+- [Recheck a saved fixed-SD interval](docs/python_library.md#recheck-a-saved-fixed-sd-interval)
+  at the stored point. A failed review still withholds the interval.
+  Refit a joint interaction explicitly when a new fit is required.
+- Keep rating selection, estimate direction, units, use and any hold reason
+  with shared results. Use short unique pseudonyms before distribution.
+
 ### 0.5.0.dev67
 
 - [Selection and reporting](docs/python_library.md#decide-whether-a-comparison-can-be-used).

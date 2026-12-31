@@ -2103,5 +2103,8 @@ def current_tables(analysis, *, include=None):
     if include(IN_MODEL_INTERACTION_SUPPORT) and (support := result.get("interaction_support")) is not None:
         base.append((IN_MODEL_INTERACTION_SUPPORT, support.copy(),
                      "Counts use ratings retained in the fit. Cells below the recorded minimum have low observation support."))
-    return base + current_additional_tables(
+    tables = base + current_additional_tables(
         analysis, extended=True, include=include, _validated=True, _measures=measures)
+    if notice := interval_reporting.selection_notice(analysis):
+        return [(title, frame, f"{notice} {note}") for title, frame, note in tables]
+    return tables

@@ -131,6 +131,8 @@ def write_csv(analysis, directory, qualified_tables):
                 "SHA256": hashlib.sha256(payload).hexdigest(),
                 "ContentFingerprint": analysis["content_fingerprint"],
                 "PackageVersion": __version__,
+                "RatingSelection": analysis.get("rating_selection") or "",
+                "NoncenterFacet": (analysis["result"]["config"].get("noncenter_facet") or "Person") if has_mfrm else "",
                 "Title": title,
                 "Rows": int(len(frame)),
                 "SupportsFormalInference": False,

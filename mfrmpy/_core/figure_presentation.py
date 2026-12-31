@@ -29,6 +29,8 @@ nav a { color: #233f54; text-underline-offset: .15em; overflow-wrap: anywhere; }
 .result h2, figure h2 { font-size: 1.0625rem; font-style: italic; font-weight: normal; margin: .3rem 0 .75rem; }
 h1, strong, h2 { break-after: avoid; }
 section { overflow-x: auto; }
+section:focus-visible { outline: 2px solid #233f54; }
+figure { overflow-x: auto; }
 table { font-size: 1rem; border-collapse: collapse; border-block: 1.25pt solid; font-variant-numeric: lining-nums tabular-nums; }
 th, td { padding: .35rem .75rem; vertical-align: top; }
 thead { border-bottom: 1px solid; }
@@ -40,6 +42,7 @@ svg { display: block; max-width: 100%; height: auto; }
 @media screen and (max-width: 46rem) {
   body { margin: 1.25rem auto; padding: 0 1rem; font-size: 1rem; }
   h1 { font-size: 1.55rem; }
+  svg { min-width: 38rem; }
   td, th { padding: .3rem; }
 }
 @media print {
@@ -48,10 +51,17 @@ svg { display: block; max-width: 100%; height: auto; }
   h2, .result h2, figure h2 { font-size: 11pt; }
   summary { color: black; }
   .contents { display: none; }
-  figure { break-inside: avoid; }
+  .result > strong { display: block; break-after: avoid; }
+  figure { break-inside: avoid; overflow: visible; }
   section { overflow: visible; }
   table { width: 100%; font-size: 9pt; }
-  td, th { padding: .2em; overflow-wrap: anywhere; }
+  td, th { padding: .2em; overflow-wrap: break-word; }
+  .wide table, .wide tbody { display: block; }
+  .wide thead { display: none; }
+  .wide tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+             gap: .22em .8em; padding: .55em 0; border-top: .5pt solid #888; }
+  .wide td { text-align: left; padding: 0; }
+  .wide td::before { display: block; font-weight: bold; font-size: 8pt; color: #29465a; }
 }
 """
 

@@ -5,6 +5,11 @@ Use the [960 synthetic ratings](#quick-start) to compare two raters, or
 [analyze published fluency ratings from OSF](docs/python_library.md#analyze-published-fluency-ratings-from-osf).
 Both examples use the core library.
 
+**Updating from 0.4.1?** The default unanchored MML constraint changed.
+Refitting can reverse the direction of a rater difference. Opening a saved
+project preserves its calibration. [Check the old setting and migration example](CHANGELOG.md#upgrading-from-041)
+before refitting.
+
 **Does showing a grade affect the next one?** [Separate reader steps, rubric changes and display effects](docs/python_library.md#separate-reader-steps-and-display-effects).
 
 **More ties than expected?** [Check the same works and compare criterion steps](docs/python_library.md#check-ties-and-separate-criterion-steps).
@@ -101,7 +106,7 @@ actually returned, pass the original score-free `planned_assignments` and
 The JMLE search treats centred levels symmetrically. A saved fixed-SD MML
 interval needs a fresh numerical check at the stored estimates after upgrading.
 
-This checkout is `0.5.0.dev67`. [Install the local preview](docs/python_library.md#choose-dependencies-for-your-analysis)
+This checkout is `0.5.0.dev68`. [Install the local preview](docs/python_library.md#choose-dependencies-for-your-analysis)
 in a fresh environment. A folder containing only a wheel needs the filename.
 Use `python -m pip install .` only inside the source directory with `pyproject.toml`.
 The [guide](docs/python_library.md#where-to-start) covers other designs,
@@ -109,6 +114,14 @@ including hierarchical raters, calibration and G/D studies. See the
 [changes and migration notes](CHANGELOG.md) before updating a project.
 
 ## Installation
+
+This preview is for evaluation. Install the downloaded development wheel in
+a separate environment using the [preview instructions](docs/python_library.md#choose-dependencies-for-your-analysis).
+To update a test environment, preserve the original projects and pass
+`--upgrade` to pip with the local wheel. Confirm `mf.__version__` before
+running the preview examples. [Review the MML change](CHANGELOG.md#upgrading-from-041)
+before comparing runs.
+
 
 Use Python 3.11–3.14. **For the stable release only**, follow the
 [0.4.1 quick start](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/README.md#quick-start).
@@ -133,7 +146,7 @@ See the [migration examples](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1
 
 ## Quick start
 
-Use the local preview `0.5.0.dev67` for the work key, matched score summary
+Use the local preview `0.5.0.dev68` for the work key, matched score summary
 and CSV reader below. For version 0.4.1 follow the
 [stable quick start](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/README.md#quick-start).
 
@@ -168,8 +181,9 @@ print(analysis)
 
 ```text
 All facets are connected (960 valid ratings, 100.0% cell density). Rater R1 − R2 · direct · 30 shared IDs. Check the fitted interval and its permitted use. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
-RSM · MML · 30 persons · 960 ratings · mfrmpy 0.5.0.dev67
+RSM · MML · 30 persons · 960 ratings · mfrmpy 0.5.0.dev68
 Rater (4), Task (2), Criterion (4)
+MML location setting · noncenter_facet=Rater
 Ratings per person · 32 for every person. Check the normal population assumption and how ratings were assigned.
 30 shared IDs. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
 R1 scored higher on matched work. Median paired score gap per ID, first minus second: 0.5 [0.25, 0.875] points. Check independent sampling of IDs.
@@ -264,7 +278,7 @@ PDF, SVG and HTML, stay on the same version. Next to the local preview
 wheel, run the following command in your activated environment.
 
 ```bash
-python -m pip install "./mfrmpy-0.5.0.dev67-py3-none-any.whl[figures]"
+python -m pip install "./mfrmpy-0.5.0.dev68-py3-none-any.whl[figures]"
 ```
 
 Add `word` inside the brackets for editable Word tables. Bayesian models
@@ -361,7 +375,7 @@ For Bayesian ratings, [check prior predictions and sensitivity](docs/python_libr
 For cross-software checks, [compare a severity interval in TAM and ConQuest](docs/python_library.md#compare-the-same-severity-interval-in-tam-and-conquest).
 For planning or a custom model, [choose a starting point](docs/python_library.md#where-to-start).
 
-The full repository also includes an [offline writing assessment](examples/wright_groups/README.md).
+The full repository also includes an [offline writing assessment](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/examples/wright_groups/README.md).
 To generate it from this checkout, install the `figures` extra and run the
 following command from the repository root. Choose a new output directory.
 
@@ -405,7 +419,7 @@ templates are outside the Python wheel and source distribution.
 
 ## Reopen four saved rater comparisons
 
-The Japanese companion contains two school comparisons and two annual comparisons, their synthetic ratings, and the verified 0.3.0.dev9 wheel. Open the included offline HTML immediately, or use the reader to reproduce the tables and trace the ratings behind each estimate or withheld result. [Download the examples (ZIP)](https://github.com/Ryuya-dot-com/mfrmpy/raw/refs/tags/v0.4.1/examples/rater-comparisons-0.3.0.dev9.zip) · [Japanese walkthrough](examples/rater_comparisons/README.md)
+The Japanese companion contains two school comparisons and two annual comparisons, their synthetic ratings, and the verified 0.3.0.dev9 wheel. Open the included offline HTML immediately, or use the reader to reproduce the tables and trace the ratings behind each estimate or withheld result. [Download the examples (ZIP)](https://github.com/Ryuya-dot-com/mfrmpy/raw/refs/tags/v0.4.1/examples/rater-comparisons-0.3.0.dev9.zip) · [Japanese walkthrough](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/examples/rater_comparisons/README.md)
 
 ## License
 

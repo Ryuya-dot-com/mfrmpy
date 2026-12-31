@@ -8,6 +8,17 @@ from .._rubric import selection_rule
 from . import pair_review, contrast_intervals, interval_precision, mml_support, output_qualification, structural_intervals as intervals
 
 
+def selection_notice(analysis):
+    """State the scope of retained diagnostics even when a comparison is withheld."""
+    rule = selection_rule(analysis.get("rating_selection"), False)
+    if not rule:
+        return ""
+    reason = {"score_selection": "Score-based selection",
+              "fixed_quota": "Fixed-quota selection",
+              "selection_unconfirmed": "Unknown selection"}[rule]
+    return f"{reason} for second ratings. Diagnostics only. Do not infer population differences."
+
+
 def interval_text(lower, upper):
     """Round for reading without losing sign or collapsing distinct limits."""
     lo, hi = f"{lower:.3f}", f"{upper:.3f}"

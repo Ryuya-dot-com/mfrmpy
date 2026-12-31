@@ -60,6 +60,13 @@ def test_joint_and_anchor_selection(ratings, rule, reason, tmp_path):
             for options in (dict(kind="joint"), dict(kind="anchor_sensitivity"),
                             dict(kind="anchor_sensitivity", view="difference")):
                 fig = result.plot(**options)
+                assert "Score-based selection" in fig._supxlabel.get_text()
+                if options == dict(kind="anchor_sensitivity"):
+                    for ax in fig.axes:
+                        lo, hi = ax.get_xlim()
+                        assert lo <= -.05 and hi >= .05
+                        assert "less than 1e-9" in ax.get_xlabel()
+                    assert fig.axes[0].get_xlim() == fig.axes[-1].get_xlim()
                 assert any(reason in t.get_text() for ax in fig.axes for t in [*ax.texts, *ax.get_yticklabels()])
 
 

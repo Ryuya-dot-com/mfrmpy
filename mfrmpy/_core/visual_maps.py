@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 import textwrap
+from unicodedata import east_asian_width
 
 from mfrmpy._core import output_qualification
 from .measure_reporting import MeasureReport, location_holds
@@ -366,6 +367,31 @@ def wright_rows(result, *, diagnostics=None):
     return shown, rows, len(people)-len(shown)
 
 
+def _map_labels(rows, index, key, limit):
+    """Preserve a one-to-one key on the image when full labels do not fit."""
+    labels = [str(level) for level in rows.Level]
+    def width(label):
+        return sum(2 if east_asian_width(c) in "WF" else 1 for c in label)
+    if all(width(s) <= limit and s.isprintable() for s in labels):
+        return labels
+    codes = [f"F{index+1}.{i+1}" for i in range(len(labels))]
+    for code, label in zip(codes, labels, strict=True):
+        line = code + "  "
+        for c in label:
+            if width(line + c) > 78:
+                key.append(line)
+                line = "    "
+            line += c
+        key.append(line)
+    return codes
+
+
+def _map_key(ax, key):
+    if key:
+        ax.figure.set_figheight(ax.figure.get_figheight() + .15*len(key) + .2)
+        ax.set_xlabel("\n".join(filter(None, [ax.get_xlabel(), *key])), multialignment="left", fontsize=8, labelpad=12, parse_math=False)
+
+
 def wright_figure(result):
     from matplotlib.figure import Figure
 
@@ -389,6 +415,7 @@ def wright_figure(result):
     names = list(elements["Facet"].drop_duplicates()) if "Facet" in elements else []
     coordinates = np.r_[persons.to_numpy(), elements.get("Estimate", pd.Series(dtype=float)).to_numpy()]
     span = max(1., float(np.ptp(coordinates))) if len(coordinates) else 1.
+    key = []
     label_limits = list(coordinates)
     for index, name in enumerate(names):
         rows = elements.loc[elements["Facet"].eq(name)]
@@ -401,15 +428,16 @@ def wright_figure(result):
             ordered = rows.sort_values("Estimate")
             yvals = ordered["Estimate"].to_numpy()
             previous = -np.inf
-            for (_, row), value in zip(ordered.iterrows(), yvals):
+            labels = dict(zip(rows.Level, _map_labels(rows, index, key, 12), strict=True))
+            for level, value in zip(ordered.Level, yvals, strict=True):
                 text_y = max(float(value), previous + span * .055)
                 previous = text_y
                 label_limits.append(text_y)
-                label = str(row.get("Level", ""))
-                right.annotate(label if len(label) < 19 else label[:16] + "…", (index, value),
+                right.annotate(labels[level], (index, value), parse_math=False,
                                xytext=(index + .13, text_y), fontsize=8, color="#202020", va="center",
                                bbox=dict(facecolor="white", edgecolor="none", pad=.6),
                                arrowprops=dict(arrowstyle="-", color="#94a3b8", lw=.5))
+    _map_key(right, key)
     right.set_xticks(range(len(names)), [str(name) for name in names])
     right.set_xlim(-.4, max(.6, len(names) - .15))
     if label_limits:
@@ -441,6 +469,7 @@ def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_r
         axes.axvline(x, linestyle="--", linewidth=.9, color="#8a98a7")
     axes.axvline(0 if is_zstd else 1, linestyle=":", linewidth=.8, color="#9aa8b5")
     order = list(dict.fromkeys([*result.get("config", {}).get("facet_names", []), "Person", *frame["Facet"].unique()]))
+    key = []
     for index, name in enumerate(order):
         rows = frame.loc[frame["Facet"].eq(name)]
         if rows.empty:
@@ -450,11 +479,11 @@ def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_r
                               edgecolors="white", linewidths=.7, zorder=3, label=str(name))
         _record_points(figure, artist, rows)
         if len(frame) <= 12:
+            labels = _map_labels(rows, index, key, 20)
             for number, (_, row) in enumerate(rows.iterrows()):
-                label = str(row["Level"])
-                axes.annotate(label if len(label) < 23 else label[:20] + "…",
+                axes.annotate(labels[number],
                               (row[statistic], row["Estimate"]),
-                              xytext=(7, 7 if number % 2 == 0 else -13), textcoords="offset points", fontsize=8)
+                              xytext=(7, 7 if number % 2 == 0 else -13), textcoords="offset points", fontsize=8, parse_math=False)
     raw_measures = diagnostics.get("measures")
     guard_detail = fit_reference_note(result, statistic, raw_measures)
     if isinstance(raw_measures, pd.DataFrame) and not raw_measures.empty:
@@ -476,6 +505,7 @@ def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_r
         axes.margins(y=.22)
         axes.legend(loc="best", frameon=False, fontsize=9)
     axes.set(xlabel=f"Approximate {stat_base} ZSTD" if is_zstd else f"{stat_base} MnSq", ylabel="Measure (logits)")
+    _map_key(axes, key)
     if is_zstd:
         axes.text(.02, .98, "±2: reference only", va="top", fontsize=9, color="#526274", transform=axes.transAxes)
     title = "Pathway map" + (f" · {facet}" if facet else "")

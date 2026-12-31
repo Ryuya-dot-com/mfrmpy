@@ -78,6 +78,10 @@ def test_free_origin_matches_independent_tam_fit_and_replay(tmp_path, monkeypatc
         a = fit(data, interval_requests=PAIR, **options)
         # TAM 4.3.25, same fixed variance, free locations or sum-zero.
         row = a.tables("intervals")[0][1].iloc[-1]
+        origin = "Person" if options else "r"
+        assert a.summary().set_index("Field").at["NoncenterFacet", "Value"] == origin
+        assert "noncenter_facet=" + origin in str(a)
+        assert "noncenter_facet=" + origin in a.report("text")
         assert row.Estimate == pytest.approx(expected, abs=6e-5)
         assert a["result"]["summary"].LogLik.item() == pytest.approx(ll, abs=1e-6)
         assert row.Upper < 0 if not options else row.Lower > 0

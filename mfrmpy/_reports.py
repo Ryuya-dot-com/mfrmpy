@@ -61,6 +61,8 @@ def render_text(analysis, qualified_tables):
         "Model: " + _plain(config.get("model", "observed-score G/D")),
         "Method: " + _plain(config.get("method", analysis.get("gd_analysis", {}).get("settings", {}).get("method", "anova"))),
     ]
+    if config.get("method") == "MML":
+        lines.append("MML location setting · noncenter_facet=" + _plain(config.get("noncenter_facet") or "Person"))
     if "facets_xtreme" in config:
         lines.append(f"FACETS-style person scoring with Xtreme = {config['facets_xtreme']:g}")
     qualification_fields = ("optimizer_terminated", "identifiability_state", "run_state",
@@ -161,6 +163,7 @@ def write_bundle(analysis, path, *, kind, plots):
             manifest = dict(
                 PackageVersion=__version__, AnalysisID=analysis["analysis_id"],
                 ContentFingerprint=analysis["content_fingerprint"], Files=records,
+                RatingSelection=analysis.get("rating_selection") or "",
                 Scope="Qualified reporting outputs; no .mfrm project. Plot options and captions describe each figure's scope.",
             )
             archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))

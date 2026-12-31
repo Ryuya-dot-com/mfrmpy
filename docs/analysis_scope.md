@@ -1131,7 +1131,7 @@ score are `a_j + D W / 2`. Here `W` is −1 or +1 for the low or high
 feature group. Set the two prompt intercepts to 1.6 and 2.4 logits and
 the true change in A minus B severity to `D = +0.8` logits.
 
-The [exact probabilities](../validation/evidence/prompt_limit/risk.csv)
+The [exact probabilities](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/evidence/prompt_limit/risk.csv)
 enumerate all possible counts of which rater gave the lower score.
 Look at `negative` in the `finite_limit` rows. This is the probability
 of a wrong sign **among the extra estimates** one would release by
@@ -1155,7 +1155,7 @@ work distribution has mean +0.30 and SD 1. T becomes 0.40 logits stricter.
 We hold the reference raters' mean severity at its previous value and fix
 the population SD at 1.
 
-In the [fitted values](../validation/evidence/prompt_anchors/estimates.csv),
+In the [fitted values](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/evidence/prompt_anchors/estimates.csv),
 select `load=balanced`, `truth_T=0.4` and `method=mean`. With stable reference
 raters the estimated change in T is +0.399 logits. When all four reference
 raters also become 0.40 logits stricter (`uniform`), it is −0.002 logits

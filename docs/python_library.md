@@ -7,6 +7,11 @@ applications. It does not require R, FACETS, Streamlit or Tkinter for analysis.
 This guide covers the **0.5.0** development preview (and stable **0.4.1**). Both use `fit()` and return an `Analysis` object.
 If you used `analyze()`, start with the
 [migration examples](../CHANGELOG.md#migrating-from-03x).
+**Updating from 0.4.1?** The default unanchored MML constraint changed.
+Refitting can reverse the direction of a rater difference. Opening a saved
+project preserves its calibration. [Check the old setting and migration example](../CHANGELOG.md#upgrading-from-041)
+before refitting.
+
 For a first comparison, run the [writing example](../README.md#quick-start).
 
 Choose a rating scale model (RSM) or partial credit model (PCM),
@@ -987,7 +992,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev67-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev68-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -1004,7 +1009,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev67` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev68` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -1027,7 +1032,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev67-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev68-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -1092,7 +1097,7 @@ indicate better performance and a positive difference means R1 tends to
 score more strictly. Use the interval for exploration. If the comparison
 is withheld, check [which ratings link the raters](#which-ratings-support-a-rater-comparison).
 
-For sparse ratings, consult the [simulation of prespecified contrasts](../validation/m2_sparse_intervals.md#adaptive-quadrature-for-a-prespecified-rater-contrast)
+For sparse ratings, consult the [simulation of prespecified contrasts](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m2_sparse_intervals.md#adaptive-quadrature-for-a-prespecified-rater-contrast)
 and [short-record JMLE results](analysis_scope.md#specified-structural-intervals).
 The simulation designs differ. A study of [scoring density and rater configuration](https://doi.org/10.1111/bmsp.70034)
 examines reliability in mixed human and machine scoring. A [Rasch estimation study](https://doi.org/10.3390/stats4040048)
@@ -1117,14 +1122,14 @@ it reads the empirical estimate covariance matrix. Both use 161 equally spaced
 nodes from −8 to 8. The Python comparison uses 31 Gauss–Hermite nodes and
 a tight EM tolerance. Each interval is a pointwise 95% Wald interval.
 
-The [paired comparison](../validation/m2_sparse_intervals.md#tamconquestとの比較)
+The [paired comparison](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m2_sparse_intervals.md#tamconquestとの比較)
 contains 500 simulated data sets per design, each with 60 people and 240
 ratings. The three implementations agreed on whether each interval
 covered 1.2 logits. Coverage ranged from 92.6% to 96.2%. The historical
 Python run with its original stopping tolerance withheld 1,215 of 2,000
 intervals. The agreement refers to the tighter fits.
 
-A separate [four-design check](../validation/evidence/m2_engine_refits.csv)
+A separate [four-design check](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/evidence/m2_engine_refits.csv)
 includes TAM 4.3.25 and ConQuest 5.47.5 and 5.72.3. The largest absolute
 endpoint difference from the Python fit was below 0.000037 logits.
 This checks numerical alignment under these constraints. Different
@@ -1350,7 +1355,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev67.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev68.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -1520,7 +1525,7 @@ response. RSM pools category support across ratings, while PCM assesses it
 within each level of the chosen step facet. If a category is absent from a
 person's ratings, keep the rubric scale and assess the response pattern
 separately from the person's ability estimate.
-[Five-category validation examples](../validation/rating_category_support.md)
+[Five-category validation examples](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/rating_category_support.md)
 
 The [quick start](../README.md#quick-start) compares two raters with MML.
 In this preview, send the same list of ordered pairs to the design check and fit.
@@ -2182,7 +2187,7 @@ assignment under that model. Assess the magnitude and precision using ratings.
 A source-checkout example uses published rating and timing parameters to compare
 four schedules. Its CSV records three criterion scores and one elapsed duration
 per presentation, and the same example runs through the schedule audit and a
-scored MML fit. [Simulation settings and results](../validation/jin_eckes_schedule.md)
+scored MML fit. [Simulation settings and results](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/jin_eckes_schedule.md)
 
 ## Compare candidate rating schedules by simulation
 
@@ -2237,7 +2242,7 @@ python validation/compare_rating_schedules.py --target late-early --reference-bu
 The reference simulator supports two window contrasts, a task C–A contrast,
 and 0–12 additional presentations from six reference works. The library
 accepts other inventories, contrasts and budgets through the same interface.
-[Study settings, reproduction and held-out results](../validation/jin_eckes_schedule.md#未使用の割付での再評価)
+[Study settings, reproduction and held-out results](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/jin_eckes_schedule.md#未使用の割付での再評価)
 
 ## Audit the playback order before scoring
 
@@ -5004,7 +5009,7 @@ omissions. With the same number of missing ratings, low-score omissions produced
 more false positives under both fixed-SD MML and CML. When interpreting a
 comparison with missing scores, check the retained assignment history and any
 rules for which performances receive a second rating.
-[Score-dependent omissions in the DFF simulation](../validation/m5a_group_dff.md#得点に依存する欠測の反復検証)
+[Score-dependent omissions in the DFF simulation](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m5a_group_dff.md#得点に依存する欠測の反復検証)
 
 ## Can the plan separate between- and within-prompt differences?
 
@@ -5455,7 +5460,7 @@ with the number of recorded disagreements for each pair in each feature
 group. A missing second mark and a tie both use an assignment. Neither
 reveals the ordering. If most comparisons go through a third rater,
 check whether direct comparisons can corroborate that route. The
-[three-rater simulation results](../validation/evidence/prompt_addition/summary.csv)
+[three-rater simulation results](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/evidence/prompt_addition/summary.csv)
 compare five allocation rules at fixed cost for a binary, two-group design.
 Compare rows with the same `law` and `budget`. Read `returned` alongside
 `coverage_returned` to see how often an estimate was available.
@@ -5956,7 +5961,7 @@ about item drift, work distributions and the rating model unexamined.
 For a new work scored by both raters, predict the pair jointly when you
 need the probability of disagreement. Multiplying the two individual
 probabilities discards their dependence. In a separate
-[simulation of 200 two-school datasets](../validation/school_sbc.md)
+[simulation of 200 two-school datasets](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/school_sbc.md)
 in the full repository, the 95% credible interval covered the true
 difference in 187 of 198 reported fits. Two fits were withheld after
 diagnostic checks. The joint prediction had lower average log loss on
@@ -5966,7 +5971,7 @@ the data and kept the raters and items known.
 If you already have the first score, condition the joint prediction on
 that score before selecting work for a second rating. Check how many
 large discrepancies you find and miss at the same review budget.
-The [two-school review study](../validation/school_review.md) in the full
+The [two-school review study](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/school_review.md) in the full
 repository compares four second ratings per school with simpler selection
 rules. It also checks interval coverage when the prior is tight or the
 spread of work quality differs between schools. A discrepancy alone
@@ -6343,9 +6348,9 @@ report gives the allocations and effect sizes evaluated for coverage.
 In the 20-shared-person simulation, increasing one school's generating ability
 SD from 1 to 1.5 reduced correct-direction detection of a true +0.5 logit
 contrast from 29.4% to 14.6% under fixed-SD MML.
-[School ability variance sensitivity analysis](../validation/m5a_school_variance.md#能力sd差と真のdffが共存する場合)
+[School ability variance sensitivity analysis](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m5a_school_variance.md#能力sd差と真のdffが共存する場合)
 
-The [group DFF interpretation example](../validation/m5a_dff_report.md) uses
+The [group DFF interpretation example](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m5a_dff_report.md) uses
 the same ratings to compare the MML interval with a conditional likelihood
 interval from mfrmr. It traces the shared work IDs back to ratings by task and
 reopens a second project with one school's shared ratings missing. An interval
@@ -6359,18 +6364,18 @@ scoring than predicted by the fixed calibration. Use these shifts to inspect
 tasks and rubric use in the shared works. The
 prespecified contrast has its own severity direction and full-information
 SE. The mfrmr residual comparison instead reports differences in score units.
-[Worked example and interpretation](../validation/m5a_direct_overlap.md#公開python-apiで指定対比の点推定を再現する)
+[Worked example and interpretation](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m5a_direct_overlap.md#公開python-apiで指定対比の点推定を再現する)
 
 ### Compare a returning rater across years
 
-The [Japanese walkthrough](../examples/rater_comparisons/README.md) reproduces two annual comparisons from saved analyses and traces their estimates to the shared recordings.
+The [Japanese walkthrough](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/examples/rater_comparisons/README.md) reproduces two annual comparisons from saved analyses and traces their estimates to the shared recordings.
 
 For an annual comparison of a returning rater, keep one `Recording` ID per
 performance, including when the same recording is scored again. Use a separate
 `RaterYear` level for each rating year and rater. The annual example checks the
 observed link and requests `B-R3` minus `A-R3` with `interval_requests`, while
 allowing the location of new works to differ by their presentation year.
-[Annual recording example](../validation/m5b_annual_drift.md)
+[Annual recording example](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m5b_annual_drift.md)
 
 When selecting recordings by their earlier scores, retain the original ratings
 for all eligible recordings and record the selection by score band and rater
@@ -6379,7 +6384,7 @@ recordings within each rater pair increased false positives under ordinary CML
 even though the assignments supported the contrast. With fixed-SD MML,
 sampling across all three score bands met the prespecified coverage criterion
 at both tested drift values.
-[Replay selection and interval coverage](../validation/m5b_annual_drift.md#共通録画を片側の得点帯から選ぶ場合)
+[Replay selection and interval coverage](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m5b_annual_drift.md#共通録画を片側の得点帯から選ぶ場合)
 
 Compare category use across rater-year levels when interpreting a severity
 change. In the five-category replay simulation, a change in one rater's use
@@ -6387,9 +6392,9 @@ of category 4 appeared as a change in severity under shared-step RSM. A
 PCM with `step_facet="RaterYear"` can estimate separate steps subject to
 category support in each rater-year. Use the retained category counts and
 interval holds to check which step sets the observed scores can support.
-[Annual category-use experiment](../validation/m5b_annual_drift.md#カテゴリの使い方が年度によって変わる場合)
+[Annual category-use experiment](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m5b_annual_drift.md#カテゴリの使い方が年度によって変わる場合)
 
-The [annual anchor-sensitivity example](../validation/m5b_anchor_report.md)
+The [annual anchor-sensitivity example](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m5b_anchor_report.md)
 compares the unanchored estimate with fixing two raters to their old values,
 removing each anchor, and fixing only their mean within each year. From a
 repository checkout, reopen the retained example without fitting:
@@ -6458,10 +6463,10 @@ recordings scored in both years. The R3-to-R3 comparison path uses 4 of those
 `ReusedRatings`, `CalibrationLevelMap`, variance components and the occasion
 table preserve these distinctions through saving and all report formats.
 
-The [ordinary-API example](../validation/evidence/annual_api/annual_drift.out)
+The [ordinary-API example](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/evidence/annual_api/annual_drift.out)
 returns +0.203 logit without anchors and −0.703 with previous values fixed;
 the conditional and shared-calibration SEs are 0.334 and 0.314. Its
-[confounded counterpart](../validation/evidence/annual_api/annual_mode_confounded.out)
+[confounded counterpart](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/evidence/annual_api/annual_mode_confounded.out)
 withholds the contrast when rating occasion and live/video mode coincide,
 including when only previous-year rater values are fixed. The default plot is a
 color-coded forest of the selected individual levels. An explicitly selected
@@ -6471,7 +6476,7 @@ remove bias from anchored raters whose severity actually changes.
 The public-API check reproduced 18 cases from the existing annual experiments;
 it is not a new coverage study. `CoverageQualified=False` and
 `SupportsFormalInference=False` remain explicit. Use the
-[annual calibration conditions and coverage results](../validation/m5b_estimated_anchors.md),
+[annual calibration conditions and coverage results](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m5b_estimated_anchors.md),
 not single-year evidence or the overlap count alone. Older files without these
 interval records remain point-only in the ordinary API; the special validation
 record in the earlier example is not silently promoted into an API interval.
@@ -6609,7 +6614,7 @@ Each alternative inherits the reference fit settings. Use
 `noncenter_facet` in a scenario to change which facet carries the free
 location, as in the annual example. The scenario table records that choice.
 The project stores the fitted points and design evidence for reuse in tables,
-CSV and HTML. The [annual validation report](../validation/m5b_anchor_report.md)
+CSV and HTML. The [annual validation report](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m5b_anchor_report.md)
 also documents its separate calculations of shared-calibration uncertainty.
 
 #### Choose a group anchor and check what it identifies
@@ -6634,7 +6639,7 @@ members and recompute their reference mean. Keep the omitted rater's
 ratings. Even consistent results across all omissions can miss a shift
 shared by the entire group. The [group anchor example](analysis_scope.md#when-all-anchor-raters-change-together)
 shows how such a shift affects a rater's annual change and the population
-mean. The separate [two-form conversion example](../validation/evidence/prompt_anchors/conversion.csv) is a
+mean. The separate [two-form conversion example](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/evidence/prompt_anchors/conversion.csv) is a
 validation calculation. Group anchors alone do not establish that reported
 scores are interchangeable across forms.
 
@@ -6712,7 +6717,7 @@ interval table labels available intervals as model approximations. If the
 score or information changes too much between quadrature rules, `Reason`
 records the failed numerical check.
 See the recorded designs and coverage when interpreting them. [Independent
-calibration example and validation](../validation/m3_anchor_interval_report.md)
+calibration example and validation](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m3_anchor_interval_report.md)
 
 ### Use a calibration project with shared works
 
@@ -6785,7 +6790,7 @@ retains the source identity and the contributions of each sampling unit, so
 the interval, or its hold reason, survives saving and exporting. A common
 source of uncertainty in annual comparisons is a change in the anchored
 rater's severity itself. A sampling-error adjustment assumes the fixed
-values apply to the receiving sample. [Single-year validation](../validation/m3_shared_anchors.md) · [Annual anchor sensitivity](../validation/m5b_anchor_report.md)
+values apply to the receiving sample. [Single-year validation](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m3_shared_anchors.md) · [Annual anchor sensitivity](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m5b_anchor_report.md)
 
 ### Check coefficient availability
 
@@ -7269,7 +7274,7 @@ conditional dependencies within and across occasions. A many-facet Rasch
 model (MFRM) specifies how facets affect rating probabilities. Bayesian
 estimation places priors on unknown quantities and updates them using the
 observations. A static Bayesian MFRM can have no time index. A DBN can model
-[two evolving skills](../validation/dbn_skills.py) using fixed probability
+[two evolving skills](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/dbn_skills.py) using fixed probability
 tables, with no rater or Rasch measurement equation.
 
 Here the transition connects successive severities, and the rating-scale
@@ -7794,6 +7799,31 @@ The **Data columns and analysis settings** section includes the analysis ID.
 See **Software versions and source checksums** for the implementation details.
 Check long labels and wide tables at the intended publication size.
 
+### Share a comparison without losing its scope
+
+1. Keep the original file private. Use consistent short pseudonyms in the
+   data and assignments before fitting. The map key expands long names on
+   the image, so shortening a display is not anonymization.
+2. For a short report, export `kind="intervals"` to Word or LaTeX with
+   `presentation="explained"`. For a regular two-level contrast, the target,
+   logit estimate, SE, interval level, limits and permitted use appear together.
+   The default `manuscript` mode retains the detailed panels for editing.
+   The CSV and text reports retain the detailed fields and weights.
+3. For a complete review, use HTML. Scroll wide tables and figures on a
+   small screen. Printing uses a labeled block per row for tables wider than
+   five columns. Check print preview for the target paper and font.
+4. Read the label for second ratings. Under score-based, quota or unknown
+   selection, retained diagnostics describe the observed records. Screening
+   bands and cell diagnostics cannot replace a withheld contrast or support
+   a population test. The warning stays on standalone graphics and editable
+   tables, including manuscript mode. The CSV manifest records `RatingSelection`
+   and the fitted `NoncenterFacet`. Blank selection means it was not declared.
+5. On a Wright map, match a code such as F1.1 to the full level in the key
+   on that image. These codes belong to that display only. On an anchor plot
+   the horizontal axis includes zero. Panels sharing an origin use the same
+   scale. The near-equality label describes numerical separation below 1e-9
+   logits, not a practical equivalence test.
+
 ### Editable tables and vector figures
 
 For the development checkout, install `python -m pip install ".[figures,word]"`.
@@ -8233,7 +8263,7 @@ fields:
   as a facet when appropriate, or select one rating per cell using a
   prespecified rule. For a five-category
   example, including pairwise Cohen's kappa calculations and the effect of
-  concentrated scores, see the [agreement validation](../validation/m5_rater_agreement.md).
+  concentrated scores, see the [agreement validation](https://github.com/Ryuya-dot-com/mfrmpy/blob/ebe355c1476e5de94a41cc0de9f5a55ac04c56d3/validation/m5_rater_agreement.md).
   For partially double-rated data, report the rule used to select the
   double-rated works, the number eligible and double-rated, and score counts
   for both samples. The selection rule can change alpha and kappa substantially
@@ -8489,7 +8519,7 @@ this guide. `ProjectError` is a `ValueError` subclass for invalid/unsupported
 project contents; filesystem errors such as a missing file remain normal
 Python I/O errors.
 
-Within **0.4.x**, patch releases preserve these public names, documented
+Within a stable minor line (**0.4.x** or **0.5.x**), patch releases preserve these public names, documented
 arguments and return types. Additive options and bug fixes are allowed. Before
 1.0, an incompatible public API change requires a new minor release, such as
 0.4.0, with migration instructions in the changelog. Private `mfrmpy._core` helpers,

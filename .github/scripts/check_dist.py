@@ -5,6 +5,9 @@ import csv
 from email.parser import BytesParser
 import hashlib
 import io
+import posixpath
+import re
+from urllib.parse import unquote, urlsplit
 from pathlib import Path
 import tarfile
 import tomllib
@@ -62,6 +65,28 @@ def check_wheel(path, source):
         print(f"{path.name}: {len(rows)} RECORD entries, metadata and package files verified")
 
 
+def check_guides(archive, source):
+    """Check relative file links inside the sdist, including repository-only examples."""
+    prefix = archive.name.removesuffix(".tar.gz") + "/"
+    with tarfile.open(archive, "r:gz") as src:
+        files = {item.name.removeprefix(prefix) for item in src if item.isfile()}
+        for name in ("README.md", "CHANGELOG.md", "docs/python_library.md",
+                     "docs/analysis_scope.md", "docs/decision_studies.md"):
+            if name not in files:
+                raise SystemExit(f"Guide missing from sdist: {name}")
+            data = src.extractfile(prefix + name).read()
+            if data != (source / name).read_bytes():
+                raise SystemExit(f"Guide in sdist differs from source: {name}")
+            for link in re.findall(r"\]\(([^\s()]+)\)", data.decode("utf-8")):
+                url = urlsplit(link)
+                if url.scheme or url.netloc or not url.path:
+                    continue
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(name), unquote(url.path)))
+                if target not in files:
+                    raise SystemExit(f"Broken local link in sdist: {name} -> {link}")
+    print(f"{archive.name}: guide contents and relative file links verified")
+
+
 def stage_tests(archive, target):
     target.mkdir()
     prefix = archive.name.removesuffix(".tar.gz") + "/"
@@ -106,5 +131,6 @@ if __name__ == "__main__":
         stage_tests(sdist, args.stage)
     else:
         check_wheel(wheel, Path(__file__).resolve().parents[2])
+        check_guides(sdist, Path(__file__).resolve().parents[2])
         for p in (wheel, sdist):
             print(hashlib.sha256(p.read_bytes()).hexdigest(), p.name)

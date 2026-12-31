@@ -106,6 +106,8 @@ def test_illustration_boundary():
                 difference=("R1","R2"),rater="Rater")
     q = a.evidence.iloc[-1]
     assert q.VarianceBoundary=="work" and q.Use=="sensitivity_only"
+    last = a.details["impression"]["history"][-1]
+    assert last["points"] >= 49 and last["scaled_score"] <= 1.e-5
     assert a.less_severe_reader is None and pd.isna(q.SE)
 
 
@@ -368,3 +370,26 @@ def test_distinguish_absent_grade_and_boundary():
     row = a.variance_components.set_index("Component").loc["work"]
     assert row.NearZero and row.AtFloor and row.LossSlope>0
     assert pd.isna(a.evidence.iloc[-1].Lower) and a.less_severe_reader is None
+
+
+@pytest.mark.parametrize("seed, temporary, boundary", [(498, .4, True), (341, 0., False)])
+def test_precision_changes_small_variance_in_both_directions(seed, temporary, boundary):
+    # The coarse rule returns an interval in the first case and holds
+    # it in the second. Independent 97-point optimizations reverse both.
+    from scipy.special import ndtr
+    rng = np.random.default_rng([65001, seed])
+    z = rng.normal(size=(120,1,1,1)) + .65*rng.normal(size=(120,2,1,1))
+    z = z + .8*rng.normal(size=(120,1,4,1)) + temporary*rng.normal(size=(120,2,4,1))
+    eta = z - np.array([-.35,.35])[None,:,None,None]
+    eta = eta - np.array([.6,-.6,.3,-.3])[None,None,:,None] - [-.2,.2]
+    p = softmax(eta[...,None]*np.arange(4)+[0,.9,.9,0], axis=-1)
+    u = ndtr(rng.normal(size=eta.shape))
+    y = (u[...,None] > p.cumsum(-1)[...,:3]).sum(-1)
+    d = panel()
+    d["Grade"] = y[d.Person, d.Task, d.Reader.map("ABCD".index), d.Criterion]
+    a = compare(d)
+    last = a.details["impression"]["history"][-1]
+    assert last["points"] >= 49 and last["scaled_score"] <= 1.e-5
+    row = a.evidence.iloc[-1]
+    assert bool(pd.isna(row.Lower)) == boundary
+    assert row.ImpressionSD == pytest.approx(.001 if boundary else .02018, abs=.0005)

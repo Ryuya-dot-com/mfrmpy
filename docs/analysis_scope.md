@@ -660,7 +660,12 @@ an independent check of unreturned work where possible.
 **Variance boundaries.** The optimizer uses log of one plus the variance
 with a numerical floor of 0.000001. `AtFloor` allows 1% numerical
 tolerance and `NearZero` uses the existing cutoff of 0.00002 on that
-scale. The slope divides the finer-rule gradient by one plus the
+scale. When an SD is below 0.1 logits we fit with at least 49
+quadrature points, check against at least 97 and require the maximum
+projected absolute score divided by the square root of the number
+of people to be at most 0.00001. These are numerical safeguards.
+The extra precision can move estimates onto or off the boundary.
+The slope divides the finer-rule gradient by one plus the
 variance to return to variance units. Its magnitude depends on sample
 size and weighting. A floor is consistent with either a small true
 variance or limited information. A positive estimate also need not

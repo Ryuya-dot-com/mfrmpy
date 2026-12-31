@@ -435,7 +435,7 @@ the result. Tables without the required evidence are empty.
 
 These two tie comparisons condition on different information and have
 different denominators. On all four readers the gap is +0.632 logits
-with common steps and +0.633 with criterion steps. The work variance
+with either step structure after rounding. The work variance
 is at the boundary in both fits. Hold both intervals. Stability of a
 point cannot establish a direction.
 

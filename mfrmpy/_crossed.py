@@ -254,6 +254,11 @@ def fit(model, pair):
         if row["likelihood_change"] > .001 or row["scaled_score"] > .001:
             continue
         sd = np.sqrt(np.expm1(b[-4:]))
+        # Small changes in variance can move an SD across the boundary
+        # even when the overall objective barely changes. Refine the fit
+        # before deciding whether an interval is available.
+        if min(sd) < .1 and (order < 49 or row["scaled_score"] > 1.e-5):
+            continue
         point = dict(report, estimate=float(c @ b), composite_loglik=float(-value),
                      **{key+"_sd":float(x) for key,x in zip(model.effects,sd,strict=True)},
                      **model.tie_check(b))

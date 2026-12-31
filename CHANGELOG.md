@@ -10,6 +10,10 @@
   criterion steps and show tie counts, variance boundaries, and
   missing-grade bounds. Shared steps remain the default. The four
   comparison tables are available as result properties.
+- Refine four-component estimates near zero before reporting intervals.
+  This may change the previous boundary decision in either direction.
+  To reproduce the earlier numerical settings, use 0.5.0.dev64 with
+  shared steps.
 
 ### 0.5.0.dev64
 

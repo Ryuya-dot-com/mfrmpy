@@ -30,13 +30,19 @@ def _ids(frame, person):
     return ids
 
 
-def plan_scoring_experiment(roster: pd.DataFrame, *, person: str, seed: int) -> pd.DataFrame:
+def plan_scoring_experiment(roster: pd.DataFrame, *, person: str, seed: int,
+                            rater: str | None = None) -> pd.DataFrame:
     """Randomize people across two rubric versions and two prior-mark displays.
 
-    Freeze a roster with one ID per person. Assign readers independently.
+    By default use one row per person. With rater, supply two rows per
+    person, one per preassigned reader. Balance within reader pair and
+    give both readers the same condition. Do not show the master plan.
     Keep Display concealed until the first mark is locked. Save the original
     allocation separately from the actual procedure and returned grades.
     """
+    if rater is not None:
+        from ._reader_experiment import _plan
+        return _plan(roster, person, rater, seed)
     _ids(roster, person)
     rng = np.random.default_rng(_integer(seed, "seed", 0))
     arms = np.resize(rng.permutation(4), len(roster))

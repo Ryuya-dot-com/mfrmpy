@@ -450,6 +450,118 @@ means can determine the missingness mechanism.
 
 [Derivation, numerical boundaries and limits of identification](analysis_scope.md#interpreting-excess-ties)
 
+### Separate reader steps and display effects
+
+**If you have only final grades**, check how often two criteria receive
+the same middle grade after accounting for each reader's own category
+use. Choose the pair and grade range before looking for unusual counts.
+
+```python
+import mfrmpy as mf
+
+wide = mf.load_example().pivot(
+    index=["Person", "Task", "Rater"], columns="Criterion", values="Score"
+).reset_index()
+check = mf.check_reader_step_ties(
+    wide, person="Person", task="Task", rater="Rater",
+    criteria=("Content", "Language"), rating_min=0, rating_max=5,
+)
+print(check["reason"])
+print(check["windows"].query("Tables > 1"))
+```
+
+Supply one complete row per person, task and reader. Each window starts
+at `Lowest` and spans four consecutive grades. `LowerCriterion` indexes
+the row criterion in the six-cell comparison. Within a reader and task,
+the comparison holds each work's sum and each criterion's histogram
+fixed. `Excess` is observed minus expected ties in the two middle grades.
+One possible table leaves it blank. Fewer than four categories cannot
+support this check. Windows overlap. Never sum the two orientations
+or infer independence from a small excess. Use the
+[double-reading check](#check-ties-and-separate-criterion-steps) for a
+different comparison that fixes both readers' totals on the same work.
+
+**If you can record measurements before grading**, separate the effect
+of showing the first grade from the effect of changing the rubric.
+This requires a real recording stage for each criterion, on a stable
+scale across readers and conditions. A decimal copy of the grade or a
+model prediction from final grades cannot recover this information.
+
+1. Freeze an independent calibration file from other people under both
+   rubrics, with the first grade hidden. Record `ID`, `Reader`, `Rubric`
+   (`original` or `revised`), `Display` (`hidden`), measurements
+   `BeforeX` and `BeforeY`, and grades `X` and `Y`. Check that a fixed
+   threshold rule is plausible for each reader, criterion and rubric.
+2. Preassign two different readers per person, one independent work
+   per person. Keep both roster rows. Randomize works within reader
+   pairs, with at least eight works per pair. Eight permits computation,
+   and can give extremely imprecise results. Keep the master plan private.
+3. Send each reader just their own IDs, works and rubric. Lock the
+   measurement and grade for X in a separate file with `LockedAt`.
+   Both readers must finish X before anyone learns the display condition
+   for that work. Give each reader only their own second-stage rows.
+4. Record the actual `Display`, `DisplayedGrade` (own X or blank),
+   `DisplayAt` even when hidden, and `FinishedAt` after Y. Use elapsed
+   seconds on one clock. Include both measurements, both grades, IDs and
+   rubric in the returned data. Reconcile any missing or changed records
+   before analysis. Never fill in the actual display from the plan.
+
+The following uses the four synthetic files in the preview practice folder.
+In a live experiment, save the plan before scoring and use the original
+saved copy for all checks.
+
+```python
+import pandas as pd
+import mfrmpy as mf
+
+saved = pd.read_csv("reader-plan.csv")
+keys = dict(person="ID", rater="Reader")
+plan = mf.plan_scoring_experiment(saved[["ID", "Reader"]], **keys, seed=660001)
+pd.testing.assert_frame_equal(plan, saved, check_dtype=False)
+locked = pd.read_csv("reader-locked.csv")
+setup = dict(**keys, planned_assignments=plan, rating_min=0, rating_max=3)
+sheet = mf.prepare_second_criterion(
+    locked, **setup, first_grade="X", first_signal="BeforeX",
+)
+print(sheet.loc[sheet.Reader == "A"].head())
+result = mf.compare_reader_experiment(
+    pd.read_csv("reader-data.csv"), **setup, locked=locked,
+    calibration=pd.read_csv("reader-calibration.csv"),
+    criteria=("X", "Y"), signals=("BeforeX", "BeforeY"),
+    design="randomized", permutations=999, seed=661001,
+)
+print(result["threshold_changes"])
+print(result["contrasts"])
+```
+
+Use `design="randomized"` only after checking how the experiment ran.
+The default `"unknown"` returns descriptions without SEs or tests.
+A file check cannot certify concealment, prevent recall or enforce access
+control. Maintain the same criterion order and prevent readers from
+communicating or carrying changes across works.
+
+- `thresholds` gives feasible boundaries and checks whether all observed
+  conversions can jointly agree with calibration. `threshold_changes`
+  gives revised minus original. A lower boundary makes the higher grade
+  easier to reach at the same measurement. Unresolved changes can have
+  either direction or include zero.
+- `arms` shows each pair's four groups. `YIncompatible` is the fraction
+  of second grades impossible under calibration. `YAmbiguous` counts
+  possible grades that calibration does not force. Both are fractions of
+  all reader records. Check hidden groups for drift before interpreting
+  display differences.
+- `contrasts` compares **shown minus hidden** within each rubric and
+  **revised minus original** within each display. The interaction is
+  the revised display effect minus the original one. `half_covariance`
+  uses pre-conversion measurement units multiplied together. Grade
+  means use the supplied numeric codes. A change of 0.10 in
+  `y_incompatible` means ten percentage points. These quantities answer
+  distinct questions and cannot be combined into a severity estimate.
+
+Read the [identification assumptions and counterexamples](analysis_scope.md#reader-specific-steps-and-display-effects)
+before assigning a cause. With a single record per person and only two
+binary grades use the [four-group grade comparison](#randomize-rubric-and-display).
+
 ### Randomize rubric and display
 
 Separate two questions. Does a revised rubric change the probability of
@@ -869,7 +981,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev65-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev66-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -886,7 +998,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev65` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev66` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -909,7 +1021,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev65-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev66-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -1232,7 +1344,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev65.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev66.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -7940,6 +8052,9 @@ mapping. When supplied, the additional `allocation` entry is a
 | `plan_group_contrast()` | [Plan precision, power and allocation](#plan-a-group-difference-before-collecting-scores) |
 | `conditional_rater_contrast()` | [Condition on work totals](#conditional-severity-with-several-raters) |
 | `parallel_group_contrast()` | [Assess a practical mean difference](#parallel-ratings-and-practical-group-differences) |
+| `check_reader_step_ties()` | [Check ties within reader and task](#separate-reader-steps-and-display-effects) |
+| `prepare_second_criterion()` | [Show or conceal a locked grade](#separate-reader-steps-and-display-effects) |
+| `compare_reader_experiment()` | [Compare measurements and grade conversion](#separate-reader-steps-and-display-effects) |
 | `check_within_reader_ties()` | [Fix both reader totals and the two marks for each criterion](#check-ties-and-separate-criterion-steps) |
 | `compare_criterion_ties()` | [Check two scoring procedures at the same total](#compare-criterion-ties) |
 | `plan_scoring_experiment()` | [Randomize rubric and display](#randomize-rubric-and-display) |

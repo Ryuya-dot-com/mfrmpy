@@ -8,6 +8,8 @@
 
 ## マイルストーン
 
+**0.5.0.dev66　評価者ごとの段階と先行評点の影響**　[同点の点検と二重採点の実験](docs/python_library.md#separate-reader-steps-and-display-effects)で、評価者と観点ごとの段階使用を考慮し、基準の改訂と先行評点の表示を独立に割り付けます。変換前の測定値と別の較正記録があれば、評点への変換と測定値の連動を別々に確認できます。[作品への感度差でも連動が生じる条件](docs/analysis_scope.md#reader-specific-steps-and-display-effects)を確認してください。
+
 **0.5.0.dev65　観点間の同点と分散境界**　[二重採点の同点診断と観点別段階の推定](docs/python_library.md#check-ties-and-separate-criterion-steps)を追加。予定表があれば観点ごとの欠測と平均の範囲も表示します。[段階・連動・欠測が区別できない条件](docs/analysis_scope.md#interpreting-excess-ties)を確認し、少ない反復から分散ゼロを断定しないでください。
 
 **0.5.0.dev64　欠員・観点欠測と不均衡な共通採点**　[予定表と回収状況を照合](docs/python_library.md#missing-marks-and-unequal-panels)し、失われた担当・一部観点の欠測・再担当を失った人数を確認できます。欠測の独立性が確認できる場合のみ観測評定で4成分を推定し、評定数で重みを変える感度分析も選べます。[大規模な配置での検証と仮定の限界](docs/analysis_scope.md#incomplete-reader-panels)を参照してください。

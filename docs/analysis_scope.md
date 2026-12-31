@@ -672,6 +672,77 @@ variance or limited information. A positive estimate also need not
 indicate the proposed psychological mechanism. Retain the interval
 hold near zero. Avoid selecting a model by the interval it returns.
 
+## Reader-specific steps and display effects
+
+The [two-stage design](python_library.md#separate-reader-steps-and-display-effects)
+asks where an observed change occurs. The conditional count and the
+pre-conversion comparison are development diagnostics. Neither is a
+test for a psychological mechanism.
+
+**Grades alone.** In each reader and task, suppose independent works
+have conditionally independent grades with joint log mass equal to
+a work intercept plus a work location times `x+y`, plus arbitrary
+separate category effects for X and Y. Each reader can use different
+steps for each criterion. Fix each sum, both grade histograms and cells
+outside a six-cell move. With grades numbered 0 through 3 locally, move
+one count each from A = (0,2), (1,3), (2,1) to B = (0,3), (1,1), (2,2).
+Each move preserves the sufficient counts and adds two ties. For shift
+`k` from `-min(B)` to `min(A)`, the number of allocations is proportional
+to the reciprocal of the product of factorials of `A_i-k` and `B_i+k`.
+The reported mean uses these weights. The reverse orientation exchanges
+X and Y. Comparisons overlap and have no combined p-value.
+
+An additional log weight proportional to `xy` cancels too, because
+`2xy = (x+y)^2 - x^2 - y^2`. An association can raise the overall tie
+rate and leave the conditional diagnostic unchanged. Different slopes,
+criterion-specific strengths of a work, drift and selected omissions
+can break the reference calculation.
+
+**Calibration.** Suppose the grade reaches boundary k exactly when the
+recorded measurement reaches a fixed threshold. Each reader, criterion
+and rubric yields the interval (largest measurement below grade k,
+smallest measurement at or above grade k]. Missing sides are unbounded.
+An empty interval stops analysis. Both endpoints are open for differences
+of thresholds. These are feasible values given the records and the rule,
+without sampling coverage. The compatibility columns check intersections
+with hidden, shown and pooled records. Two individually feasible grades
+may contradict each other. A conflict may reflect rounding, drift or
+a stochastic conversion.
+
+**Measurements.** For each preassigned reader pair form the two
+reader differences on each work. Within each condition estimate half
+their sample covariance. Reversing both differences preserves the result.
+If both readers have identical additive work contributions, constant
+offsets and mutually independent reader errors, this estimates the
+average of their two within-reader error covariances. A change common
+to both readers cancels. If differences include a shared work feature
+with loadings a and b, half the product of those loadings times its
+variance remains even with independent errors. A change in the statistic
+can then arise with no change in errors. Check equal sensitivity and
+stable measurement units externally. The statistic does not identify
+either reader's individual contribution.
+
+**Assignment and uncertainty.** Each work gets one of four combinations
+with arm counts differing by at most one within each reader pair.
+Estimates weight pairs by their planned shares of all works. With
+verified randomization, hold the other factor and cell sizes fixed,
+permute whole works within pair and compare absolute simple effects.
+The two-sided Monte Carlo p-value adds one to both the extreme count
+and draw count. Holm adjustment spans four simple contrasts for each
+of four quantities. These tests concern sharp nulls of unchanged relevant
+work-level outcomes, including the rubric-specific conflict indicator
+where used. Equal average effects or equal covariances alone do not
+justify exchangeability. The display effect on the first grade checks
+a pre-display outcome. Preselect the comparison family and draw count.
+
+The interaction is estimated directly without a permutation p-value.
+SEs combine independent cell variances from deleting one work at a
+time, conditional on the calibration, reader pairs and fixed weights.
+A covariance SE needs at least three works per contributing cell.
+Small groups can yield unstable or zero SEs. Repeated writers, dependence
+between works, contamination, selective attrition or uncertain allocation
+require a different analysis. Hiding a prior grade cannot erase memory.
+
 ## Rubric and display experiment
 
 [Randomize rubric and display](python_library.md#randomize-rubric-and-display)

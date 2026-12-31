@@ -2,6 +2,15 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev66
+
+- `check_reader_step_ties` conditions on each reader's category use
+  for each criterion and task.
+- With `rater`, `plan_scoring_experiment` assigns two readers per work
+  to the same rubric and display. `prepare_second_criterion` prepares
+  the display after the first grades are locked. `compare_reader_experiment`
+  [checks separately recorded measurements and grade conversions](docs/python_library.md#separate-reader-steps-and-display-effects).
+
 ### 0.5.0.dev65
 
 - [Check ties within a reader](docs/python_library.md#check-ties-and-separate-criterion-steps)
@@ -849,6 +858,10 @@ See the [migration table](#migrating-from-03x) before running an older script.
   for the current design before sharing results.
 
 ### Migrating from 0.3.x
+
+Omit `rater` to keep the original one-row-per-person experiment.
+The new paired design requires a separate calibration and first-grade
+record. No refit is required for existing analyses.
 
 The [within-reader tie check and separate criterion steps](docs/python_library.md#check-ties-and-separate-criterion-steps)
 are optional. They do not change existing `fit` calls.

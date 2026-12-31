@@ -112,6 +112,10 @@ def panels(analysis, *, metric=None, facet=None, levels=None, offsets=None):
     extent = [0., *persons.Estimate, *rows.Estimate, *cuts]
     if offsets is not None:
         extent.extend(offsets[0])
+    histogram = offsets is not None and not persons.empty
+    if histogram:
+        person_edges = maps._person_bins(persons.Estimate.to_numpy())
+        extent.extend([person_edges[0], person_edges[-1]])
     # Keep the count bins unchanged when the detail selection changes.
     edges = MaxNLocator(nbins=20, steps=[1, 2, 5, 10]).tick_values(min(extent)-.1, max(extent)+.1)
     for ax, (name, part, detail) in zip(axes[1:], panels):
@@ -137,7 +141,10 @@ def panels(analysis, *, metric=None, facet=None, levels=None, offsets=None):
     for ax in axes:
         ax.set_xticks([])
         ax.axhline(0, color="#7b8c96", lw=.9, ls=(0,(4,3)), zorder=1)
-    _persons(left, persons.Estimate.to_numpy(), limits, metric, cuts, cfg["rating_min"])
+    if histogram:
+        note = maps.person_histogram(left, persons, analysis, person_edges)
+    else:
+        _persons(left, persons.Estimate.to_numpy(), limits, metric, cuts, cfg["rating_min"])
     for ax, part, dense in annotations:
         if offsets is not None:
             for step in offsets[0]:
@@ -156,9 +163,10 @@ def panels(analysis, *, metric=None, facet=None, levels=None, offsets=None):
         cues.append("Vertical lines show individual 95% screening intervals. Use a contrast to assess differences.")
 
     fig.suptitle("Wright map", x=.075, y=.97, ha="left", fontsize=14, fontweight="bold", color=INK)
-    maps.diagnostic_note(fig, r, detail=" ".join(cues), compare_locations=True, omitted_persons=omitted)
-    if fig._supxlabel is not None:
-        fig.subplots_adjust(bottom=.28)
+    detail = " ".join(cues + ([note] if histogram else []))
+    maps.diagnostic_note(fig, r, detail=detail, compare_locations=True, omitted_persons=omitted)
+    bottom = .28 if fig._supxlabel is not None else .205
+    fig.subplots_adjust(bottom=bottom + (.12 if left.child_axes else 0))
     left.text(.074, .17 if fig._supxlabel is not None else .103, "\n".join(cues),
               transform=fig.transFigure, va="top", color=INK, fontsize=9, linespacing=1.28)
     maps.style_figure(fig)

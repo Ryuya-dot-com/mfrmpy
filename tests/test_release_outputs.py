@@ -88,18 +88,24 @@ def test_wright_names_and_points(prefix, tmp_path):
         canvas = FigureCanvasAgg(fig)
         canvas.draw()
         ax = fig.axes[1]
-        key = ax.get_xlabel().splitlines()
-        marks = [t for t in ax.texts if t.get_text().startswith("F1.")]
+        assert not ax.get_xlabel()
+        marks = [t for t in ax.texts if t.xy[0] == 0]
         assert len({t.get_text() for t in marks}) == len(names)
-        for code in marks:
-            line, = [s for s in key if s.startswith(code.get_text()+"  ")]
-            name = line.split("  ",1)[1]
-            assert name in names.values()
-            points = next(f for _, f in fig._mfrm_hover_points if f.Facet.eq("Rater").all())
-            assert points.set_index("Level").at[name, "Estimate"] == code.xy[1]
-            assert code.get_window_extent().x1 < ax.transData.transform((1, 0))[0]
-        box = ax.xaxis.label.get_window_extent()
-        assert box.x0 >= 0 and box.y0 >= 0 and box.x1 <= fig.bbox.x1
+        points = next(f for _, f in fig._mfrm_hover_points if f.Facet.eq("Rater").all())
+        for mark in marks:
+            label = mark.get_text()
+            assert label.startswith("…") and not label.startswith("F1.")
+            name, = [s for s in names.values() if s.endswith(label[1:])]
+            assert points.set_index("Level").at[name, "Estimate"] == mark.xy[1]
+            assert mark.get_window_extent().x1 < ax.transData.transform((1, 0))[0]
+
+
+def test_long_names_with_identical_ends():
+    from mfrmpy._core.visual_maps import _map_labels
+    names = [f"Very long name {code} after calibration" for code in ("B91", "B22", "A21")]
+    labels = _map_labels(names, 13)
+    assert len(set(labels)) == 3 and all(x in s for x,s in zip(("B91","B22","A21"), labels))
+    assert _map_labels(["R1","R2"], 13) == ["R1","R2"]
 
 
 @pytest.mark.figures

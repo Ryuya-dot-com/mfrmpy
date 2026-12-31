@@ -1847,7 +1847,7 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
                     and len(analysis.get("fit_settings", {}).get("person_col") or "") <= 24):
                 from .wright_panels import panels
                 return panels(analysis, offsets=(steps, label))
-            fig = maps.wright_figure(result)
+            fig = maps.wright_figure(result, analysis=analysis, steps=steps)
             ax = fig.axes[1]
             for step in steps:
                 ax.axhline(float(step), color='#656565', linestyle=':', linewidth=.8, zorder=0)

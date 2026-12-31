@@ -8,6 +8,8 @@
 
 ## マイルストーン
 
+**0.5.0.dev69　Wright Mapの読み取り**　[測定値の分布とFair Average](docs/python_library.md#read-the-person-histogram-on-a-wright-map)を同じ図で確認できます。縦軸はロジット、横幅は人数、色は個人の基準条件での期待評点を表します。長い名称は点の横で識別できる部分を残します。
+
 **0.5.0.dev68　移行と図表の確認**　[0.4.1の制約を再現する方法](CHANGELOG.md#upgrading-from-041)と[共有する図表の選び方](docs/python_library.md#share-a-comparison-without-losing-its-scope)を確認してください。長い名称の対応表、得点・定員による選抜や選抜不明の注記、印刷時の列見出しを追加しました。初見での判読と正式版の公開は別に判断します。
 
 **0.5.0.dev67　選抜と予定表の確認**　[比較を報告する条件](docs/python_library.md#decide-whether-a-comparison-can-be-used)を追加分析と保存結果にも適用します。予定と回収が違うときは評価者差の向きを保留します。[二重採点の実験](docs/python_library.md#separate-reader-steps-and-display-effects)では別標本の人物IDと非表示欄を確認します。

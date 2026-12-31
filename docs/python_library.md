@@ -992,7 +992,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev68-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev69-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -1009,7 +1009,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev68` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev69` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -1032,7 +1032,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev68-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev69-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -1355,7 +1355,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev68.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev69.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -7818,8 +7818,8 @@ Check long labels and wide tables at the intended publication size.
    a population test. The warning stays on standalone graphics and editable
    tables, including manuscript mode. The CSV manifest records `RatingSelection`
    and the fitted `NoncenterFacet`. Blank selection means it was not declared.
-5. On a Wright map, match a code such as F1.1 to the full level in the key
-   on that image. These codes belong to that display only. On an anchor plot
+5. Wright and Pathway maps shorten long labels next to the points. Check
+   the full IDs in the measures table before sharing. On an anchor plot
    the horizontal axis includes zero. Panels sharing an origin use the same
    scale. The near-equality label describes numerical separation below 1e-9
    logits, not a practical equivalence test.
@@ -8418,6 +8418,27 @@ PCM Wright maps with step offsets and category curves require `level` (a step-fa
 zero-based `index`. Retained results are reused; plotting and reopening must
 not recompute estimation. Unsupported requests can produce a reason-bearing
 figure rather than a numerical result.
+
+#### Read the person histogram on a Wright map
+
+```python
+details = analysis.diagnose(outputs="measures")  # only if measures are missing
+fig = details.plot("wright")  # for PCM, also pass level= for the step offsets
+```
+
+Read the vertical axis in logits. Each horizontal bin extends left from zero.
+Its width counts people with reportable locations. With a **Fair Average**
+legend, each tile represents one person. Colour shows that person's `FairM`
+at the fitted means of the other facets. The colour scale uses the full rating
+range. For explicitly coded grades it shows ordinal stages, not `RawFairM`.
+In PCM the colour uses the person reference thresholds. Selecting a step
+level changes the dotted lines only. Within a bin, tiles run from lower to
+higher FairM starting at the right. The order does not identify people.
+
+A grey tile counts a person whose FairM is unavailable. Without retained
+measures or any reportable FairM, only the counts appear. Plotting never
+refits the model or runs the missing diagnostics. Read the person scores or
+Fair Average table for exact values. The colours do not establish fairness.
 
 #### Read Fair Average bands and inspect a large rater panel
 

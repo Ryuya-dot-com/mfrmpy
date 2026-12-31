@@ -2,6 +2,14 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev69
+
+- [Read person Fair Averages on the Wright map](docs/python_library.md#read-the-person-histogram-on-a-wright-map).
+  Histogram bins count reportable person locations. Tile colours show retained
+  FairM scores when available. The explicit panel view keeps its dot and band options.
+- Long Wright and Pathway labels now keep distinguishing text next to the
+  points. Full labels remain in the data and measures table.
+
 ### 0.5.0.dev68
 
 - Use a visible level key on crowded maps. Compare anchor scenarios at a

@@ -730,7 +730,7 @@ def category_figure(analysis):
 def basic_figure(analysis, kind, *, facet=None, statistic="Infit"):
     from mfrmpy._core.visual_maps import wright_figure, pathway_figure
     if kind == "wright":
-        return wright_figure(analysis["result"])
+        return wright_figure(analysis["result"], analysis=analysis)
     if kind == "pathway":
         return pathway_figure(analysis["result"], analysis["diagnostics"], facet=facet, statistic=statistic)
     if kind == "category":

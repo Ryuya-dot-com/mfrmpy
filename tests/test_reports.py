@@ -365,6 +365,82 @@ def test_anchored_fair_average_bands_are_not_category_steps():
 
 
 @pytest.mark.figures
+def test_wright_tile_colours_match_person_table(analysis, tmp_path, monkeypatch):
+    from matplotlib import colormaps
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from mfrmpy._core import engine
+
+    path = tmp_path/"people.mfrm"
+    analysis.save(path)
+    monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("unexpected refit"))
+    saved = mfrmpy.load_project(path)
+    cfg = saved["result"]["config"]
+    people = saved["result"]["facets"]["person"]
+    scores = saved.tables("fair_average")[0][1].query("Facet == 'Person'").set_index("Level")
+    fair = scores.loc[people.Person, "FairM"].to_numpy()
+    for level in (["T0","T1"] if cfg["model"] == "PCM" else [None]):
+        fig = saved.plot("wright", level=level)
+        FigureCanvasAgg(fig).draw()
+        left = fig.axes[0]
+        legend, = left.child_axes
+        assert legend.get_xlabel() == "Fair Average"
+        assert legend.get_xlim() == pytest.approx((1, 3))
+        assert len(left.patches) == len(people)
+        for bottom in {bar.get_y() for bar in left.patches}:
+            tiles = [b for b in left.patches if b.get_y() == bottom]
+            top = bottom + tiles[0].get_height()
+            inside = (people.Estimate > bottom) & (people.Estimate <= top)
+            if bottom == min(b.get_y() for b in left.patches):
+                inside |= people.Estimate.eq(bottom)
+            assert [b.get_x() for b in tiles] == list(range(inside.sum()))
+            expected = colormaps["viridis"]((np.sort(fair[inside])-1)/2)
+            np.testing.assert_allclose([b.get_facecolor() for b in tiles], expected)
+
+
+@pytest.mark.figures
+def test_wright_histogram_handles_ties_missing_scores_and_large_groups(monkeypatch):
+    from matplotlib.figure import Figure
+    from mfrmpy._core import visual_maps as maps
+
+    for n in (3, 83):
+        people = pd.DataFrame(dict(Person=np.arange(n), Estimate=np.zeros(n)))
+        edges = maps._person_bins(people.Estimate.to_numpy())
+        np.testing.assert_allclose(edges, [-.25,.25])
+        a = {"result":{"config":{"rating_min":0,"rating_max":5}}}
+        scores = pd.DataFrame(dict(Facet="Person", Level=np.arange(n)[::-1],
+                                   FairM=[np.nan, *np.linspace(4,1,n-1)]))
+        monkeypatch.setattr(maps, "fair_scores", lambda _: scores)
+        np.testing.assert_allclose(maps._person_fair(a, people),scores.FairM[::-1])
+        ax = Figure().subplots()
+        maps.person_histogram(ax, people, a, edges)
+        assert "1 in grey" in ax.get_xlabel()
+        if n == 3:
+            assert len(ax.patches) == 3
+        else:
+            assert len(ax.collections[0].get_paths()) == n
+        scores["FairM"] = np.nan
+        ax = Figure().subplots()
+        maps.person_histogram(ax, people, a, edges)
+        assert not ax.child_axes and sum(p.get_width() for p in ax.patches)==n
+
+
+@pytest.mark.figures
+def test_wright_large_panel_adds_colour_only_after_measures(monkeypatch):
+    from mfrmpy._core import engine
+    r, w = np.indices((12, 10)).reshape(2, -1)
+    data = pd.DataFrame(dict(Work=w, Rater=r, Score=((r+w) % 10 < 2 + 2*(r % 4)).astype(int)))
+    fit = mfrmpy.fit(data, person="Work", facets=["Rater"], score="Score", rating_min=0, rating_max=1)
+    monkeypatch.setattr(engine, "mfrm_estimate", lambda *a, **k: pytest.fail("unexpected refit"))
+    plain = fit.plot("wright").axes[0]
+    assert not plain.child_axes and sum(b.get_width() for b in plain.patches) == 10
+    detailed = fit.diagnose(outputs="measures")
+    left = detailed.plot("wright").axes[0]
+    assert len(left.patches) == 10 and left.child_axes[0].get_xlabel() == "Fair Average"
+    assert left.child_axes[0].get_xlim() == pytest.approx((0, 1))
+    assert not detailed.plot("wright", view="panels").axes[0].child_axes
+
+
+@pytest.mark.figures
 def test_wright_map_never_counts_free_endpoint_proxies(tmp_path):
     df = pd.DataFrame(dict(Work=list("aabbccdd"), Rater=list("AB"*4), Score=[1,1,0,1,1,1,1,0]))
     args = dict(person="Work", facets=["Rater"], score="Score", rating_min=0, rating_max=1,

@@ -7,7 +7,8 @@ import textwrap
 from unicodedata import east_asian_width
 
 from mfrmpy._core import output_qualification
-from .measure_reporting import MeasureReport, location_holds
+from .measure_reporting import (MeasureReport, fair_scores, location_holds,
+                                person_score_table, person_scores_available)
 from mfrmpy._core.figure_presentation import figure_note
 
 # Viridis (ggplot2 option D). Keep its pale end off white-background lines.
@@ -59,6 +60,7 @@ MAP_GUIDES_EN = {
     "wright": (
         "Wright map",
         "Read the ordering and spacing of person locations (left) and facet locations (right) on the shared logit axis. "
+        "When the Fair Average scale is shown, each tile represents one person. Read colour in score units, not logits. "
         "Higher person locations predict higher scores. Facet locations are oriented so higher values predict lower scores. Positive score coefficients are reversed for this map. "
         "Facet origins depend on identification constraints. Overlap alone does not establish targeting, floor/ceiling effects or validity; "
         "inspect score distributions, category boundaries and qualified precision estimates together.\n\n"
@@ -367,59 +369,149 @@ def wright_rows(result, *, diagnostics=None):
     return shown, rows, len(people)-len(shown)
 
 
-def _map_labels(rows, index, key, limit):
-    """Preserve a one-to-one key on the image when full labels do not fit."""
-    labels = [str(level) for level in rows.Level]
-    def width(label):
-        return sum(2 if east_asian_width(c) in "WF" else 1 for c in label)
-    if all(width(s) <= limit and s.isprintable() for s in labels):
-        return labels
-    codes = [f"F{index+1}.{i+1}" for i in range(len(labels))]
-    for code, label in zip(codes, labels, strict=True):
-        line = code + "  "
-        for c in label:
-            if width(line + c) > 78:
-                key.append(line)
-                line = "    "
-            line += c
-        key.append(line)
-    return codes
+def _map_labels(levels, limit):
+    """Keep distinctive text beside each point. Hover retains the full ID."""
+    from os.path import commonprefix
+
+    def clip(text, budget):
+        for i, c in enumerate(text):
+            budget -= 2 if east_asian_width(c) in "WF" else 1
+            if budget < 0:
+                return text[:i]
+        return text
+
+    def shorten(name):
+        if name == clip(name, limit):
+            return name
+        tail = clip(name[::-1], limit-1)[::-1]
+        # Avoid starting partway through an English word.
+        if " " in tail and name[-len(tail)-1] != " ":
+            tail = tail.split(" ", 1)[1]
+        return "…" + tail.lstrip()
+
+    names = [" ".join(str(level).split()) for level in levels]
+    short = [shorten(name) for name in names]
+    if len(set(short)) == len(names):
+        return short
+    # Shared prefixes and suffixes can hide an ID in the middle.
+    start = len(commonprefix(names))
+    middle = ["…" + clip(name[start:], limit-2) + "…" for name in names]
+    if len(set(middle)) == len(names):
+        return middle
+    return [f"{i} · {clip(name, limit-6)}…" for i, name in enumerate(names, 1)]
 
 
-def _map_key(ax, key):
-    if key:
-        ax.figure.set_figheight(ax.figure.get_figheight() + .15*len(key) + .2)
-        ax.set_xlabel("\n".join(filter(None, [ax.get_xlabel(), *key])), multialignment="left", fontsize=8, labelpad=12, parse_math=False)
+def _person_fair(analysis, persons):
+    """Use the same disclosure rules and IDs as the available person table."""
+    scores = fair_scores(analysis)
+    if scores is None:
+        return None
+    if person_scores_available(analysis):
+        report = MeasureReport(analysis["result"], analysis.get("diagnostics"))
+        if report.identifier_hold or report.qualified.empty:
+            return None
+        _, table, _ = person_score_table(report, scores)
+        fair = table.set_index("Person").FairM
+    else:
+        fair = scores.loc[scores.Facet.eq("Person")].set_index("Level").FairM
+    return fair.reindex(persons.Person).to_numpy(dtype=float, na_value=np.nan)
 
 
-def wright_figure(result):
+def _person_bins(values):
+    from matplotlib.ticker import MaxNLocator
+
+    lo, hi = values.min(), values.max()
+    if hi-lo < 1e-9:
+        return np.array([lo-.25, hi+.25])
+    # Regular logit increments, including both outer edges.
+    return MaxNLocator(nbins=12, steps=[1, 2, 2.5, 5, 10]).tick_values(lo, hi)
+
+
+def person_histogram(ax, persons, analysis, edges):
+    """One unit of width per person. Colour represents a score, not a logit."""
+    from matplotlib import colormaps
+    from matplotlib.cm import ScalarMappable
+    from matplotlib.colors import Normalize
+    from matplotlib.ticker import MaxNLocator
+
+    values = persons.Estimate.to_numpy()
+    bins = np.searchsorted(edges[1:-1], values, side="left")
+    counts = np.bincount(bins, minlength=len(edges)-1)
+    peak = int(counts.max())
+    width = edges[1]-edges[0]
+    centres = (edges[1:]+edges[:-1])/2
+    fair = _person_fair(analysis, persons) if analysis is not None else None
+    available = 0 if fair is None else np.isfinite(fair).sum()
+    muted = "#aebbc3"
+    if available:
+        cfg = analysis["result"]["config"]
+        scale = ScalarMappable(Normalize(cfg["rating_min"], cfg["rating_max"]),
+                               colormaps["viridis"].with_extremes(bad=muted))
+        order = np.lexsort((values, fair, bins))
+        colors = scale.to_rgba(fair[order])
+        if peak <= 40:
+            left = np.arange(len(values)) - np.repeat(counts.cumsum()-counts, counts)
+            ax.barh(centres[bins[order]], 1, left=left, height=width, color=colors,
+                    edgecolor="white", linewidth=.55, zorder=2)
+        else:
+            # Draw crowded rows in batches so borders do not obscure the fill.
+            start = 0
+            for bottom, n in zip(edges[:-1], counts, strict=True):
+                if n:
+                    ax.broken_barh([(i, 1) for i in range(n)], (bottom, width),
+                                   facecolors=colors[start:start+n], edgecolors="none", zorder=2)
+                    start += n
+        cax = ax.inset_axes([.03, -.22, .94, .035])
+        bar = ax.figure.colorbar(scale, cax=cax, orientation="horizontal")
+        bar.locator = MaxNLocator(nbins=5, integer=True)
+        bar.update_ticks()
+        bar.outline.set_visible(False)
+        cax.tick_params(labelsize=8, length=2, color="#607789")
+        label = "Fair Average" + (" (ordinal stage)" if (analysis.get("rating_scale") or {}).get("rating_levels") else "")
+        bar.set_label(label, fontsize=9, labelpad=2)
+        note = ("Each tile represents one person. Colour shows FairM, the expected rating "
+                "with the other facets at their fitted means.")
+        if available < len(values):
+            note += " Grey tiles have no reportable FairM."
+            ax.set_xlabel(f"Person count · {len(values)-available} in grey without FairM", fontsize=8)
+    else:
+        ax.barh(centres, counts, height=width, color="#41627b", edgecolor="white", zorder=2)
+        note = ("Fair Average requires retained measures. Use diagnose(outputs='measures')."
+                if fair is None else "No reportable person Fair Average is available.")
+    ax.set_xlim(peak*1.04, 0)
+    ax.set_xticks(sorted({0, peak, peak//2} if peak >= 4 else {0, peak}))
+    if not ax.get_xlabel():
+        units = "logit" if np.isclose(width, 1.) else "logits"
+        ax.set_xlabel(f"Person count  ·  bin width {width:.3g} {units}", fontsize=9)
+    return note
+
+
+def wright_figure(result, *, analysis=None, steps=()):
     from matplotlib.figure import Figure
 
     shown, elements, omitted = wright_rows(result)
     persons = shown.Estimate
-    figure = Figure(figsize=(9, 4.8), layout="constrained")
-    left, right = figure.subplots(1, 2, sharey=True, gridspec_kw={"width_ratios": [1, 2.5], "wspace": .08})
+    figure = Figure(figsize=(10, 5.7), layout="constrained")
+    left, right = figure.subplots(1, 2, sharey=True, gridspec_kw={"width_ratios": [1.2, 2.5], "wspace": .05})
+    note = ""
     if persons.empty:
         message = ("Posterior means unverified" if result["config"].get("method") == "MML"
                    else "No finite person locations")
-        left.text(.5, .5, message, ha="center", transform=left.transAxes)
+        left.set_xticks([])
+        left.text(.5, .5, message, ha="center", transform=left.transAxes,
+                  bbox=dict(facecolor="white", edgecolor="none", pad=2))
     else:
-        values = persons.to_numpy()
-        # Near-identical estimates otherwise produce subpixel bars on the shared logit axis.
-        bins = (np.linspace(float(np.median(values)) - .5, float(np.median(values)) + .5, 6)
-                if np.ptp(values) < 1e-9 else min(20, max(5, int(np.sqrt(len(persons))))))
-        left.hist(values, bins=bins, orientation="horizontal",
-                  color=PRIMARY, edgecolor="white", linewidth=.7)
-    left.invert_xaxis()
-    left.set(xlabel="Persons (count)", ylabel="Measure (logits)", title=f"Persons · n = {len(persons)}" + (f" · {omitted} withheld" if omitted else ""))
+        edges = _person_bins(persons.to_numpy())
+        note = person_histogram(left, shown, analysis, edges)
+    left.set(ylabel="Measure (logits)", title=f"Persons · n = {len(persons)}" + (f" · {omitted} withheld" if omitted else ""))
     names = list(elements["Facet"].drop_duplicates()) if "Facet" in elements else []
-    coordinates = np.r_[persons.to_numpy(), elements.get("Estimate", pd.Series(dtype=float)).to_numpy()]
-    span = max(1., float(np.ptp(coordinates))) if len(coordinates) else 1.
-    key = []
-    label_limits = list(coordinates)
+    label_limits = [0., *steps, *elements.get("Estimate", [])]
+    if len(persons):
+        label_limits.extend([edges[0], edges[-1]])
+    span = max(1., float(np.ptp(label_limits)))
     for index, name in enumerate(names):
         rows = elements.loc[elements["Facet"].eq(name)]
-        artist = right.scatter(np.full(len(rows), index), rows["Estimate"], color=COLORS[index % len(COLORS)],
+        artist = right.scatter(np.full(len(rows), index), rows["Estimate"], color="#254356",
                                marker=MARKERS[index % len(MARKERS)], s=56, edgecolors="white",
                                linewidths=.7, zorder=3, label=str(name))
         _record_points(figure, artist, rows)
@@ -428,7 +520,7 @@ def wright_figure(result):
             ordered = rows.sort_values("Estimate")
             yvals = ordered["Estimate"].to_numpy()
             previous = -np.inf
-            labels = dict(zip(rows.Level, _map_labels(rows, index, key, 12), strict=True))
+            labels = dict(zip(rows.Level, _map_labels(rows.Level, 13), strict=True))
             for level, value in zip(ordered.Level, yvals, strict=True):
                 text_y = max(float(value), previous + span * .055)
                 previous = text_y
@@ -437,21 +529,26 @@ def wright_figure(result):
                                xytext=(index + .13, text_y), fontsize=8, color="#202020", va="center",
                                bbox=dict(facecolor="white", edgecolor="none", pad=.6),
                                arrowprops=dict(arrowstyle="-", color="#94a3b8", lw=.5))
-    _map_key(right, key)
     right.set_xticks(range(len(names)), [str(name) for name in names])
     right.set_xlim(-.4, max(.6, len(names) - .15))
-    if label_limits:
-        right.set_ylim(min(label_limits) - .08 * span, max(label_limits) + .08 * span)
+    right.set_ylim(min(label_limits) - .08 * span, max(label_limits) + .08 * span)
     right.set(title="Facet locations · higher predicts lower scores")
     for axes in (left, right):
         axes.axhline(0, color="#8593a4", linewidth=.8, linestyle="--", zorder=1)
     figure.suptitle("Wright map", fontsize=13, fontweight="bold", color="#17344b")
-    detail = "Higher facet locations predict lower scores. Positive score coefficients are sign-reversed."
+    detail = "Higher facet locations predict lower scores. Positive score coefficients are sign-reversed. " + note
     if omitted:
         detail += f" {omitted} withheld person locations excluded."
     diagnostic_note(figure, result, detail=detail, omitted_persons=omitted,
                     compare_locations=True, width=120, color="#526274")
-    return style_figure(figure)
+    style_figure(figure)
+    for ax in (left, right):
+        ax.set_axisbelow(True)
+        ax.grid(axis="y", color="#e3e9ed", linewidth=.6)
+        ax.spines["bottom"].set_color("#99aab2")
+    right.spines["left"].set_visible(False)
+    right.tick_params(axis="y", left=False)
+    return figure
 
 
 def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_range=(0.70, 1.30)):
@@ -469,7 +566,6 @@ def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_r
         axes.axvline(x, linestyle="--", linewidth=.9, color="#8a98a7")
     axes.axvline(0 if is_zstd else 1, linestyle=":", linewidth=.8, color="#9aa8b5")
     order = list(dict.fromkeys([*result.get("config", {}).get("facet_names", []), "Person", *frame["Facet"].unique()]))
-    key = []
     for index, name in enumerate(order):
         rows = frame.loc[frame["Facet"].eq(name)]
         if rows.empty:
@@ -479,7 +575,7 @@ def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_r
                               edgecolors="white", linewidths=.7, zorder=3, label=str(name))
         _record_points(figure, artist, rows)
         if len(frame) <= 12:
-            labels = _map_labels(rows, index, key, 20)
+            labels = _map_labels(rows.Level, 20)
             for number, (_, row) in enumerate(rows.iterrows()):
                 axes.annotate(labels[number],
                               (row[statistic], row["Estimate"]),
@@ -505,7 +601,6 @@ def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_r
         axes.margins(y=.22)
         axes.legend(loc="best", frameon=False, fontsize=9)
     axes.set(xlabel=f"Approximate {stat_base} ZSTD" if is_zstd else f"{stat_base} MnSq", ylabel="Measure (logits)")
-    _map_key(axes, key)
     if is_zstd:
         axes.text(.02, .98, "±2: reference only", va="top", fontsize=9, color="#526274", transform=axes.transAxes)
     title = "Pathway map" + (f" · {facet}" if facet else "")

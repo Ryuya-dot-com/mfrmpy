@@ -525,7 +525,7 @@ sheet = mf.prepare_second_criterion(
 )
 print(sheet.loc[sheet.Reader == "A"].head())
 result = mf.compare_reader_experiment(
-    pd.read_csv("reader-data.csv"), **setup, locked=locked,
+    pd.read_csv("reader-responses.csv"), **setup, locked=locked,
     calibration=pd.read_csv("reader-calibration.csv"),
     criteria=("X", "Y"), signals=("BeforeX", "BeforeY"),
     design="randomized", permutations=999, seed=661001,

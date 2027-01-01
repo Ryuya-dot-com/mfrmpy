@@ -1716,8 +1716,10 @@ def analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statisti
 def _selection_caption(fig, analysis, kind=None):
     # Apply after manuscript styling so the restriction survives a standalone image.
     notice = interval_reporting.selection_notice(analysis)
-    if kind == "interval" and (setting := interval_reporting.mml_context(analysis)):
-        fig._mfrm_caption["notes"][0] = setting + " " + fig._mfrm_caption["notes"][0]
+    setting = interval_reporting.mml_context(analysis)
+    if setting and kind in ("interval", "rater_dff") and fig._mfrm_caption["notes"]:
+        fig._mfrm_caption["notes"][0] += " " + setting
+    if setting and kind == "interval":
         header = textwrap.fill(setting, 65)
         fig.set_figheight(fig.get_figheight() + .17 * (1 + header.count("\n")))
         fig.axes[0].set_title(header, fontsize=8, parse_math=False)
@@ -2054,7 +2056,8 @@ def _rater_card(analysis, facet, level, style):
     notice = " ".join(filter(None, (interval_reporting.selection_notice(analysis),
                                       interval_reporting.mml_context(analysis))))
     if notice:
-        note = note.removeprefix(notice).strip()
+        note = note.removeprefix(interval_reporting.selection_notice(analysis)).strip()
+        note = note.removesuffix(interval_reporting.mml_context(analysis)).strip()
     table = row.drop(columns=["Facet", "Level"]).T.reset_index()
     table.columns = ["Measure", "Value"]
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -2175,6 +2178,7 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
     requests = contrast_intervals.entries(analysis)
     interval_tables = iter(requests)
     for number, (title, table, note) in enumerate(tables, 1):
+        shared = ""
         if title.startswith("Specified intervals: "):
             heading = escape(_interval_heading(analysis, next(interval_tables)["settings"], include_levels=True))
             # Keep unavailable overlap counts distinct from observed zeros, as in Word and LaTeX.
@@ -2183,7 +2187,7 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
                                     for key, col in table.items() if col.hasnans})
         else:
             heading = escape(text(title, language))
-        table, shared = common_qualifications(table)
+            table, shared = common_qualifications(table)
         if shared:
             shared = '<p class="scope"><b>All rows</b> · ' + escape(shared.removeprefix("All rows · ")) + '</p>'
         wide = len(table.columns) > 5

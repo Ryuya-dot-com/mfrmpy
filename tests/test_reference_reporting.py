@@ -99,6 +99,13 @@ def test_rater_card_is_scoped_and_includes_holds():
     card = checked.report("html", rater="B", facet="r")
     assert "24 ratings" in card and "24/36" in card and "Intervals remain withheld" in card
     assert "noncenter_facet=Person" in card and "<svg" not in card and "<pre" not in card
+    import re
+    from xml.etree import ElementTree
+    html = checked.report("html", plots=["interval"])
+    columns = next(frame.columns for title, frame, _ in checked.tables()
+                   if title.startswith("Specified intervals: "))
+    assert any([th.text for th in ElementTree.fromstring(t).findall("./thead/tr/th")] == list(columns)
+               for t in re.findall(r"<table\b.*?</table>", html, re.S))
     with pytest.raises(ValueError):
         checked.report("html", rater="C", facet="r")
     with pytest.raises(ValueError):

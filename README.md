@@ -187,7 +187,7 @@ print(analysis)
 All facets are connected (960 valid ratings, 100.0% cell density). Rater R1 − R2 · direct · 30 shared IDs. Check the fitted interval and its permitted use. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
 RSM · MML · 30 persons · 960 ratings · mfrmpy 0.5.0.dev70
 Rater (4), Task (2), Criterion (4)
-MML location setting · noncenter_facet=Rater
+MML location setting · Normal population, mean fixed at 0, SD estimated. noncenter_facet=Rater (automatic). The Rater sum is free. Other facet sums are zero.
 Ratings per person · 32 for every person. Check the normal population assumption and how ratings were assigned.
 30 shared IDs. 60 shared works (Person + Task). 240 matched cells across 30 IDs. Model limits assume conditional independence. Multiple marks on one work can be dependent.
 R1 scored higher on matched work. Median paired score gap per ID, first minus second: 0.5 [0.25, 0.875] points. Check independent sampling of IDs.

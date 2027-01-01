@@ -72,7 +72,7 @@ svg { display: block; max-width: 100%; height: auto; }
   .wide thead { display: none; }
   .wide tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
              gap: .22em .8em; padding: .55em 0; border-top: .5pt solid #888; }
-  .wide td { text-align: left; padding: 0; overflow-wrap: anywhere; }
+  .wide td { text-align: left; padding: 0; }
   .wide td::before { display: block; font-weight: bold; font-size: 8pt; color: #29465a; }
 }
 """

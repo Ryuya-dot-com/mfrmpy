@@ -394,24 +394,24 @@ def table_bytes(analysis, kind, format, *, presentation=DEFAULT_PRESENTATION):
         elif state["screening_block_reason"]:
             context += " Screening withheld. " + str(state["screening_block_reason"])
     panels = _panels(tables, _plain(context), analysis, compact=explained)
-    notice = " ".join(filter(None, (interval_reporting.selection_notice(analysis),
-                                   interval_reporting.mml_context(analysis),
-                                   measure_reporting.fair_reference_note(analysis)
-                                   if any("FairM" in frame for _, frame, _ in tables) else "")))
-    if notice:
+    notices = [interval_reporting.selection_notice(analysis), interval_reporting.mml_context(analysis)]
+    if any("FairM" in frame for _, frame, _ in tables):
+        notices.append(measure_reporting.fair_reference_note(analysis))
+    if any(notices):
         # Custom panels (e.g. bias and DFF) build their own notes. The warning
         # must also be visible in manuscript output, not just in metadata.
-        panels = _qualification_panels(panels, notice)
+        panels = _qualification_panels(panels, notices)
     if format == "docx":
         return _word(panels, analysis["analysis_id"], explained)
     return _latex(panels, analysis["analysis_id"], explained).encode("utf-8")
 
 
-def _qualification_panels(panels, notice):
+def _qualification_panels(panels, notices):
     for panel in panels:
-        if notice not in panel.note:
-            panel.note = notice + " " + panel.note
-        panel.warning = notice
+        for notice in notices:
+            if notice and notice not in panel.note:
+                panel.note = notice + " " + panel.note
+        panel.warning = " ".join(filter(None, notices))
         yield panel
 
 

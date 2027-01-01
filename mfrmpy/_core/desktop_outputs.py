@@ -519,7 +519,12 @@ def _contrast_figure(analysis, entry, view, presentation):
             ax.text(.5, pos, textwrap.fill(row.Reason, 42),
                     transform=ax.get_yaxis_transform(), ha="center", va="center",
                     fontsize=8, backgroundcolor="white", parse_math=False)
-            values.text(.5, pos, "Interval withheld", ha="center", va="center", fontsize=9)
+            message = "Interval withheld"
+            estimate = getattr(row, "Estimate", None)
+            if (getattr(row, "SelectionDiagnostic", False) and not hasattr(row, "Estimator")
+                    and pd.notna(estimate) and np.isfinite(estimate)):
+                message += f"\nDiagnostic estimate {interval_reporting.brief_number(estimate)} logits"
+            values.text(.5, pos, message, ha="center", va="center", fontsize=9)
             continue
         fixed = row.Use == "Fixed"
         color = "#12755C" if row.Use == "Conditional" else ("#344955" if fixed else maps.PRIMARY)
@@ -803,6 +808,8 @@ def _facet_estimates_figure(analysis, *, facet=None, rater_default=False, top_n=
     fig.set_figheight(max(3.2, 1.5 + (.20 * lines + .06) * len(rows)))
     ax.set_yticks(rows['_y'].to_numpy(), ylabels, parse_math=False)
     ax.invert_yaxis()
+    if ci_ok.any():
+        xlabel += "\nBars show exploratory intervals"
     ax.set_xlabel(xlabel, parse_math=False)
     if multi_facet:
         ax.legend(fontsize=8, loc='best', frameon=False)
@@ -2064,7 +2071,8 @@ def _rater_card(analysis, facet, level, style):
             f'<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<title>{title} | mfrmpy</title><style>{style}</style></head><body>'
             f'<h1>{title}</h1><p class="method">{scope}</p>'
-            f'<p>Higher coefficients predict {direction} ratings with other terms fixed. '
+            f'<p>Coefficients are in logits. Higher coefficients predict {direction} ratings with other terms fixed. '
+            'Intervals are exploratory. '
             'Use fit statistics to guide review. Ratings on the same work can be dependent. '
             'Do not infer a difference between raters from this card.</p>'
             f'<p><strong>{html.escape(notice)}</strong></p>'
@@ -2237,7 +2245,7 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
             kinds = "tables and figures"
         parts.insert(index_position, f'<details class="contents"><summary>List of {kinds}</summary>'
                      '<nav><ul>' + ''.join(contents) + '</ul></nav></details>')
-    parts.append('<details><summary>Software versions and source checksums</summary><pre>' + escape(json.dumps(analysis['source'], ensure_ascii=False, indent=2))
+    parts.append('<details class="software"><summary>Software versions and source checksums</summary><pre>' + escape(json.dumps(analysis['source'], ensure_ascii=False, indent=2))
                  + '</pre></details></main></body></html>')
     style = REPORT_STYLE + "@media print {" + "\n".join(print_headers) + "}"
     parts[style_index] = "<style>" + style + "</style></head><body><main>"

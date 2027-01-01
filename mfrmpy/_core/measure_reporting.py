@@ -166,10 +166,21 @@ def common_qualifications(table):
         return table, ""
     keys = [key for key in table if key in fields and table[key].nunique(dropna=False) == 1
             and pd.notna(table[key].iloc[0]) and str(table[key].iloc[0]).strip()]
+    notes = [f"{key} = {table[key].iloc[0]}" for key in keys]
+    # A conditional person SE and a joint facet SE have different meanings.
+    # Collapse only this exact partition. Leave every exception with its row.
+    if "StatusReason" not in keys and {"Facet", "StatusReason", "Basis", "SEUse"} <= set(table):
+        people = table.Facet.eq("Person")
+        expected = np.where(people, "stat.jmle.conditional_se_screening_only",
+                            "stat.jmle.joint_se_screening_only")
+        if (people.any() and not people.all() and table.SEUse.eq("screening_only").fillna(False).all()
+                and table.StatusReason.eq(expected).fillna(False).all()):
+            keys.append("StatusReason")
+            notes.append("Person SEs are conditional. Other facet SEs use joint information. "
+                         "Both are for screening only.")
     if not keys or len(keys) == len(table.columns):
         return table, ""
-    notes = " · ".join(f"{key} = {table[key].iloc[0]}" for key in keys)
-    return table.drop(columns=keys), "All rows · " + notes
+    return table.drop(columns=keys), "All rows · " + " · ".join(notes)
 
 
 def fair_reference_note(analysis):

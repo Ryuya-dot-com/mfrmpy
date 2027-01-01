@@ -62,7 +62,8 @@ svg { display: block; max-width: 100%; height: auto; }
   h1 { font-size: 16pt; }
   h2, .result h2, figure h2 { font-size: 11pt; }
   summary { color: black; }
-  .contents { display: none; }
+  .contents, details.software:not([open]) { display: none; }
+  .scope { break-inside: avoid; }
   .result > strong { display: block; break-after: avoid; }
   figure { break-inside: avoid; overflow: visible; }
   section { overflow: visible; }

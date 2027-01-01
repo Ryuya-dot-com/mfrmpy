@@ -101,6 +101,10 @@ def test_rater_card_is_scoped_and_includes_holds():
     assert "noncenter_facet=Person" in card and "<svg" not in card and "<pre" not in card
     import re
     from xml.etree import ElementTree
+    fig = checked.plot("interval")
+    assert "Interval withheld" in fig.axes[1].texts[0].get_text()
+    assert "Diagnostic estimate 0.290 logits" in fig.axes[1].texts[0].get_text()
+    assert not fig.axes[0].containers
     html = checked.report("html", plots=["interval"])
     columns = next(frame.columns for title, frame, _ in checked.tables()
                    if title.startswith("Specified intervals: "))
@@ -128,6 +132,8 @@ def test_mixed_wright_and_facet_panels(pcm):
     assert "180 ratings from 30 people" in html and "E14" not in html
     report = observed.report("html", plots=[])
     assert "All rows" in report and "FairMObservedMix" in report
+    assert "Person SEs are conditional" in report
+    assert "stat.jmle.conditional_se_screening_only" not in report
     assert "weight expected scores" in report
 
 
@@ -151,3 +157,16 @@ def test_ordinal_pcm_uses_original_grades_at_mml_person_locations():
     person = fit.tables("person_scores")[0][1].set_index("Person")
     assert person.RawFairM.notna().all()
     np.testing.assert_allclose(person.loc[raw.index].RawFairM, raw.RawFairM)
+
+
+def test_shared_status_does_not_hide_an_exception():
+    from mfrmpy._core.measure_reporting import common_qualifications
+
+    table = pd.DataFrame(dict(Facet=["Person", "Person", "Rater"],
+                              Level=["A", "B", "R1"], Basis=["Conditional", "Conditional", "Joint"],
+                              SEUse=["screening_only"]*3,
+                              StatusReason=["stat.jmle.conditional_se_screening_only", "review",
+                                            "stat.jmle.joint_se_screening_only"]))
+    compact, note = common_qualifications(table)
+    assert "SEUse" in note and "conditional" not in note
+    assert compact.StatusReason.tolist() == table.StatusReason.tolist()

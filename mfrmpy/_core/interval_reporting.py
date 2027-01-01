@@ -311,6 +311,9 @@ def interval_table(analysis, entry, *, extended=False, display=False, common_gap
     if display:
         # Shorten only the private view. Public tables retain the reason codes.
         held = table.Use.eq("Withheld")
+        if analysis.get("selection_review"):
+            table["SelectionDiagnostic"] = table.Reason.isin(
+                ["selection_unconfirmed", "score_selection", "fixed_quota"])
         if held.any():
             table.loc[held, "Reason"] = table.loc[held, "Reason"].map(
                 lambda r: gap if gap and category_hold(r) else brief_hold(analysis, r))

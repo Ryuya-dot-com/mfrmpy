@@ -149,6 +149,10 @@ def plot_requests(analysis, plots):
 
 
 def resolve_view(canonical, *, level, view, statistic, levels, style):
+    if canonical == "pathway" and view == "panels":
+        if level is not None or levels is not None or style != "forest":
+            raise ValueError("Pathway panels use all available levels")
+        return view
     if canonical == "wright":
         if view not in (None, "panels") or style != "forest" or (levels is not None and view != "panels"):
             raise ValueError("Use view='panels' for a Wright map with a selection of levels.")

@@ -8,6 +8,8 @@
 
 ## マイルストーン
 
+**0.5.0.dev70　評価者差と個人得点の読み取り**　[母集団と制約、換算条件、二次採点の照合](docs/python_library.md#compare-references-and-verify-second-readings)を保存後にも確認できます。人数、作品数、評定セル数を区別し、個別の評価者カードでは推定と保留理由を併記します。得点選抜後の区間は引き続き保留します。保留解除を検討するには、独立した反復実験で偏り、返却率、全件と返却時の被覆率、幅を確認する必要があります。
+
 **0.5.0.dev69　Wright Mapの読み取り**　[測定値の分布とFair Average](docs/python_library.md#read-the-person-histogram-on-a-wright-map)を同じ図で確認できます。縦軸はロジット、横幅は人数、色は個人の基準条件での期待評点を表します。長い名称は点の横で識別できる部分を残します。
 
 **0.5.0.dev68　移行と図表の確認**　[0.4.1の制約を再現する方法](CHANGELOG.md#upgrading-from-041)と[共有する図表の選び方](docs/python_library.md#share-a-comparison-without-losing-its-scope)を確認してください。長い名称の対応表、得点・定員による選抜や選抜不明の注記、印刷時の列見出しを追加しました。初見での判読と正式版の公開は別に判断します。

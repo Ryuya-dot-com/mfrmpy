@@ -449,6 +449,10 @@ def _encoded_chunks(value):
             yield _json_bytes(_encode(column[i]))
         yield b'],' + _json_bytes(_encode(value.attrs)) + b']'
     elif type(value) in (list, tuple):
+        # Untagged scalars have identical wire bytes when encoded together.
+        if len(value) <= 4096 and all(x is None or type(x) in (str, int, bool) for x in value):
+            yield _json_bytes([type(value).__name__, value])
+            return
         yield b'["list",[' if type(value) is list else b'["tuple",['
         for i, item in enumerate(value):
             yield b',' if i else b''
@@ -689,6 +693,10 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
             if (name in outputs) != present:
                 raise ProjectError(f"Stored {name} does not match computed_outputs")
     cfg = result["config"]
+    if "person_reference" in analysis and (
+            cfg.get("model") != "PCM" or analysis["person_reference"] not in ("equal", "observed")
+            or "anchor_calibration" in analysis or not analysis.get("report_tables")):
+        raise ProjectError("Invalid person FairM reference")
     legacy = analysis["kind"] == "basic-rsm-jmle-v1"
     if (cfg.get("model") not in ("RSM", "PCM") or cfg.get("method") not in ("JMLE", "MML")
             or (legacy and (cfg["model"], cfg["method"]) != ("RSM", "JMLE"))):
@@ -706,6 +714,19 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
     columns = [settings["person_col"], *settings["facet_cols"], settings["score_col"]]
     if len(set(columns)) != len(columns) or any(column not in data for column in columns):
         raise ProjectError("Project column settings do not match its input data")
+    if "selection_review" in analysis:
+        audit = analysis["selection_review"]
+        if (not isinstance(audit, dict) or audit.get("selection") not in ("score", "quota", "unknown")
+                or audit["selection"] != analysis.get("rating_selection")
+                or not all(isinstance(audit.get(k), str) for k in ("rater", "first", "second"))
+                or audit.get("rater") not in settings["facet_cols"]
+                or not all(type(audit.get(k)) is int for k in ("works", "selected", "zero"))
+                or not 0 <= audit["zero"] <= audit["works"] - audit["selected"]
+                or not 0 < audit["selected"] <= audit["works"]):
+            raise ProjectError("Invalid initial ledger review")
+        labels = result["prep"]["data"][audit["rater"]].astype(str).value_counts().to_dict()
+        if len(labels) != 2 or labels != {audit.get("first"): audit["works"], audit.get("second"): audit["selected"]}:
+            raise ProjectError("Initial ledger counts disagree with retained assignments")
     if "facets_xtreme" in settings or "facets_xtreme" in cfg or "facets_scores" in result:
         from . import facets_scoring
         try:
@@ -731,6 +752,16 @@ def validate_analysis(analysis, *, _computed_fingerprint=None):
             raise ProjectError("Invalid stored noncenter_facet setting")
         if cfg.get("noncenter_facet", "Person") != expected_nc:
             raise ProjectError("Stored noncenter_facet disagrees with the fitted result")
+        if "mml_origin_request" in analysis:
+            request = analysis["mml_origin_request"]
+            if (cfg["method"] != "MML" or not isinstance(request, dict)
+                    or set(request) != {"facet", "mean"}
+                    or request["mean"] not in ("auto", "estimate", "fixed_zero")
+                    or request["mean"] not in ("auto", settings.get("population_mean"))
+                    or request["facet"] is not None and (
+                        not isinstance(request["facet"], str)
+                        or request["facet"].strip() not in ("Person", settings["person_col"], expected_nc))):
+                raise ProjectError("Invalid MML origin request")
         expected_pos = settings.get("positive_facets", [])
         if "positive_facets" in settings and (
             not isinstance(expected_pos, list)

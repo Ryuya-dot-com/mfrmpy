@@ -12,7 +12,7 @@ from .._rubric import selection_rule
 from . import anchor_sensitivity, basic_analysis as basic, engine, interval_reporting, output_qualification, project, rater_dff
 from .desktop_analysis import current_tables as current_tables, saved_pca_hold, pca_axis_holds
 from . import interval_precision, visual_maps as maps
-from .measure_reporting import MeasureReport, fair_scores
+from .measure_reporting import MeasureReport, fair_scores, common_qualifications, REFERENCES
 from . import contrast_intervals, joint_interaction as joint
 from .figure_presentation import DEFAULT_PRESENTATION, figure_note
 from .plot_selection import (
@@ -1055,8 +1055,8 @@ def _information_figure(analysis, *, level=None):
         sem_interior_max = max(sem_interior_max, float(np.percentile(sem, 90)) * 1.35)
         left.plot(eta, info, linewidth=1.5, label=lbl, **maps.curve_style(idx))
         right.plot(eta, sem, linewidth=1.5, label=lbl, **maps.curve_style(idx))
-    left.set(xlabel='Net predictor (logits)', ylabel='Fisher information I(eta)', title='Category information', ylim=(0, None))
-    right.set(xlabel='Net predictor (logits)', ylabel='Conditional SE (logits)', title='Conditional SE = 1 / sqrt(I)', ylim=(0, min(8.0, sem_interior_max)))
+    left.set(xlabel='Net predictor (logits)', ylabel='Fisher information per rating', title='Category information', ylim=(0, None))
+    right.set(xlabel='Net predictor (logits)', ylabel='Single-rating SE (logits)', title='Conditional SE = 1 / sqrt(I)', ylim=(0, min(8.0, sem_interior_max)))
     if len(series_list) > 1:
         left.legend(fontsize=8, frameon=False)
     title_lbl = series_list[0][0] if len(series_list) == 1 else f"PCM · {result['config']['step_facet']} levels"
@@ -1085,7 +1085,7 @@ def _fair_average_figure(analysis, *, facet=None, statistic='FairM', top_n=60):
     if metric not in df.columns or not np.isfinite(pd.to_numeric(df[metric], errors='coerce')).any():
         if metric == 'FairM' and 'FairZ' in df.columns and np.isfinite(pd.to_numeric(df['FairZ'], errors='coerce')).any():
             metric = 'FairZ'
-            fallback_note = 'FairM unavailable (unbounded person mean); displaying zero-reference FairZ.'
+            fallback_note = 'FairM unavailable for this reference. Displaying zero-reference FairZ.'
     df[metric] = pd.to_numeric(df.get(metric, np.nan), errors='coerce')
     reasons = '; '.join(dict.fromkeys(df['StatusReason'].dropna().astype(str).loc[lambda values: values.ne('')]))
     df = df.loc[np.isfinite(df['ObservedAverage']) & np.isfinite(df[metric])].copy()
@@ -1124,7 +1124,10 @@ def _fair_average_figure(analysis, *, facet=None, statistic='FairM', top_n=60):
                             ha='right' if above else 'left', va='center', fontsize=8,
                             bbox=dict(facecolor='white', edgecolor='none', pad=.5),
                             arrowprops=dict(arrowstyle='-', color='#666666', lw=.55, shrinkB=4))
-    ax.set(xlim=(lo - pad, hi + pad), ylim=(lo - pad, hi + pad), xlabel='Observed average score', ylabel=f'Fair average ({metric})')
+    label = f"Fair average ({metric})"
+    if metric == "FairM" and facet == "Person" and result["config"]["model"] == "PCM":
+        label += " · " + REFERENCES[analysis.get("person_reference", "mean_steps")]
+    ax.set(xlim=(lo - pad, hi + pad), ylim=(lo - pad, hi + pad), xlabel="Observed average score", ylabel=label)
     ax.legend(fontsize=8, loc='best', frameon=False)
     fig.suptitle(f'Fair ({metric}) vs observed average' + (f' · {facet}' if facet else ''))
     note = 'Vertical segments show score-scale adjustment for partner-facet context.'
@@ -1235,7 +1238,7 @@ def _residual_qq_figure(analysis):
     q_rows = pd.DataFrame({'Person': ordered.index, 'TheoreticalQuantile': theo, 'SampleQuantile': samp})
     artist = ax.scatter(theo, samp, color=maps.PRIMARY, s=46, alpha=.85, edgecolors='white', linewidths=.6, zorder=3, label=f'Persons (n = {n})')
     maps._record_points(fig, artist, q_rows)
-    ax.set(xlabel='Theoretical N(0, 1) quantile', ylabel='Person residual sum(z) / sqrt(n)', xlim=(lo - .15, hi + .15), ylim=(lo - .15, hi + .15))
+    ax.set(xlabel='Theoretical N(0, 1) quantile', ylabel='One point per person · sum(z) / sqrt(n ratings)', xlim=(lo - .15, hi + .15), ylim=(lo - .15, hi + .15))
     ax.legend(fontsize=8, loc='upper left', frameon=False)
     fig.suptitle('Normal Q-Q of person standardized residuals')
     excl_txt = f' Excluded {n_excluded} boundary/zero-variance observation(s).' if n_excluded else ''
@@ -1678,7 +1681,7 @@ def _drift_network(rows, rater):
     return maps.style_figure(fig)
 
 
-def analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statistic=None, presentation=DEFAULT_PRESENTATION, gd_swap=False, top_n=40, view=None, style='forest', levels=None):
+def analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statistic=None, presentation=DEFAULT_PRESENTATION, gd_swap=False, top_n=40, view=None, style='forest', levels=None, units=None):
     from mfrmpy._core.figure_presentation import matplotlib_figure
     project.require_reportable_input(analysis)
     canonical = KIND_ALIASES.get(str(kind), str(kind))
@@ -1686,6 +1689,8 @@ def analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statisti
         method = analysis.get("result", {}).get("config", {}).get("method")
         statistic = "PostInfit" if canonical in ("pathway", "bubble") and method == "MML" else "Infit"
     view = resolve_view(canonical, level=level, view=view, statistic=statistic, levels=levels, style=style)
+    if units is not None and canonical != "rater_network":
+        raise ValueError("Use units only with rater_network")
     if canonical == "rater_network":
         from mfrmpy.plots import rater_network
         result, _ = _require_mfrm(analysis, canonical)
@@ -1693,27 +1698,36 @@ def analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statisti
         facets = result["config"]["facet_names"]
         if name not in facets:
             raise ValueError("Select the rater facet with facet=")
-        fig = rater_network(result["prep"]["data"], rater=name, score="Score",
-                            units=["Person", *(f for f in facets if f != name)],
+        keys = ["Person", *(f for f in facets if f != name)]
+        if units is not None:
+            keys = [units] if isinstance(units, str) else list(units)
+            if "Person" not in keys or not set(keys) <= {"Person", *facets} - {name}:
+                raise ValueError("Use Person and optional non-rater facets as network units")
+        fig = rater_network(result["prep"]["data"], rater=name, score="Score", units=keys,
                             presentation=presentation)
         return _selection_caption(fig, analysis)
     if pending := pending_output(analysis, canonical):
         raise ValueError(f"Output not computed. Use details = analysis.diagnose(outputs='{pending}'), "
                          "then plot from details.")
     fig = _analysis_figure(analysis, canonical, level=level, index=index, facet=facet, statistic=statistic, gd_swap=gd_swap, top_n=top_n, view=view, style=style, levels=levels, presentation=presentation)
-    return _selection_caption(matplotlib_figure(fig, presentation), analysis)
+    return _selection_caption(matplotlib_figure(fig, presentation), analysis, canonical)
 
 
-def _selection_caption(fig, analysis):
+def _selection_caption(fig, analysis, kind=None):
     # Apply after manuscript styling so the restriction survives a standalone image.
     notice = interval_reporting.selection_notice(analysis)
+    if kind == "interval" and (setting := interval_reporting.mml_context(analysis)):
+        fig._mfrm_caption["notes"][0] = setting + " " + fig._mfrm_caption["notes"][0]
+        header = textwrap.fill(setting, 65)
+        fig.set_figheight(fig.get_figheight() + .17 * (1 + header.count("\n")))
+        fig.axes[0].set_title(header, fontsize=8, parse_math=False)
     if notice:
         fig._mfrm_caption["notes"].insert(0, notice)
         prior = fig._supxlabel.get_text() if fig._supxlabel is not None else ""
         warning = textwrap.fill(notice, max(30, int(fig.get_figwidth() * 13)))
-        fig.supxlabel("\n".join(filter(None, [prior, warning])), fontsize=8, color="#762f13")
-        if fig.get_layout_engine() is None:
-            fig.set_figheight(fig.get_figheight() + .4)
+        fig.supxlabel("\n".join(filter(None, [prior, warning])), fontsize=8, color="#762f13",
+                      parse_math=False)
+        fig.set_figheight(fig.get_figheight() + .18 * (1 + warning.count("\n")))
     return fig
 
 
@@ -1794,7 +1808,8 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
         return _anchor_sensitivity_figure(analysis, view=view, style=style, levels=levels)
     if kind == 'pathway':
         result, diagnostics = _require_mfrm(analysis, kind)
-        return maps.pathway_figure(result, diagnostics, facet=facet, statistic=statistic)
+        return maps.pathway_figure(result, diagnostics, facet=facet, statistic=statistic,
+                                  panels=view == "panels")
     if kind == 'facet':
         return _facet_estimates_figure(analysis, facet=facet, rater_default=False, top_n=top_n)
     if kind == 'rater_severity':
@@ -1931,7 +1946,7 @@ def _analysis_figure(analysis, kind, *, level=None, index=0, facet=None, statist
                                         color=line.get_color(), alpha=.10)
             selected = result['selected_plan']
             ax.scatter([selected[facets[0]]]*2, [selected['G'], selected['Phi']], marker='*', s=130, color='black', label='Selected plan', zorder=5)
-            ax.set(xlabel=facets[0] + ' count', ylabel='Coefficient', ylim=(0, 1.03))
+            ax.set(xlabel=facets[0] + ' count', ylabel='G (relative) and Phi (absolute)', ylim=(0, 1.03))
             ax.legend(fontsize=8, ncols=2)
             if ('multivariate' in result or 'design_study' in result) and not table[['G', 'Phi']].notna().any().any():
                 _empty(ax, 'Coefficients undefined: zero total variance for this target; see retained components.')
@@ -2019,8 +2034,44 @@ def _interval_heading(analysis, settings, *, include_levels):
     return f"{prefix} Intervals for {facet} Coefficients"
 
 
+def _rater_card(analysis, facet, level, style):
+    """Show one qualified measurement vertically. Omit rosters and input settings."""
+    tables = current_tables(analysis, include=lambda title: title == "Measures and Fit")
+    result, _ = _require_mfrm(analysis, "rater card")
+    name = facet if facet is not None else rater_facet(analysis)
+    cfg = result["config"]
+    if not tables or name not in cfg["facet_names"]:
+        raise ValueError("A rater card requires measures and a rater facet. Use facet= to name it")
+    _, measures, note = tables[0]
+    row = measures.loc[measures.Facet.eq(name) & measures.Level.eq(level)]
+    if len(row) != 1:
+        raise ValueError("Choose a single retained rater level")
+    data = result["prep"]["data"]
+    ratings = data.loc[data[name].eq(level)]
+    direction = "higher" if cfg["facet_signs"][name] > 0 else "lower"
+    title = html.escape(f"{name} · {level}")
+    scope = f"{cfg['model']} / {cfg['method']} · {len(ratings):,} ratings from {ratings.Person.nunique():,} people"
+    notice = " ".join(filter(None, (interval_reporting.selection_notice(analysis),
+                                      interval_reporting.mml_context(analysis))))
+    if notice:
+        note = note.removeprefix(notice).strip()
+    table = row.drop(columns=["Facet", "Level"]).T.reset_index()
+    table.columns = ["Measure", "Value"]
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            f'<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<title>{title} | mfrmpy</title><style>{style}</style></head><body>'
+            f'<h1>{title}</h1><p class="method">{scope}</p>'
+            f'<p>Higher coefficients predict {direction} ratings with other terms fixed. '
+            'Use fit statistics to guide review. Ratings on the same work can be dependent. '
+            'Do not infer a difference between raters from this card.</p>'
+            f'<p><strong>{html.escape(notice)}</strong></p>'
+            '<section class="card" tabindex="0" aria-label="Rater measures">'
+            + table.to_html(index=False, escape=True, border=0, na_rep="—")
+            + f'</section><p><em>Note.</em> {html.escape(note)}</p></body></html>')
+
+
 def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=None, statistic=None,
-                presentation=None, language=None, gd_swap=None, plots=None):
+                presentation=None, language=None, gd_swap=None, plots=None, rater=None):
     """Offline HTML with every requested table and explicitly labelled figure."""
     from mfrmpy._core.figure_presentation import REPORT_STYLE, caption_html
     from mfrmpy._core.desktop_i18n import text
@@ -2035,6 +2086,10 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
     if language not in (None, 'en', 'ja'):
         raise ValueError('Reports use English (language must be en or the legacy ja alias)')
     language = 'en'
+    if rater is not None:
+        if plots or pathway_statistic is not None or gd_swap is not None or (pathway_facet and facet is None):
+            raise ValueError("Rater cards accept a facet and rater without plots or plot settings")
+        return _rater_card(analysis, facet, rater, REPORT_STYLE)
     gd_swap = (view.get('gd_swap') == '1') if gd_swap is None else bool(gd_swap)
     tables = current_tables(analysis)
     escape = html.escape
@@ -2061,8 +2116,7 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
                      'JMLE': 'joint maximum likelihood estimation (JMLE)'}.get(method, method)
         parts.append('<p class="method">' + escape(f'{model_name} with {estimator}') + '</p>')
         if method == "MML":
-            origin = result["config"].get("noncenter_facet") or "Person"
-            parts.append('<p>MML location setting · noncenter_facet=' + escape(str(origin)) + '</p>')
+            parts.append('<p>MML location setting · ' + escape(interval_reporting.mml_context(analysis)) + '</p>')
         parts.append('<h2>Limits on comparisons and individual scores</h2>')
         if notice := interval_reporting.selection_notice(analysis):
             parts.append('<p><b>' + escape(notice) + '</b></p>')
@@ -2129,6 +2183,9 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
                                     for key, col in table.items() if col.hasnans})
         else:
             heading = escape(text(title, language))
+        table, shared = common_qualifications(table)
+        if shared:
+            shared = '<p class="scope"><b>All rows</b> · ' + escape(shared.removeprefix("All rows · ")) + '</p>'
         wide = len(table.columns) > 5
         if wide:
             for j, column in enumerate(table.columns, 1):
@@ -2138,7 +2195,7 @@ def report_html(analysis, *, pathway_facet=None, pathway_statistic=None, facet=N
         contents.append(f'<li><a href="#table-{number}">Table {number}. {heading}</a></li>')
         parts.extend([
             f'<div class="result" id="table-{number}"><strong>Table {number}</strong>',
-            '<h2>' + heading + f'</h2><section {section}tabindex="0" aria-label="Table {number}">',
+            '<h2>' + heading + '</h2>' + shared + f'<section {section}tabindex="0" aria-label="Table {number}">',
             table.to_html(index=False, escape=True, border=0, formatters={"IntervalLevel": str}),
             '</section><p><em>Note.</em> ' + escape(text(note, language)) + '</p></div>',
         ])

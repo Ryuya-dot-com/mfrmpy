@@ -8,6 +8,35 @@ from .._rubric import selection_rule
 from . import pair_review, contrast_intervals, interval_precision, mml_support, output_qualification, structural_intervals as intervals
 
 
+def mml_context(analysis):
+    """Describe the resolved identification, including pre-provenance archives."""
+    cfg = analysis.get("result", {}).get("config", {})
+    if cfg.get("method") != "MML":
+        return ""
+    fit = analysis["fit_settings"]
+    request = analysis.get("mml_origin_request")
+    origin = cfg.get("noncenter_facet") or "Person"
+    choice = ("request not recorded" if request is None else
+              "automatic" if request["facet"] is None else "specified")
+    if request and request["facet"] and origin != "Person" and request["facet"].strip() != origin:
+        choice = "resolved from Person under anchors"
+    mean = "estimated" if fit.get("population_mean") == "estimate" or cfg.get("population_formula") else "fixed at 0"
+    sd = ("estimated" if cfg.get("estimate_population_sd") else
+          f"fixed at {cfg.get('population_prior_sd', 1.):g}")
+    note = f"Normal population, mean {mean}, SD {sd}. noncenter_facet={origin} ({choice})."
+    if request and request["mean"] != "auto":
+        note += f" population_mean={request['mean']}."
+    if fit.get("anchors") or fit.get("group_anchors"):
+        return note + " Conditional on the supplied anchor constraints."
+    if fit.get("dummy_facets"):
+        return note + " Dummy facet effects fixed at zero."
+    if origin == "Person":
+        note += " All facet sums fixed at zero. This also constrains the overall score level."
+    else:
+        note += f" The {origin} sum is free. Other facet sums are zero."
+    return note
+
+
 def selection_notice(analysis):
     """State the scope of retained diagnostics even when a comparison is withheld."""
     rule = selection_rule(analysis.get("rating_selection"), False)
@@ -16,7 +45,12 @@ def selection_notice(analysis):
     reason = {"score_selection": "Score-based selection",
               "fixed_quota": "Fixed-quota selection",
               "selection_unconfirmed": "Unknown selection"}[rule]
-    return f"{reason} for second ratings. Diagnostics only. Do not infer population differences."
+    notice = f"{reason} for second ratings. Diagnostics only. Do not infer population differences."
+    if check := analysis.get("selection_review"):
+        notice += (f" Initial ledger matched ({check['first']} then {check['second']}): "
+                   f"{check['selected']}/{check['works']} second readings, "
+                   f"{check['zero']} with zero inclusion probability. Intervals remain withheld.")
+    return notice
 
 
 def interval_text(lower, upper):

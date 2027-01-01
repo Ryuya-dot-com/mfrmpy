@@ -82,6 +82,17 @@ def test_free_origin_matches_independent_tam_fit_and_replay(tmp_path, monkeypatc
         assert a.summary().set_index("Field").at["NoncenterFacet", "Value"] == origin
         assert "noncenter_facet=" + origin in str(a)
         assert "noncenter_facet=" + origin in a.report("text")
+        context = a.summary().set_index("Field").at["MMLConstraints", "Value"]
+        assert ("specified" if options else "automatic") in context
+        assert "mean fixed at 0, SD fixed at 1" in context
+        assert ("All facet sums fixed" if options else "r sum is free") in context
+        assert context in a.tables("intervals")[0][2]
+        restored = reopen(a, tmp_path, monkeypatch)
+        assert context in restored.report("text", kind="intervals")
+        reverse = a.diagnose(outputs=(), interval_requests=[dict(facet="r", difference=("B", "A"))])
+        rev = reverse.tables("intervals")[-1][1].iloc[-1]
+        np.testing.assert_allclose([rev.Estimate, rev.Lower, rev.Upper],
+                                   [-row.Estimate, -row.Upper, -row.Lower], atol=1e-7)
         assert row.Estimate == pytest.approx(expected, abs=6e-5)
         assert a["result"]["summary"].LogLik.item() == pytest.approx(ll, abs=1e-6)
         assert row.Upper < 0 if not options else row.Lower > 0

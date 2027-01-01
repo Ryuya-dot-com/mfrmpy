@@ -2,6 +2,18 @@
 
 ## 0.5.0 development preview
 
+### 0.5.0.dev70
+
+- [Check MML constraints, PCM weights and second readings](docs/python_library.md#compare-references-and-verify-second-readings).
+  Retain the requested MML location choice on new fits. Old projects keep
+  the resolved constraints. No fitting or selection defaults changed.
+- Analysis.with_fair_average selects a person score reference.
+  Analysis.with_selection_ledger checks a two-reader allocation without
+  lifting holds. Both return a saveable analysis without refitting.
+- Count shared people or works in a network, split Pathway maps by facet,
+  and use a single-rater HTML card. Shared qualifications appear together
+  in HTML and explained editable tables. Numerical exports keep all fields.
+
 ### 0.5.0.dev69
 
 - [Read person Fair Averages on the Wright map](docs/python_library.md#read-the-person-histogram-on-a-wright-map).

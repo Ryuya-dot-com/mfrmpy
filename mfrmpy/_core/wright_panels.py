@@ -158,6 +158,9 @@ def panels(analysis, *, metric=None, facet=None, levels=None, offsets=None):
         cues.append(f"Dotted lines show step offsets for {offsets[1]}.")
     if metric:
         reference = "fitted means" if metric=="FairM" else "zero"
+        if cfg["model"] == "PCM":
+            reference += (" · equal weights" if metric == "FairM" and analysis.get("person_reference") == "equal"
+                          else " · mean steps")
         cues.append(f"Fair Average ({metric}) bands show rounded expected scores with other facets at {reference}.")
     if any(not dense and part.show_interval.any() for _, part, dense in annotations):
         cues.append("Vertical lines show individual 95% screening intervals. Use a contrast to assess differences.")

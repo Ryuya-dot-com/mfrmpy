@@ -348,6 +348,61 @@ def audit_double_ratings(plan: pd.DataFrame | dict, scores: pd.DataFrame, *, wor
                 retention_recorded=retained is not None, symmetric_retention_verified=False)
 
 
+def check_first_marks(analysis, ledger, rater, first, second):
+    """Reconcile a separate ledger against all fitted cells, including single ratings."""
+    rule = analysis.get("rating_selection")
+    if rule not in ("score", "quota", "unknown") or "result" not in analysis:
+        raise ValueError("Declare selection='score', 'quota' or 'unknown' at fit time before ledger review")
+    res, fit = analysis["result"], analysis["fit_settings"]
+    data = res["prep"]["data"]
+    if (rater not in fit["facet_cols"] or not all(map(_label, (first, second))) or first == second
+            or set(data[rater].astype(str)) != {first, second}):
+        raise ValueError("Specify the two fitted raters in initial and second reading order")
+    other = [f for f in fit["facet_cols"] if f != rater]
+    keys = [fit["person_col"], *other]
+    _columns(ledger, *keys, "FirstScore", "DoubleScore", "InclusionProbability")
+    if ledger[keys].isna().any().any():
+        raise ValueError("Missing initial ledger IDs")
+    if "FirstRater" in ledger and not ledger.FirstRater.eq(first).fillna(False).all():
+        raise ValueError("FirstRater disagrees with the initial reader")
+    if "SecondRater" in ledger and not ledger.SecondRater.eq(second).fillna(False).all():
+        raise ValueError("SecondRater disagrees with the second reader")
+    source = ["Person", *other]
+    if data.duplicated([*source, rater]).any():
+        raise ValueError("Repeated readings require a unique work and occasion key")
+    wide = data.pivot(index=source, columns=rater, values="Score")[[first, second]]
+    wide.columns = ["Initial", "FollowUp"]
+    ids = ledger[keys].astype(str).apply(lambda col: col.str.strip())
+    index = pd.MultiIndex.from_frame(ids) if other else pd.Index(ids.iloc[:, 0])
+    if (not index.is_unique or len(index) != len(wide) or not wide.index.isin(index).all()
+            or wide.Initial.isna().any()):
+        raise ValueError("Require exactly one initial record per fitted work, including all unselected works")
+    plan = ledger[["FirstScore", "DoubleScore", "InclusionProbability"]].copy()
+    if any(isinstance(value, (bool, np.bool_)) for col in ("FirstScore", "InclusionProbability")
+           for value in plan[col]):
+        raise ValueError("Use numeric scores and probabilities")
+    plan.index = index
+    plan = plan.reindex(wide.index).reset_index(drop=True)
+    plan["Work"] = wide["Work"] = [str(i) for i in range(len(plan))]
+    original = (analysis.get("rating_scale") or {}).get("rating_levels")
+    levels = original or list(range(fit["rating_min"], fit["rating_max"]+1))
+    if original:
+        for col in ("Initial", "FollowUp"):
+            wide[col] = wide[col].map(dict(enumerate(original)))
+    audit = audit_double_ratings(plan, wide.reset_index(drop=True), work="Work",
+                                 difference=("Initial", "FollowUp"), first="Initial",
+                                 first_score="FirstScore", selection=rule, rating_levels=levels)
+    problems = set(audit["selection_issues"]) - {"zero_probability"}
+    prob = pd.to_numeric(plan.InclusionProbability)
+    if rule == "score" and prob.groupby(wide.Initial.reset_index(drop=True)).nunique().gt(1).any():
+        problems.add("inconsistent_score_rule")
+    if problems or audit["selected"] != audit["retained"]:
+        raise ValueError("Check first marks, inclusion probabilities and actual second readings: "
+                         + ", ".join(sorted(problems or {"missing_second_rating"})))
+    return dict(rater=rater, first=first, second=second, selection=rule, works=len(plan),
+                selected=audit["selected"], zero=int(pd.to_numeric(plan.InclusionProbability).eq(0).sum()))
+
+
 def _log_multiplicities(x, m, n, k):
     """Log choose(m,x) choose(n,k-x), up to an additive constant."""
     return -sum(gammaln(v+1) for v in (x, m-x, k-x, n-k+x))

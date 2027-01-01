@@ -11,7 +11,7 @@ import re
 import numpy as np
 import pandas as pd
 
-from ._core import bias_analysis, contrast_intervals, interval_reporting, rater_dff
+from ._core import bias_analysis, contrast_intervals, interval_reporting, measure_reporting, rater_dff
 from ._core.basic_analysis import qualification_snapshot
 from ._core.figure_presentation import DEFAULT_PRESENTATION, mode
 from ._core.measure_reporting import PERSON_TITLE
@@ -331,6 +331,10 @@ def _panels(tables, context, analysis=None, *, compact=False) -> Iterator[_Panel
                          rows, [False, True, True, True, False, False], [.17, .12, .10, .16, .23, .22],
                          context + " " + _plain(note) + " Full precision, weights and diagnostic fields are in the CSV export.")
             continue
+        if compact:
+            frame, shared = measure_reporting.common_qualifications(frame)
+        else:
+            shared = ""
         ncol = len(frame.columns)
         if not ncol:
             continue
@@ -365,7 +369,7 @@ def _panels(tables, context, analysis=None, *, compact=False) -> Iterator[_Panel
             widths = [.68 / len(weights) + .32 * w / sum(weights) for w in weights]
             if len(weights) <= 3:
                 widths = [w / sum(weights) for w in weights]
-            notes = [context, _plain(note) if note else ""]
+            notes = [context, _plain(shared), _plain(note) if note else ""]
             if not rows:
                 notes.append("No rows were retained.")
             if any("—" in row for row in rows):
@@ -390,16 +394,20 @@ def table_bytes(analysis, kind, format, *, presentation=DEFAULT_PRESENTATION):
         elif state["screening_block_reason"]:
             context += " Screening withheld. " + str(state["screening_block_reason"])
     panels = _panels(tables, _plain(context), analysis, compact=explained)
-    if notice := interval_reporting.selection_notice(analysis):
+    notice = " ".join(filter(None, (interval_reporting.selection_notice(analysis),
+                                   interval_reporting.mml_context(analysis),
+                                   measure_reporting.fair_reference_note(analysis)
+                                   if any("FairM" in frame for _, frame, _ in tables) else "")))
+    if notice:
         # Custom panels (e.g. bias and DFF) build their own notes. The warning
         # must also be visible in manuscript output, not just in metadata.
-        panels = _selection_panels(panels, notice)
+        panels = _qualification_panels(panels, notice)
     if format == "docx":
         return _word(panels, analysis["analysis_id"], explained)
     return _latex(panels, analysis["analysis_id"], explained).encode("utf-8")
 
 
-def _selection_panels(panels, notice):
+def _qualification_panels(panels, notice):
     for panel in panels:
         if notice not in panel.note:
             panel.note = notice + " " + panel.note

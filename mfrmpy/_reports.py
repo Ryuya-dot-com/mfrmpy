@@ -9,7 +9,7 @@ import zipfile
 
 import pandas as pd
 
-from mfrmpy._core import basic_analysis, exports
+from mfrmpy._core import basic_analysis, exports, interval_reporting
 from ._core.plot_selection import plot_requests
 from ._core.table_selection import table_kind
 from ._csv_export import write_csv
@@ -62,7 +62,7 @@ def render_text(analysis, qualified_tables):
         "Method: " + _plain(config.get("method", analysis.get("gd_analysis", {}).get("settings", {}).get("method", "anova"))),
     ]
     if config.get("method") == "MML":
-        lines.append("MML location setting · noncenter_facet=" + _plain(config.get("noncenter_facet") or "Person"))
+        lines.append("MML location setting · " + _plain(interval_reporting.mml_context(analysis)))
     if "facets_xtreme" in config:
         lines.append(f"FACETS-style person scoring with Xtreme = {config['facets_xtreme']:g}")
     qualification_fields = ("optimizer_terminated", "identifiability_state", "run_state",
@@ -163,6 +163,7 @@ def write_bundle(analysis, path, *, kind, plots):
             manifest = dict(
                 PackageVersion=__version__, AnalysisID=analysis["analysis_id"],
                 ContentFingerprint=analysis["content_fingerprint"], Files=records,
+                MMLConstraints=interval_reporting.mml_context(analysis),
                 RatingSelection=analysis.get("rating_selection") or "",
                 Scope="Qualified reporting outputs; no .mfrm project. Plot options and captions describe each figure's scope.",
             )

@@ -269,7 +269,7 @@ def _output_names(outputs):
     return names
 
 
-def _finish_analysis(result, data, settings, progress, *, outputs=None, rating_scale=None, selection=None):
+def _finish_analysis(result, data, settings, progress, *, outputs=None, rating_scale=None, selection=None, origin=None):
     compute_pca = bool(settings.get("compute_pca", False))
     umean = float(settings.get("umean", 0.0))
     uscale = float(settings.get("uscale", 1.0))
@@ -297,6 +297,8 @@ def _finish_analysis(result, data, settings, progress, *, outputs=None, rating_s
         "scope": {"includes_input": True, "optimizer_checkpoint": False,
                   "pca": compute_pca, "marginal_fit": False, "bias_refits": False},
     }
+    if origin is not None:
+        analysis["mml_origin_request"] = origin
     if rating_scale or selection is not None:
         analysis.update(rating_scale=rating_scale, rating_selection=selection)
     if outputs is not None:
@@ -305,16 +307,18 @@ def _finish_analysis(result, data, settings, progress, *, outputs=None, rating_s
         analysis["scope"]["pca"] = False
     analysis["content_fingerprint"] = project.content_fingerprint(analysis)
     requested = outputs if outputs is not None else standard_outputs(settings)
-    return complete_analysis(analysis, outputs=requested, progress=progress)
+    return complete_analysis(analysis, outputs=requested, progress=progress,
+                             _computed_fingerprint=analysis["content_fingerprint"])
 
 
-def complete_analysis(analysis, *, outputs=("measures", "agreement", "scorefile"), progress=None):
+def complete_analysis(analysis, *, outputs=("measures", "agreement", "scorefile"), progress=None,
+                      _computed_fingerprint=None):
     """Add selected outputs without refitting or changing the source archive.
 
     Work on a new envelope so a failed diagnostic leaves the fitted source
     available for saving and retry. Large retained input arrays are shared.
     """
-    project.validate_analysis(analysis)
+    project.validate_analysis(analysis, _computed_fingerprint=_computed_fingerprint)
     project.require_reportable_input(analysis)
     if "result" not in analysis:
         raise ValueError("Diagnostics require an MFRM fit")
@@ -669,7 +673,9 @@ def run_basic_analysis(data, *, person_col, facet_cols, score_col, rating_min, r
         settings["facets_xtreme"] = result["config"]["facets_xtreme"] = facets_xtreme
         result["facets_scores"] = facets_scoring.score(result, qualification_snapshot(result))
     return _finish_analysis(result, original, settings, progress, outputs=outputs,
-                            rating_scale=_rating_scale, selection=_selection)
+                            rating_scale=_rating_scale, selection=_selection,
+                            origin=(dict(facet=noncenter_facet, mean=population_mean)
+                                    if method == "MML" else None))
 
 
 def current_tables(analysis, *, extended: bool = False, include=None, _validated=False, _measures=None):

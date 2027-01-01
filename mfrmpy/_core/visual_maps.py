@@ -468,6 +468,9 @@ def person_histogram(ax, persons, analysis, edges):
         bar.outline.set_visible(False)
         cax.tick_params(labelsize=8, length=2, color="#607789")
         label = "Fair Average" + (" (ordinal stage)" if (analysis.get("rating_scale") or {}).get("rating_levels") else "")
+        if cfg.get("model") == "PCM":
+            from .measure_reporting import REFERENCES
+            label += "\n" + REFERENCES[analysis.get("person_reference", "mean_steps")]
         bar.set_label(label, fontsize=9, labelpad=2)
         note = ("Each tile represents one person. Colour shows FairM, the expected rating "
                 "with the other facets at their fitted means.")
@@ -551,7 +554,7 @@ def wright_figure(result, *, analysis=None, steps=()):
     return figure
 
 
-def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_range=(0.70, 1.30)):
+def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_range=(0.70, 1.30), panels=False):
     from matplotlib.figure import Figure
     from mfrmpy._core import decision_stability, engine
 
@@ -560,26 +563,46 @@ def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_r
     frame = pathway_map_values(diagnostics, statistic, result=result)
     if facet is not None:
         frame = frame.loc[frame["Facet"].eq(facet)]
-    figure = Figure(figsize=(9, 4.8), layout="constrained")
-    axes = figure.subplots()
-    for x in ((-2.0, 2.0) if is_zstd else (lo_b, hi_b)):
-        axes.axvline(x, linestyle="--", linewidth=.9, color="#8a98a7")
-    axes.axvline(0 if is_zstd else 1, linestyle=":", linewidth=.8, color="#9aa8b5")
-    order = list(dict.fromkeys([*result.get("config", {}).get("facet_names", []), "Person", *frame["Facet"].unique()]))
-    for index, name in enumerate(order):
+    if panels and facet is not None:
+        raise ValueError("Choose one facet or separate panels for all facets")
+    order = list(dict.fromkeys([*result["config"]["facet_names"], "Person", *frame["Facet"].unique()]))
+    names = [name for name in order if frame.Facet.eq(name).any()]
+    count = len(names) if panels and names else 1
+    cols = min(count, 3 if count != 4 else 2)
+    rows_n = (count + cols - 1) // cols
+    size = (4.5*cols, 3.4*rows_n) if count > 1 else (9, 4.8)
+    figure = Figure(figsize=size, layout="constrained")
+    grid = figure.subplots(rows_n, cols, squeeze=False, sharex=True, sharey=True).ravel()
+    for ax in grid[count:]:
+        ax.remove()
+    for axes in grid[:count]:
+        for x in ((-2.0, 2.0) if is_zstd else (lo_b, hi_b)):
+            axes.axvline(x, linestyle="--", linewidth=.9, color="#8a98a7")
+        axes.axvline(0 if is_zstd else 1, linestyle=":", linewidth=.8, color="#9aa8b5")
+    for pos, name in enumerate(names):
+        axes = grid[pos if panels else 0]
         rows = frame.loc[frame["Facet"].eq(name)]
-        if rows.empty:
-            continue
+        if panels:
+            axes.set_title(str(name), fontsize=10, parse_math=False)
+        index = order.index(name)
         artist = axes.scatter(rows[statistic], rows["Estimate"], s=62,
                               color=COLORS[index % len(COLORS)], marker=MARKERS[index % len(MARKERS)], alpha=.88,
                               edgecolors="white", linewidths=.7, zorder=3, label=str(name))
         _record_points(figure, artist, rows)
-        if len(frame) <= 12:
-            labels = _map_labels(rows.Level, 20)
+        if len(rows if panels else frame) <= 12:
+            if panels:
+                rows = rows.sort_values("Estimate", kind="stable")
+            labels = _map_labels(rows.Level, 12 if panels else 20)
             for number, (_, row) in enumerate(rows.iterrows()):
-                axes.annotate(labels[number],
-                              (row[statistic], row["Estimate"]),
-                              xytext=(7, 7 if number % 2 == 0 else -13), textcoords="offset points", fontsize=8, parse_math=False)
+                point = (row[statistic], row["Estimate"])
+                if panels:
+                    y = .5 if len(rows) == 1 else .14 + .72*number/(len(rows)-1)
+                    axes.annotate(labels[number], point, xytext=(.98, y), textcoords="axes fraction",
+                                  fontsize=8, ha="right", va="center", parse_math=False,
+                                  arrowprops=dict(arrowstyle="-", color="#748696", lw=.6, shrinkB=5))
+                else:
+                    axes.annotate(labels[number], point, xytext=(7, 7 if number % 2 == 0 else -13),
+                                  textcoords="offset points", fontsize=8, parse_math=False)
     raw_measures = diagnostics.get("measures")
     guard_detail = fit_reference_note(result, statistic, raw_measures)
     if isinstance(raw_measures, pd.DataFrame) and not raw_measures.empty:
@@ -599,8 +622,14 @@ def pathway_figure(result, diagnostics, *, facet=None, statistic="Infit", mnsq_r
     else:
         axes.set_xlim(*pathway_axis_range(frame, statistic))
         axes.margins(y=.22)
-        axes.legend(loc="best", frameon=False, fontsize=9)
-    axes.set(xlabel=f"Approximate {stat_base} ZSTD" if is_zstd else f"{stat_base} MnSq", ylabel="Measure (logits)")
+        if not panels:
+            axes.legend(loc="best", frameon=False, fontsize=9)
+    for i, ax in enumerate(grid[:count]):
+        if i + cols >= count:
+            ax.set_xlabel(f"Approximate {stat_base} ZSTD" if is_zstd else f"{stat_base} MnSq")
+            ax.tick_params(labelbottom=True)
+        if i % cols == 0:
+            ax.set_ylabel("Measure (logits)")
     if is_zstd:
         axes.text(.02, .98, "±2: reference only", va="top", fontsize=9, color="#526274", transform=axes.transAxes)
     title = "Pathway map" + (f" · {facet}" if facet else "")

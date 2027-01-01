@@ -20,7 +20,7 @@ GD = dict(object_facet="Work", random_facets=["Rater"])
 
 
 def test_public_result_methods_have_no_module_aliases():
-    methods = {"jmle_bias_check", "diagnose", "category_design", "with_rater_dff", "with_anchor_sensitivity",
+    methods = {"with_fair_average", "with_selection_ledger", "jmle_bias_check", "diagnose", "category_design", "with_rater_dff", "with_anchor_sensitivity",
                "summary", "tables", "plot", "save", "report", "export"}
     assert {k for k, v in vars(mf.Analysis).items() if not k.startswith("_") and callable(v)} == methods
     removed = {"analyze", "check_presentation_order", "report_text", "report_html", "export_csv", "export_out",

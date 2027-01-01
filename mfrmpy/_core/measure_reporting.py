@@ -154,6 +154,77 @@ class MeasureReport:
         return q.loc[keep].copy()
 
 
+REFERENCES = {"mean_steps": "Mean steps", "equal": "Equal weights", "observed": "Own mix"}
+
+
+def common_qualifications(table):
+    """Move shared annotations once. Keep varying reasons and numerical values in place."""
+    fields = {"FitStatus", "FitReason", "Basis", "SEUse", "CIUse", "SavedSE_Status",
+              "Use", "StatusReason", "ExpectationBasis", "Calculation", "SavedReasonCode",
+              "SupportsFormalInference", "FairMStatus", "FairZStatus"}
+    if len(table) < 2:
+        return table, ""
+    keys = [key for key in table if key in fields and table[key].nunique(dropna=False) == 1
+            and pd.notna(table[key].iloc[0]) and str(table[key].iloc[0]).strip()]
+    if not keys or len(keys) == len(table.columns):
+        return table, ""
+    notes = " · ".join(f"{key} = {table[key].iloc[0]}" for key in keys)
+    return table.drop(columns=keys), "All rows · " + notes
+
+
+def fair_reference_note(analysis):
+    cfg = analysis.get("result", {}).get("config", {})
+    if cfg.get("model") != "PCM":
+        return ""
+    ref = analysis.get("person_reference", "mean_steps")
+    rule = {"mean_steps": "use the mean steps before predicting",
+            "equal": "average expected scores equally over step owners",
+            "observed": "weight expected scores by each person's retained ratings per step owner"}[ref]
+    caution = " The mix can differ between people. Do not use it as a common rubric." if ref == "observed" else ""
+    return f"Person FairM ({cfg['step_facet']}): {rule}." + caution
+
+
+def _mix_scores(analysis, frame, available):
+    """Apply only to reportable person rows. Keep non-person and zero references intact."""
+    result = analysis["result"]
+    cfg = result["config"]
+    name = cfg["step_facet"]
+    means, steps, average, _ = engine.fair_reference(result)
+    theta = (result["params"]["theta"] if cfg["method"] == "JMLE" else
+             result["facets"]["person"].Estimate.to_numpy())
+    person = pd.Series(theta, index=result["prep"]["levels"]["Person"])
+    eta = frame.Level.map(person).to_numpy(float) + sum(cfg["facet_signs"][k]*v for k, v in means.items())
+    grades = np.arange(cfg["rating_min"], cfg["rating_max"]+1)
+    original = (analysis.get("rating_scale") or {}).get("rating_levels")
+    units = {"FairM": grades}
+    if original is not None:
+        units["RawFairM"] = np.asarray(original)
+    # Avoid a person × owner × category cube. Accumulate one owner at a time.
+    data = result["prep"]["data"]
+    ids = frame.Level.astype(str)
+    counts = data.groupby(["Person", name], observed=True).size()
+    total = ids.map(counts.groupby(level=0).sum()).to_numpy(float)
+    if not np.isfinite(steps).all() or not (total > 0).all():
+        raise ValueError("A finite step set and retained counts are required for every person")
+    probabilities = engine.category_prob_rsm(eta, average)
+    equal = np.zeros_like(probabilities)
+    own = np.zeros_like(probabilities)
+    for level, step in zip(result["prep"]["levels"][name], steps, strict=True):
+        p = engine.category_prob_rsm(eta, step)
+        equal += p / len(steps)
+        weights = counts.reindex(pd.MultiIndex.from_arrays([ids, [level]*len(ids)]), fill_value=0)
+        own += p * (weights.to_numpy()/total)[:, None]
+    for key, values in units.items():
+        ok = available & frame[key].notna()
+        if not np.allclose(frame.loc[ok, key].to_numpy(float), (probabilities @ values)[ok], rtol=0, atol=1e-8):
+            raise ValueError("Retained FairM and fitted step reference disagree")
+        frame[key + "MeanSteps"] = frame[key].where(ok)
+        frame[key + "Equal"] = np.where(ok, equal @ values, np.nan)
+        frame[key + "ObservedMix"] = np.where(ok, own @ values, np.nan)
+        suffix = {"equal": "Equal", "observed": "ObservedMix"}[analysis["person_reference"]]
+        frame[key] = frame[key + suffix]
+
+
 def fair_scores(analysis) -> pd.DataFrame | None:
     """Qualify retained score predictions without recalculating diagnostics."""
     retained = analysis.get("report_tables", {})
@@ -203,6 +274,17 @@ def fair_scores(analysis) -> pd.DataFrame | None:
         if block:
             frame["StatusReason"] = block
         frame["SupportsFormalInference"] = False
+        if facet == "Person" and analysis.get("person_reference", "mean_steps") != "mean_steps":
+            ok = frame.FairMStatus.eq("point_only")
+            if audit["unbounded_step_owners"]:
+                for column in ("FairM", "RawFairM"):
+                    if column in frame:
+                        frame.loc[ok, column] = np.nan
+                frame.loc[ok, "FairMStatus"] = "unavailable_reference"
+                frame.loc[ok, "StatusReason"] = "An unbounded step owner prevents a finite reference mix"
+            elif ok.any():
+                _mix_scores(analysis, frame, ok)
+            frame["PersonReference"] = analysis["person_reference"]
         frames.append(frame)
     return pd.concat(frames, ignore_index=True)
 
@@ -325,6 +407,12 @@ def fair_average_table(scores, config):
         "Boundary and calibration holds are retained. No fair-score SE or interval is implemented; logit SEs cannot be reused. "
         "Do not subtract predictions to replace a withheld comparison or use them as final grades."
     )
+    if "PersonReference" in scores:
+        note = note.replace("These are predictions at reference locations, not averages of predictions. ", "")
+        note = note.replace("or mean thresholds for other targets.",
+                            "or mean thresholds for other nonperson targets and FairZ. "
+                            "Person FairMMeanSteps uses mean thresholds, FairMEqual averages "
+                            "predictions equally, and FairMObservedMix weights them by retained rating counts.")
     if config.get("method") == "MML" and any(
             s.get("absolute_origin_identified") for s in config["facet_specs"].values()):
         note = "Exploratory predictions conditional on supplied anchors. Calibration uncertainty excluded. " + note
@@ -395,8 +483,21 @@ def fair_cuts(analysis, metric, persons):
     result = analysis["result"]
     cfg = result["config"]
     low, high = cfg["rating_min"], cfg["rating_max"]
-    means, _, steps, _ = engine.fair_reference(result)
+    means, owners, steps, _ = engine.fair_reference(result)
     shift = sum(cfg["facet_signs"][key] * value for key, value in means.items()) if metric == "FairM" else 0.
+    if metric == "FairM" and analysis.get("person_reference", "mean_steps") != "mean_steps":
+        if analysis["person_reference"] == "observed":
+            raise ValueError("Person-specific weights have no common bands. Use the Wright histogram instead.")
+        from scipy.optimize import brentq
+
+        def expected(x):
+            return np.mean([engine.category_prob_rsm(np.atleast_1d(x), row) @ np.arange(low, high+1)
+                            for row in owners], axis=0)
+
+        if not np.allclose(expected(persons.Estimate.to_numpy()+shift), values, atol=1e-8, rtol=0):
+            raise ValueError("Equal-weight predictions disagree with the saved reference")
+        limit = np.max(np.abs(owners)) + 50
+        return np.array([brentq(lambda x: expected(x)[0]-k-.5, -limit, limit)-shift for k in range(low, high)])
     predicted = engine.category_prob_rsm(persons.Estimate.to_numpy() + shift, steps) @ np.arange(low, high+1)
     if not np.allclose(predicted, values, atol=1e-8, rtol=0):
         raise ValueError(f"The saved {metric} scores disagree with the fitted reference. Review the measures.")

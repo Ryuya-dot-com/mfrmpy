@@ -124,7 +124,7 @@ class Analysis(dict):
                  ", ".join(f"{f} ({len(cfg['facet_levels'][f])})" for f in cfg["facet_names"])]
         lines[0] += f" · mfrmpy {self['source'].get('mfrmpy_version', 'unknown')}"
         if cfg["method"] == "MML":
-            lines.append(f"MML location setting · noncenter_facet={cfg.get('noncenter_facet') or 'Person'}")
+            lines.append("MML location setting · " + interval_reporting.mml_context(self))
         if cfg["method"] in {"JMLE", "MML"} and (counts := record_lengths(result["prep"]["data"])):
             caution = ("Short records can bias JMLE contrasts. Check the population assumption before choosing MML."
                        if cfg["method"] == "JMLE" else
@@ -215,6 +215,45 @@ class Analysis(dict):
         before fitting. Saving never strips fields from an existing analysis.
         """
         project.save_project(path, self, compress=compress, include_extra_data=include_extra_data)
+
+    def with_selection_ledger(self, ledger, *, rater, first, second):
+        """Check all initial marks, decisions and second readings without releasing intervals.
+
+        Use the person and remaining facet columns plus FirstScore, DoubleScore
+        and InclusionProbability. Supply a separate ledger including unselected
+        works. Only the counts and reading order are retained, not extra columns.
+        """
+        from ._double import check_first_marks
+        project.validate_analysis(self)
+        project.require_reportable_input(self)
+        check = check_first_marks(self, ledger, rater, first, second)
+        out = Analysis(self, selection_review=check)
+        out["content_fingerprint"] = project.content_fingerprint(out)
+        return out
+
+    def with_fair_average(self, reference):
+        """Return a person FairM view. Choose mean_steps, equal, or observed.
+
+        For PCM, equal averages the predictions across all step owners. Observed
+        weights them by this person's retained counts, including repeated ratings.
+        Neither changes the fitted locations, FairZ or non-person predictions.
+        """
+        project.validate_analysis(self)
+        project.require_reportable_input(self)
+        cfg = self.get("result", {}).get("config", {})
+        if not isinstance(reference, str) or reference not in measure_reporting.REFERENCES:
+            raise ValueError("Choose mean_steps, equal or observed")
+        if not self.get("report_tables") or not cfg:
+            raise ValueError("Request measures with diagnose(outputs='measures') first")
+        if reference != "mean_steps" and "anchor_calibration" in self:
+            raise ValueError("Propagated calibration uncertainty requires the original mean_steps reference")
+        out = Analysis(self)
+        if cfg["model"] == "PCM" and reference != "mean_steps":
+            out["person_reference"] = reference
+        else:
+            out.pop("person_reference", None)
+        out["content_fingerprint"] = project.content_fingerprint(out)
+        return out
 
     def with_anchor_sensitivity(self, *, rater, difference, scenarios, intervals=False,
                                 important_difference=None, occasion=None):
@@ -316,6 +355,12 @@ class Analysis(dict):
             inventory.extend([("AnchorCalibration", entry["status"]), ("CalibrationSource", entry["source"]),
                               ("CalibrationMethod", entry["method"]), ("CalibrationInput", entry["mode"]),
                               ("CalibrationRefits", str(entry["refits"])), ("CalibrationHold", entry["reason"])])
+        if reference := measure_reporting.fair_reference_note(self):
+            inventory.append(("PersonFairM", reference))
+        if context := interval_reporting.mml_context(self):
+            inventory.append(("MMLConstraints", context))
+        if self.get("selection_review"):
+            inventory.append(("SelectionReview", interval_reporting.selection_notice(self)))
         if rule := self.get("rating_selection"):
             inventory.append(("RatingSelection", rule))
         if avail_plots:
@@ -490,7 +535,7 @@ class Analysis(dict):
     @jmle_boundary.reuse_calibration_rank
     def plot(self, kind=None, *, level=None, index=0, facet=None,
              statistic=None, presentation=_DEFAULT_PRESENTATION, gd_swap=False, top_n=40,
-             view=None, style="forest", levels=None):
+             view=None, style="forest", levels=None, units=None):
         """Return a Matplotlib Figure; install the ``figures`` extra first.
 
         The default ``presentation="manuscript"`` leaves the overall title and
@@ -498,9 +543,10 @@ class Analysis(dict):
         for a title and brief reading cues, or add your own title with
         ``figure.suptitle(...)``. HTML keeps longer notes under Figure notes.
         The rater_network plot counts distinct shared combinations of Person
-        and all other facets. Use facet= for a custom rater column. For drift,
+        and all other facets. Set units=["Person", "Task"] to count works
+        keyed by those columns. Use facet= for a custom rater column. For drift,
         view="network" adds the state and observation model to the timeline.
-        The pathway x-axis defaults to Infit mean square. Residual PCA
+        Pathway maps support view="panels" to separate facets. Residual PCA
         loadings use a correlation circle when possible (view="pc1" for
         the signed first axis). Bias and joint panels display individual
         cells. Use view="heatmap" for bias or style="halfeye" for joint.
@@ -531,7 +577,7 @@ class Analysis(dict):
         For a Wright map, ``view="panels"`` separates facets at a fixed width.
         Use ``statistic="FairM"`` or ``"FairZ"`` for rounded expected-score bands,
         and ``facet="Rater", levels=["A", "B"]`` for a separate detail panel.
-        These bands use the person reference, with mean steps for PCM.
+        Common bands require the same reference for all people.
         ``anchor_sensitivity`` defaults to a colored forest of the selected levels.
         Choose ``view="difference"`` for the retained contrast, ``style="halfeye"``
         for a labelled normal approximation, or ``levels=[...]`` for other levels.
@@ -545,12 +591,13 @@ class Analysis(dict):
         from mfrmpy._core.desktop_outputs import analysis_figure
         return analysis_figure(self, kind, level=level, index=index, facet=facet,
                                statistic=statistic, presentation=presentation,
-                               gd_swap=gd_swap, top_n=top_n, view=view, style=style, levels=levels)
+                               gd_swap=gd_swap, top_n=top_n, view=view, style=style, levels=levels, units=units)
 
     @jmle_boundary.reuse_calibration_rank
     def report(self, format="text", *, kind=None, **options):
         """Return text for selected tables or a complete offline HTML report.
 
+        Use rater="R1" for a focused HTML card with no roster or plots.
         HTML requires the figures extra. Pass the same plots list as for
         ZIP export, or [] for tables only. Use the plot presentation options
         facet, statistic, language, presentation or gd_swap with HTML only.

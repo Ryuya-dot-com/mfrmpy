@@ -383,7 +383,7 @@ def test_wright_tile_colours_match_person_table(analysis, tmp_path, monkeypatch)
         FigureCanvasAgg(fig).draw()
         left = fig.axes[0]
         legend, = left.child_axes
-        assert legend.get_xlabel() == "Fair Average"
+        assert legend.get_xlabel() == ("Fair Average\nMean steps" if level else "Fair Average")
         assert legend.get_xlim() == pytest.approx((1, 3))
         assert len(left.patches) == len(people)
         for bottom in {bar.get_y() for bar in left.patches}:

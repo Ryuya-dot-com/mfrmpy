@@ -29,6 +29,18 @@ nav a { color: #233f54; text-underline-offset: .15em; overflow-wrap: anywhere; }
 .result h2, figure h2 { font-size: 1.0625rem; font-style: italic; font-weight: normal; margin: .3rem 0 .75rem; }
 h1, strong, h2 { break-after: avoid; }
 section { overflow-x: auto; }
+.card table { table-layout: fixed; width: 100%; max-width: 45rem; }
+.card td, .card th { overflow-wrap: anywhere; text-align: left; }
+.card tr:first-child { background: #eff4f6; }
+.scope { color: #274658; font-size: .92em; max-width: none; break-after: avoid; }
+@media screen {
+  .wide th, .wide td { min-width: 5rem; max-width: 24rem; overflow-wrap: anywhere; }
+  .wide table { width: max-content; min-width: 100%; }
+  .wide th { background: #f3f6f7; }
+  .wide tr:nth-child(even) { background: #f7f9fa; }
+  .wide tr:hover { background: #eaf3f6; }
+  .wide td:first-child, .wide th:first-child { position: sticky; left: 0; background: #eff4f6; }
+}
 section:focus-visible { outline: 2px solid #233f54; }
 figure { overflow-x: auto; }
 table { font-size: 1rem; border-collapse: collapse; border-block: 1.25pt solid; font-variant-numeric: lining-nums tabular-nums; }
@@ -60,7 +72,7 @@ svg { display: block; max-width: 100%; height: auto; }
   .wide thead { display: none; }
   .wide tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
              gap: .22em .8em; padding: .55em 0; border-top: .5pt solid #888; }
-  .wide td { text-align: left; padding: 0; }
+  .wide td { text-align: left; padding: 0; overflow-wrap: anywhere; }
   .wide td::before { display: block; font-weight: bold; font-size: 8pt; color: #29465a; }
 }
 """

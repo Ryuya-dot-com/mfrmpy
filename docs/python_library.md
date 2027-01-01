@@ -992,7 +992,7 @@ Choose **one** installation method. Run the command in your terminal.
 
 | What you have | Command for the core library |
 |---|---|
-| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev69-py3-none-any.whl` |
+| Local preview wheel in this folder | `python -m pip install ./mfrmpy-0.5.0.dev70-py3-none-any.whl` |
 | Preview source folder containing `pyproject.toml` | `python -m pip install .` |
 | [GitHub release](https://github.com/Ryuya-dot-com/mfrmpy/releases/tag/v0.4.1) | `python -m pip install "https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` |
 | A downloaded stable wheel | `python -m pip install ./mfrmpy-0.4.1-py3-none-any.whl` |
@@ -1009,7 +1009,7 @@ python -m pip check
 python -I -c "import mfrmpy as mf; print(mf.__version__, mf.__file__)"
 ```
 
-Expect `0.5.0.dev69` for this local preview or `0.4.1` for the stable release.
+Expect `0.5.0.dev70` for this local preview or `0.4.1` for the stable release.
 If the version or environment path differs, stop and check the interpreter.
 The CSV workflow below uses the preview. For the stable release use the
 [matching stable guide](https://github.com/Ryuya-dot-com/mfrmpy/blob/v0.4.1/docs/python_library.md).
@@ -1032,7 +1032,7 @@ Creating Word or LaTeX output does not require Office or a TeX installation.
 The research scripts that use R, PyTorch or CmdStan have separate environments.
 
 For figures and editable Word tables with the local preview run
-`python -m pip install "./mfrmpy-0.5.0.dev69-py3-none-any.whl[figures,word]"`.
+`python -m pip install "./mfrmpy-0.5.0.dev70-py3-none-any.whl[figures,word]"`.
 Check the version again. **For the stable release only**, use
 `python -m pip install "mfrmpy[figures,word] @ https://github.com/Ryuya-dot-com/mfrmpy/releases/download/v0.4.1/mfrmpy-0.4.1-py3-none-any.whl"` from GitHub,
 `python -m pip install "./mfrmpy-0.4.1-py3-none-any.whl[figures,word]"`
@@ -1355,7 +1355,7 @@ A blank field stays blank. An ID such as `NA` stays an ID. Review the
 roster and scoring key separately. A DataFrame with renamed headers
 cannot recover lost source labels.
 
-**Local preview 0.5.0.dev69.** For one rater comparison per file, save the
+**Local preview 0.5.0.dev70.** For one rater comparison per file, save the
 block as `batch.py` next to the CSV files and run `python batch.py` in
 the activated environment. Change `files` (without `.csv`), the five headers,
 the ordered pair and the rubric endpoints. Use fictitious or coded IDs.
@@ -8021,7 +8021,7 @@ the fitted level at the unweighted means of the other fitted locations; for a
 nonperson level this includes the fitted person mean. `FairZ` sets those other
 locations to zero. Neither is the average of predictions across actual partners:
 the expectation is nonlinear. PCM uses a target step-owner's own thresholds and
-mean thresholds for other targets. The implemented reference convention is
+mean thresholds for other targets by default. The reference convention is
 described explicitly; numerical identity with FACETS for all designs and extreme
 scores has not been established. See [FACETS' definition and cautions](https://www.winsteps.com/facetman64/fairaverage.htm).
 
@@ -8048,6 +8048,78 @@ interval is distinct from validated coverage: `CoverageQualified=False` and
 `SupportsFormalInference=False` remain explicit. Conditional `bias_requests`
 cell diagnostics are not a substitute for this ordered difference of rater
 differences. Missing observed overlap cannot be supplied by a planned roster.
+
+### Compare references and verify second readings
+
+For unanchored additive MML with the default population mean, the first
+facet is normally free. Check the resolved choice in the table note and
+in `analysis.summary()`. Holding both the population mean and every
+facet sum at zero also constrains the overall score level. On unbalanced
+assignments this can reverse a rater difference. To reproduce the former
+sum-zero fit, specify `noncenter_facet="Person", population_mean="fixed_zero"`
+with the same SD, quadrature and optimizer settings. Opening an old project
+retains the resolved constraints. When its original request is missing, the
+report says so. Differences follow the specified subtraction order.
+
+Use the following on a PCM fit with measures. For an RSM fit all three
+references coincide. These calls reuse the calibration.
+
+    own = analysis.with_fair_average("observed")
+    equal = analysis.with_fair_average("equal")
+    original = own.with_fair_average("mean_steps")
+    print(own.tables("fair_average")[0][1].query("Facet == 'Person'"))
+    own.plot("wright", level="Content")
+
+- `mean_steps` keeps the existing person FairM. Average step offsets
+  across owners first, then calculate the expected rating.
+- `equal` averages expected ratings across owners with equal weights.
+- `observed` weights the same predictions by each person's retained
+  rating counts per owner, including repeats. This describes that person's
+  mix. Different mixes prevent a common interpretation of score bands.
+
+Other facet locations stay at their fitted means. The two alternate views
+retain FairMMeanSteps, FairMEqual and FairMObservedMix alongside FairM when
+available. Raw-prefixed predictions use the original grades. FairZ and fitted
+locations are unchanged. The colour key identifies the chosen weights.
+Selecting Content controls the dotted offsets independently. Common bands
+require a common reference. Keep the original reference when propagating
+external calibration uncertainty. Saving the view preserves the choice.
+
+For two designated readers, declare selection at fit time. For example, use
+`selection="score"` if the first mark affects selection. Retain the
+frozen allocation independently of the returned ratings. Include one row
+per work with the original person and all non-rater facet keys, FirstScore,
+DoubleScore (boolean assignment) and InclusionProbability (0 to 1).
+Optional FirstRater and SecondRater must agree with the declared order.
+
+    checked = analysis.with_selection_ledger(ledger, rater="Rater", first="A", second="B")
+    print(checked.report("text", kind="intervals"))
+
+The check matches initial marks, assignments and second readings across
+all retained works. It cannot detect a work missing from both sources or
+prove how probabilities were generated. Under score selection, equal
+first scores require equal probabilities. A zero probability prevents full
+coverage. Quotas and unknown rules remain distinct. Only summary counts,
+rule and reader order travel with the view. Even a perfect match keeps
+intervals withheld. Do not substitute the observed return fraction for the
+planned probabilities. Review missing readings separately with
+`audit_double_ratings`.
+
+For the writing example with measures, choose the unit shared by a pair.
+
+    analysis.plot("rater_network", units="Person")             # 30 people
+    analysis.plot("rater_network", units=["Person", "Task"])  # 60 works
+    analysis.plot("rater_network")                             # 240 distinct cells
+    analysis.plot("pathway", view="panels")
+    card = analysis.report("html", rater="R2")
+
+Repeated ratings on one work can be dependent. Check shared works before
+interpreting agreement, use `check_rater_contrast(..., compare_methods=True)`
+for sensitivity to the estimator and review residual structure before
+treating criteria as independent. Network edges do not fit a testlet model.
+The card uses the qualified measures row and omits the roster and settings.
+Check labels and notes before sharing. HTML and explained editable tables
+group identical qualifications. Raw tables and CSV retain per-row fields.
 
 ### Public output API
 
@@ -8431,7 +8503,7 @@ Its width counts people with reportable locations. With a **Fair Average**
 legend, each tile represents one person. Colour shows that person's `FairM`
 at the fitted means of the other facets. The colour scale uses the full rating
 range. For explicitly coded grades it shows ordinal stages, not `RawFairM`.
-In PCM the colour uses the person reference thresholds. Selecting a step
+In PCM the colour uses the [chosen person reference](#compare-references-and-verify-second-readings). Selecting a step
 level changes the dotted lines only. Within a bin, tiles run from lower to
 higher FairM starting at the right. The order does not identify people.
 

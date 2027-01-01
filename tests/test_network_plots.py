@@ -88,6 +88,13 @@ def test_fitted_network_survives_archiving(tmp_path, monkeypatch):
     assert len(ax.lines) == 6 and all(line.get_label().endswith("(240)") for line in ax.lines)
     with pytest.raises(ValueError, match="facet"):
         restored.plot("rater_network", facet="Missing")
+    for key, count in [("Person", 30), (["Person", "Task"], 60)]:
+        alt = restored.plot("rater_network", units=key).axes[0]
+        assert len(alt.lines) == 6 and all(line.get_label().endswith(f"({count})") for line in alt.lines)
+        assert "Person" in alt.get_legend().get_title().get_text()
+    for units in (["Rater"], ["Person", "Score"], ["Task"]):
+        with pytest.raises(ValueError, match="Person"):
+            restored.plot("rater_network", units=units)
     restored.export(tmp_path / "net.svg", format="svg", kind="rater_network")
     assert "Observed shared units" in (tmp_path / "net.svg").read_text(encoding="utf-8")
     assert "Observed shared units" in restored.report("html", plots=["rater_network"])

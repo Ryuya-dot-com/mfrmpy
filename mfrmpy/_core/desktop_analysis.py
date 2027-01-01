@@ -2105,6 +2105,8 @@ def current_tables(analysis, *, include=None):
                      "Counts use ratings retained in the fit. Cells below the recorded minimum have low observation support."))
     tables = base + current_additional_tables(
         analysis, extended=True, include=include, _validated=True, _measures=measures)
-    if notice := interval_reporting.selection_notice(analysis):
-        return [(title, frame, f"{notice} {note}") for title, frame, note in tables]
-    return tables
+    notice = " ".join(filter(None, (interval_reporting.selection_notice(analysis),
+                                   interval_reporting.mml_context(analysis))))
+    fair_note = measure_reporting.fair_reference_note(analysis)
+    return [(title, frame, " ".join(filter(None, (notice, fair_note if "FairM" in frame else "", note))))
+            for title, frame, note in tables]

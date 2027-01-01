@@ -96,5 +96,5 @@ def test_zip_rejects_colliding_names(builder):
 def test_documentation_points_to_current_guide():
     from importlib.metadata import metadata
     urls = metadata("mfrmpy").get_all("Project-URL")
-    guide = "5cd7839eb7871566562b9da702108a78edcbe276"
+    guide = "19b9d47234ce01a437fc4f4061ffd6d343c7b6c8"
     assert f"Documentation, https://github.com/Ryuya-dot-com/mfrmpy/blob/{guide}/docs/python_library.md" in urls
